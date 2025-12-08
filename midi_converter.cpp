@@ -584,7 +584,7 @@ public:
                 if (message.isNoteOn()) {
                     int midi_channel = message.getChannel();
                     int gigatron_channel = -1; // Initialize to an invalid value
-                    int note = message.getKeyNumber();
+                    // int note = message.getKeyNumber(); // 移动到下面
 
                     if (dynamic_allocation) {
                         // 动态分配模式
@@ -681,12 +681,14 @@ public:
                     if (gigatron_channel == -1) {
                         continue;
                     }
+                    
+                    int note = message.getKeyNumber(); // 移动到这里
 
                     // 创建音符状态跟踪
-                    std::string note_key = std::to_string(gigatron_channel) + "_" + std::to_string(message.getKeyNumber());
+                    std::string note_key = std::to_string(gigatron_channel) + "_" + std::to_string(note);
                     NoteState note_state;
                     note_state.channel = gigatron_channel;
-                    note_state.note = message.getKeyNumber();
+                    note_state.note = note;
                     note_state.velocity = message.getVelocity();
                     note_state.volume = _channel_volumes[midi_channel];
                     note_state.expression = _channel_expressions[midi_channel];
@@ -700,7 +702,7 @@ public:
                     CustomMidiEvent new_event;
                     new_event.channel = gigatron_channel;
                     new_event.original_midi_channel = midi_channel; // 添加原始 MIDI 通道
-                    new_event.note = message.getKeyNumber();
+                    new_event.note = note;
                     new_event.velocity = message.getVelocity();
                     new_event.program = _channel_programs[midi_channel]; // Use current program for this MIDI channel
                     new_event.timestamp = event.tick;
