@@ -369,7 +369,7 @@ struct PolyphonyQueueItem {
 // MIDI 文件解析器接口
 class MidiFileParser {
 public:
-    virtual std::vector<CustomMidiEvent> parse(const std::string& filename, double max_duration_seconds, bool dynamic_allocation = false, bool no_velocity_change = false, int gigatron_ticks_per_second = 60) = 0;
+    virtual std::vector<CustomMidiEvent> parse(const std::string& filename, double max_duration_seconds, bool dynamic_allocation = false, bool no_velocity_change = false, IniParser* config_parser = nullptr) = 0;
     virtual long get_ppqn() = 0; // 每四分音符的脉冲数
     virtual long get_tempo() = 0; // 每四分音符的微秒数
     virtual ~MidiFileParser() = default;
@@ -377,142 +377,7 @@ public:
 
 class MidiFileParserImpl : public MidiFileParser {
 public:
-    // 辅助函数：根据乐器配置和音符状态生成宏事件
-    std::pair<std::vector<CustomMidiEvent>, long> generateMacroEvents(
-        const NoteState& note_state,
-        const InstrumentConfig& instrument_config,
-        long note_on_tick,
-        long note_off_tick,
-        double gigatron_ticks_per_midi_tick,
-        int original_midi_channel
-    ) {
-        std::vector<CustomMidiEvent> macro_events;
-        long max_macro_timestamp = note_off_tick; // Initialize with note_off_tick
-        int gigatron_channel = note_state.channel;
-        int note = note_state.note;
-        int program = note_state.program;
-        int base_velocity = note_state.velocity;
-
-        // 获取精度
-        int accuracy = instrument_config.accuracy;
-        if (accuracy <= 0) accuracy = _config_parser->getDefaultAccuracy(); // 使用默认精度
-
-        // 获取宏序列
-        std::vector<int> vol_on_sequence;
-        std::vector<int> vol_release_sequence;
-
-        for (const auto& macro : instrument_config.macros) {
-            if (macro.type == "vol") {
-                for (const auto& element : macro.on_elements) {
-                    if (element.type == "value") vol_on_sequence.push_back(element.value);
-                }
-                for (const auto& element : macro.release_elements) {
-                    if (element.type == "value") vol_release_sequence.push_back(element.value);
-                }
-            }
-        }
-
-        // 如果没有配置，使用默认值
-        if (vol_on_sequence.empty()) vol_on_sequence = {63};
-        if (vol_release_sequence.empty()) {
-            vol_release_sequence = {0};
-        } else {
-            // 确保释放音量序列的最后一个值是0，以确保音符最终关闭
-            if (vol_release_sequence.back() != 0) {
-                vol_release_sequence.push_back(0);
-            }
-        }
-
-        // 计算每个宏步骤在 MIDI ticks 中的持续时间
-        long macro_step_midi_duration = static_cast<long>(std::round(accuracy / gigatron_ticks_per_midi_tick));
-        if (macro_step_midi_duration <= 0) macro_step_midi_duration = 1; // 至少1个 MIDI tick
-
-        // --- 生成 ON 阶段的宏事件 ---
-        for (size_t i = 0; i < vol_on_sequence.size(); ++i) {
-            long macro_start_midi_tick = note_on_tick + static_cast<long>(i * macro_step_midi_duration);
-            if (macro_start_midi_tick >= note_off_tick) break; // 超过 Note Off 时间
-
-            // Volume macro event
-            if (i < vol_on_sequence.size()) {
-                CustomMidiEvent macro_event;
-                macro_event.channel = gigatron_channel;
-                macro_event.original_midi_channel = original_midi_channel;
-                macro_event.note = note;
-                macro_event.velocity = base_velocity;
-                macro_event.program = program;
-                macro_event.timestamp = macro_start_midi_tick;
-                macro_event.duration = 0;
-                macro_event.is_note_off = false;
-                macro_event.is_velocity_change = false;
-                macro_event.is_pitch_bend_change = false;
-                macro_event.is_volume_change = false;
-                macro_event.is_macro_event = true;
-                macro_event.is_release_event = false;
-                macro_event.modulation = note_state.modulation;
-                macro_event.wave_value = -1; // Not setting wave here
-                macro_event.macro_type = "vol";
-                macro_event.macro_value = vol_on_sequence[i];
-                macro_event.macro_duration = accuracy; // 宏步骤的持续时间，以 Gigatron ticks 为单位
-                macro_event.is_on_macro = true;
-                macro_event.is_release_macro = false;
-                macro_event.note_on_timestamp = note_on_tick;
-                macro_event.note_off_timestamp = note_off_tick;
-                macro_event.note_on_velocity = base_velocity;
-                macro_event.note_on_program = program;
-                macro_events.push_back(macro_event);
-                max_macro_timestamp = std::max(max_macro_timestamp, macro_event.timestamp + macro_step_midi_duration);
-            }
-        }
-
-        // --- 生成 RELEASE 阶段的宏事件 ---
-        // 释放阶段从 Note Off 时间开始
-        long release_start_midi_tick = note_off_tick;
-        // 检查音符持续时间是否足够长以执行释放宏
-        long note_duration_midi_ticks = note_off_tick - note_on_tick;
-        long min_duration_for_release_macros_gigatron_ticks = 2 * accuracy; // "两个空格"
-        long min_duration_for_release_macros_midi_ticks = static_cast<long>(std::round(min_duration_for_release_macros_gigatron_ticks / gigatron_ticks_per_midi_tick));
-
-        if (note_duration_midi_ticks > min_duration_for_release_macros_midi_ticks) {
-            for (size_t i = 0; i < vol_release_sequence.size(); ++i) {
-            long macro_start_midi_tick = release_start_midi_tick + static_cast<long>(i * macro_step_midi_duration);
-
-            // Volume macro event
-            if (i < vol_release_sequence.size()) {
-                CustomMidiEvent macro_event;
-                macro_event.channel = gigatron_channel;
-                macro_event.original_midi_channel = original_midi_channel;
-                macro_event.note = note;
-                macro_event.velocity = 0; // 释放阶段力度为0
-                macro_event.program = program;
-                macro_event.timestamp = macro_start_midi_tick;
-                macro_event.duration = 0;
-                macro_event.is_note_off = false;
-                macro_event.is_velocity_change = false;
-                macro_event.is_pitch_bend_change = false;
-                macro_event.is_volume_change = false;
-                macro_event.is_macro_event = true;
-                macro_event.is_release_event = true;
-                macro_event.modulation = note_state.modulation;
-                macro_event.wave_value = -1;
-                macro_event.macro_type = "vol";
-                macro_event.macro_value = vol_release_sequence[i];
-                macro_event.macro_duration = accuracy;
-                macro_event.is_on_macro = false;
-                macro_event.is_release_macro = true;
-                macro_event.note_on_timestamp = note_on_tick;
-                macro_event.note_off_timestamp = note_off_tick;
-                macro_event.note_on_velocity = base_velocity;
-                macro_event.note_on_program = program;
-                macro_events.push_back(macro_event);
-                max_macro_timestamp = std::max(max_macro_timestamp, macro_event.timestamp + macro_step_midi_duration);
-            }
-        }
-        }
-
-        return {macro_events, max_macro_timestamp};
-    }
-
-    std::vector<CustomMidiEvent> parse(const std::string& filename, double max_duration_seconds, bool dynamic_allocation = false, bool no_velocity_change = false, int gigatron_ticks_per_second_param = 60) override {
+    std::vector<CustomMidiEvent> parse(const std::string& filename, double max_duration_seconds, bool dynamic_allocation = false, bool no_velocity_change = false, IniParser* /*config_parser*/ = nullptr) override {
         std::vector<CustomMidiEvent> events;
         smf::MidiFile midifile;
         midifile.read(filename);
