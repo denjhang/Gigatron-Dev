@@ -1127,8 +1127,308 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
+    std::map<int, std::vector<int>> _gigatron_channel_usage; // 每个Gigatron通道被哪些MIDI通道使用
+    // std::map<int, long> _gigatron_channel_available_at_tick; // 存储Gigatron通道何时可用 (移除)
+    IniParser* _config_parser = nullptr; // 配置解析器指针
+
+public:
+    MidiFileParserImpl(IniParser* config_parser_ptr = nullptr) : _config_parser(config_parser_ptr) {
+        _debug_log.open("debug_midi_converter.log", std::ios_base::trunc); // 在构造函数中打开文件，每次运行清空
+        if (!_debug_log.is_open()) {
+            std::cerr << "Error: Could not open debug log file." << std::endl;
+        } else {
+            _debug_log << "Debug log opened." << std::endl;
+        }
+        // 初始化 _config_parser
+        _config_parser = config_parser_ptr;
+        // 初始化Gigatron通道映射
+        // _available_gigatron_channels 已经在声明时初始化
+        // _channel_pitch_bends 初始化所有通道的弯音轮值为 0.0
+        // _channel_volumes 初始化所有通道的音量为 127（最大）
+        // _channel_expressions 初始化所有通道的表情为 127（最大）
+        for (int i = 0; i < 16; ++i) {
+            _channel_pitch_bends[i] = 0.0; // 默认弯音值为 0 半音
+            _channel_volumes[i] = 127; // 默认音量为 127
+            _channel_expressions[i] = 127; // 默认表情为 127
+            _channel_modulations[i] = 0; // 默认调制轮值为 0
+            _channel_pitch_bend_range[i] = 2.0; // 默认弯音轮灵敏度为 2 半音
+            _rpn_msb[i] = -1; // 初始化 RPN MSB
+            _rpn_lsb[i] = -1; // 初始化 RPN LSB
+            _data_entry_msb[i] = -1; // 初始化 Data Entry MSB
+            _data_entry_lsb[i] = -1; // 初始化 Data Entry LSB
+        }
+        // for (int i = 1; i <= 4; ++i) { // 移除 _gigatron_channel_available_at_tick 的初始化
+        //     _gigatron_channel_available_at_tick[i] = 0; // 初始化为0
+        // }
+    }
+
+    ~MidiFileParserImpl() {
+        if (_debug_log.is_open()) {
+            _debug_log << "Debug log closed." << std::endl;
+            _debug_log.close(); // 在析构函数中关闭文件
+        }
+    }
+};
+int main(int argc, char* argv[]) {
+    double max_duration_seconds = -1.0; // 默认不限制时长
+    double pitch_bend_multiplier = 1.0; // 默认弯音轮放大倍数为 1.0
+    bool dynamic_allocation = false; // 默认不使用动态分配
+    int gigatron_ticks_per_second = 60; // 默认 Gigatron tick 精度为 60 (1/60 秒)
+    int min_volume_boost = 0; // 默认最低音量抬升为 0
+    int timer_compensation_target = 60; // 默认定时器补偿目标为 60
+    bool no_pitch_bend = false; // 默认不禁用弯音和颤音
+    bool no_velocity_change = false; // 默认不禁用力度变化
+    double speed_multiplier = 1.0; // 默认速度倍数为 1.0 (正常速度)
+    int default_volume_levels = 64; // 默认音量等级为64（不精简）
+    int cmd_volume_levels = -1; // 命令行指定的音量等级，-1表示未指定
+    
+    // 通道波形强制指定参数
+    int channel_waveforms[5] = {-1, -1, -1, -1, -1}; // 索引1-4对应通道1-4，-1表示使用默认波形
+    
+    // 配置文件参数
+    std::string config_file = ""; // 默认不使用配置文件
+    IniParser* config_parser = nullptr; // 配置解析器指针
+
+    // 存储每个 (Gigatron Channel, Note) 对的最终 Note Off 时间点
+    std::map<std::pair<int, int>, long> active_note_final_off_ticks;
+
+    // 定义一个结构体来存储通道的最终状态
+    struct ChannelState {
+        int note;
+        int vol;
+        int wave;
+        int pitch_bend;
+        bool is_note_off;
+    };
+
+    // 用于跟踪每个Gigatron通道上次输出的状态，避免重复输出
+    std::map<int, int> last_output_note;
+    std::map<int, int> last_output_vol;
+    std::map<int, int> last_output_wave;
+    std::map<int, int> last_output_pitch_bend;
+    std::map<int, bool> channel_is_on; // 跟踪通道是否正在播放音符
+
+    // 初始化last_output_state
+    for (int i = 1; i <= 4; ++i) { // Gigatron通道为1-4
+        last_output_note[i] = -1;
+        last_output_vol[i] = -1;
+        last_output_wave[i] = -1;
+        last_output_pitch_bend[i] = -9999; // 使用一个不太可能是真实弯音的值
+        channel_is_on[i] = false;
+    }
+
+    if (argc < 3) {
+        std::cerr << "Usage: " << argv[0] << " <midi_file_path> <output_gbas_file_path> [options]" << std::endl;
+        std::cerr << std::endl;
+        std::cerr << "Options:" << std::endl;
+        std::cerr << "  -d                          Enable dynamic channel allocation (default: static allocation)" << std::endl;
+        std::cerr << "  -nv                         Disable velocity changes during note on (volume fixed at note on)" << std::endl;
+        std::cerr << "  -np                         Disable pitch bend and modulation (quantize to semitones only, pitch=0)" << std::endl;
+        std::cerr << "  -time <seconds>             Maximum duration in seconds (default: unlimited)" << std::endl;
+        std::cerr << "  -pitch_multiple <value>     Pitch bend multiplier (default: 1.0)" << std::endl;
+        std::cerr << "  -accuracy <levels>          Volume accuracy levels 1-64 (default: 64)" << std::endl;
+        std::cerr << "  -vl <levels>               Volume accuracy levels 1-64 (alias for -accuracy)" << std::endl;
+        std::cerr << "  -min_volume <value>         Minimum volume level 0-63 (default: 0)" << std::endl;
+        std::cerr << "  -compensate <value>         Timer compensation target (default: 60)" << std::endl;
+        std::cerr << "  -speed <value>              Playback speed multiplier (default: 1.0)" << std::endl;
+        std::cerr << "  -ch1wave <wave>             Channel 1 waveform (0=noise, 1=triangle, 2=square, 3=sawtooth, -1=auto)" << std::endl;
+        std::cerr << "  -ch2wave <wave>             Channel 2 waveform (0=noise, 1=triangle, 2=square, 3=sawtooth, -1=auto)" << std::endl;
+        std::cerr << "  -ch3wave <wave>             Channel 3 waveform (0=noise, 1=triangle, 2=square, 3=sawtooth, -1=auto)" << std::endl;
+        std::cerr << "  -ch4wave <wave>             Channel 4 waveform (0=noise, 1=triangle, 2=square, 3=sawtooth, -1=auto)" << std::endl;
+        std::cerr << "  -config <file>              Use INI configuration file for instrument settings" << std::endl;
+        std::cerr << std::endl;
+        std::cerr << "Examples:" << std::endl;
+        std::cerr << "  " << argv[0] << " input.mid output.gbas" << std::endl;
+        std::cerr << "  " << argv[0] << " ff1_open.mid ff1.gbas -d -nv -time 40 -pitch_multiple 5 -accuracy 20 -min_volume 20 -compensate 60 -ch1wave 1 -ch2wave 0 -ch3wave 3 -ch4wave 1" << std::endl;
+        std::cerr << "  " << argv[0] << " bwv813v.mid bwv813v.gbas -d -config midi_config.ini" << std::endl;
+        return 1;
+    }
+
+    std::string midi_filepath = argv[1];
+    std::string output_filepath = argv[2];
+    
+    // 从 midi_filepath 中提取文件名
+    std::string midifile_name = midi_filepath;
+    size_t last_slash = midifile_name.find_last_of("/\\");
+    if (last_slash != std::string::npos) {
+        midifile_name = midifile_name.substr(last_slash + 1);
+    }
+    
+    // 提取不带扩展名的文件名，用于C数组名称
+    std::string base_filename = midifile_name;
+    size_t dot_pos = base_filename.find_last_of('.');
+    if (dot_pos != std::string::npos) {
+        base_filename = base_filename.substr(0, dot_pos);
+    }
+    
+    // 确保输出文件扩展名为.c
+    if (output_filepath.length() >= 4 && output_filepath.substr(output_filepath.length() - 4) == ".gbas") {
+        output_filepath = output_filepath.substr(0, output_filepath.length() - 4) + ".c";
+    } else if (output_filepath.length() < 2 || output_filepath.substr(output_filepath.length() - 2) != ".c") {
+        output_filepath += ".c";
+    }
+    
+    // 解析命令行参数
+    for (int i = 3; i < argc; i++) {
+        std::string arg = argv[i];
+        
+        if (arg == "-d") {
+            dynamic_allocation = true;
+        } else if (arg == "-nv") {
+            no_velocity_change = true;
+        } else if (arg == "-np") {
+            no_pitch_bend = true;
+        } else if (arg == "-time" && i + 1 < argc) {
+            try {
+                max_duration_seconds = std::stod(argv[++i]);
+                if (max_duration_seconds <= 0) {
+                    std::cerr << "Error: time must be a positive number." << std::endl;
+                    return 1;
+                }
+            } catch (const std::exception& e) {
+                std::cerr << "Error: Invalid time argument. Must be a number." << std::endl;
+                return 1;
+            }
+        } else if (arg == "-pitch_multiple" && i + 1 < argc) {
+            try {
+                pitch_bend_multiplier = std::stod(argv[++i]);
+                if (pitch_bend_multiplier <= 0) {
+                    std::cerr << "Error: pitch_multiple must be a positive number." << std::endl;
+                    return 1;
+                }
+            } catch (const std::exception& e) {
+                std::cerr << "Error: Invalid pitch_multiple argument. Must be a number." << std::endl;
+                return 1;
+            }
+        } else if (arg == "-accuracy" && i + 1 < argc) {
+            try {
+                cmd_volume_levels = std::stoi(argv[++i]);
+                if (cmd_volume_levels < 1 || cmd_volume_levels > 64) {
+                    std::cerr << "Error: accuracy must be between 1 and 64." << std::endl;
+                    return 1;
+                }
+            } catch (const std::exception& e) {
+                std::cerr << "Error: Invalid accuracy argument. Must be an integer." << std::endl;
+                return 1;
+            }
+        } else if (arg == "-vl" && i + 1 < argc) {
+            try {
+                cmd_volume_levels = std::stoi(argv[++i]);
+                if (cmd_volume_levels < 1 || cmd_volume_levels > 64) {
+                    std::cerr << "Error: volume levels must be between 1 and 64." << std::endl;
+                    return 1;
+                }
+            } catch (const std::exception& e) {
+                std::cerr << "Error: Invalid volume levels argument. Must be an integer." << std::endl;
+                return 1;
+            }
+        } else if (arg == "-min_volume" && i + 1 < argc) {
+            try {
+                min_volume_boost = std::stoi(argv[++i]);
+                if (min_volume_boost < 0 || min_volume_boost > 63) {
+                    std::cerr << "Error: min_volume must be between 0 and 63." << std::endl;
+                    return 1;
+                }
+            } catch (const std::exception& e) {
+                std::cerr << "Error: Invalid min_volume argument. Must be an integer." << std::endl;
+                return 1;
+            }
+        } else if (arg == "-compensate" && i + 1 < argc) {
+            try {
+                timer_compensation_target = std::stoi(argv[++i]);
+                if (timer_compensation_target <= 0) {
+                    std::cerr << "Error: compensate must be a positive integer." << std::endl;
+                    return 1;
+                }
+            } catch (const std::exception& e) {
+                std::cerr << "Error: Invalid compensate argument. Must be an integer." << std::endl;
+                return 1;
+            }
+        } else if (arg == "-speed" && i + 1 < argc) {
+            try {
+                speed_multiplier = std::stod(argv[++i]);
+                if (speed_multiplier <= 0) {
+                    std::cerr << "Error: speed must be a positive number." << std::endl;
+                    return 1;
+                }
+            } catch (const std::exception& e) {
+                std::cerr << "Error: Invalid speed argument. Must be a number." << std::endl;
+                return 1;
+            }
+        } else if (arg == "-ch1wave" && i + 1 < argc) {
+            try {
+                channel_waveforms[1] = std::stoi(argv[++i]);
+                if (channel_waveforms[1] < -1 || channel_waveforms[1] > 3) {
+                    std::cerr << "Error: ch1wave must be between -1 and 3 (-1=auto, 0=noise, 1=triangle, 2=square, 3=sawtooth)." << std::endl;
+                    return 1;
+                }
+            } catch (const std::exception& e) {
+                std::cerr << "Error: Invalid ch1wave argument. Must be an integer." << std::endl;
+                return 1;
+            }
+        } else if (arg == "-ch2wave" && i + 1 < argc) {
+            try {
+                channel_waveforms[2] = std::stoi(argv[++i]);
+                if (channel_waveforms[2] < -1 || channel_waveforms[2] > 3) {
+                    std::cerr << "Error: ch2wave must be between -1 and 3 (-1=auto, 0=noise, 1=triangle, 2=square, 3=sawtooth)." << std::endl;
+                    return 1;
+                }
+            } catch (const std::exception& e) {
+                std::cerr << "Error: Invalid ch2wave argument. Must be an integer." << std::endl;
+                return 1;
+            }
+        } else if (arg == "-ch3wave" && i + 1 < argc) {
+            try {
+                channel_waveforms[3] = std::stoi(argv[++i]);
+                if (channel_waveforms[3] < -1 || channel_waveforms[3] > 3) {
+                    std::cerr << "Error: ch3wave must be between -1 and 3 (-1=auto, 0=noise, 1=triangle, 2=square, 3=sawtooth)." << std::endl;
+                    return 1;
+                }
+            } catch (const std::exception& e) {
+                std::cerr << "Error: Invalid ch3wave argument. Must be an integer." << std::endl;
+                return 1;
+            }
+        } else if (arg == "-ch4wave" && i + 1 < argc) {
+            try {
+                channel_waveforms[4] = std::stoi(argv[++i]);
+                if (channel_waveforms[4] < -1 || channel_waveforms[4] > 3) {
+                    std::cerr << "Error: ch4wave must be between -1 and 3 (-1=auto, 0=noise, 1=triangle, 2=square, 3=sawtooth)." << std::endl;
+                    return 1;
+                }
+            } catch (const std::exception& e) {
+                std::cerr << "Error: Invalid ch4wave argument. Must be an integer." << std::endl;
+                return 1;
+            }
+        } else if (arg == "-config" && i + 1 < argc) {
+            config_file = argv[++i];
+        } else {
+            std::cerr << "Error: Unknown option '" << arg << "'" << std::endl;
+            return 1;
+        }
+    }
+
+    // 如果指定了配置文件，则解析配置文件
+    if (!config_file.empty()) {
+        config_parser = new IniParser();
+        if (!config_parser->parse(config_file)) {
+            std::cerr << "Error: Failed to parse configuration file " << config_file << std::endl;
+            delete config_parser;
+            return 1;
+        }
+        std::cerr << "Successfully loaded configuration from " << config_file << std::endl;
+    }
+
+    std::ofstream output_file(output_filepath);
+    if (!output_file.is_open()) {
+        std::cerr << "Error: Could not open output file " << output_filepath << std::endl;
+        if (config_parser) {
+            delete config_parser;
+        }
+        return 1;
+    }
+
     MidiFileParserImpl parser(config_parser);
-    std::vector<CustomMidiEvent> midi_events = parser.parse(midi_filepath, max_duration_seconds, dynamic_allocation, no_velocity_change, gigatron_ticks_per_second);
+    std::vector<CustomMidiEvent> midi_events = parser.parse(midi_filepath, max_duration_seconds, dynamic_allocation, no_velocity_change, config_parser);
 
     long ppqn = parser.get_ppqn();
     long tempo_us = parser.get_tempo(); // 微秒/四分音符
