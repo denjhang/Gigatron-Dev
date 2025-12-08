@@ -592,16 +592,13 @@ public:
                         // 优先选择当前未被任何MIDI通道占用的Gigatron通道
                         // 如果所有通道都被占用，则选择最早可用的通道（即宏执行结束最早的通道）
                         
-                        long earliest_available_tick = -1;
-                        int candidate_gigatron_channel = -1;
-
                         // 动态分配模式
                         // 查找一个可用的Gigatron通道
                         // 优先按顺序选择当前未被任何MIDI通道占用的Gigatron通道，且其宏执行已结束
                         // 如果所有通道都被占用，则选择最早可用的通道（即宏执行结束最早的通道）
 
-                        long earliest_available_tick = -1;
-                        int candidate_gigatron_channel = -1;
+                        long earliest_available_tick = -1; // 声明一次
+                        int candidate_gigatron_channel = -1; // 声明一次
                         bool found_free_channel = false;
 
                         // 1. 尝试找到一个当前“真正空闲”的Gigatron通道 (按顺序1-4)
