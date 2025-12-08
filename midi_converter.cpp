@@ -369,7 +369,7 @@ struct PolyphonyQueueItem {
 // MIDI 文件解析器接口
 class MidiFileParser {
 public:
-    virtual std::vector<CustomMidiEvent> parse(const std::string& filename, double max_duration_seconds, bool dynamic_allocation = false, bool no_velocity_change = false, IniParser* config_parser = nullptr, int gigatron_ticks_per_second = 60) = 0;
+    virtual std::vector<CustomMidiEvent> parse(const std::string& filename, double max_duration_seconds, bool dynamic_allocation = false, bool no_velocity_change = false, int gigatron_ticks_per_second = 60) = 0;
     virtual long get_ppqn() = 0; // 每四分音符的脉冲数
     virtual long get_tempo() = 0; // 每四分音符的微秒数
     virtual ~MidiFileParser() = default;
@@ -512,7 +512,7 @@ public:
         return {macro_events, max_macro_timestamp};
     }
 
-    std::vector<CustomMidiEvent> parse(const std::string& filename, double max_duration_seconds, bool dynamic_allocation = false, bool no_velocity_change = false, IniParser* config_parser_param = nullptr, int gigatron_ticks_per_second_param = 60) override {
+    std::vector<CustomMidiEvent> parse(const std::string& filename, double max_duration_seconds, bool dynamic_allocation = false, bool no_velocity_change = false, int gigatron_ticks_per_second_param = 60) override {
         std::vector<CustomMidiEvent> events;
         smf::MidiFile midifile;
         midifile.read(filename);
