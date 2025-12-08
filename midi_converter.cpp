@@ -1263,7 +1263,7 @@ int main(int argc, char* argv[]) {
     }
 
     MidiFileParserImpl parser(config_parser);
-    std::vector<CustomMidiEvent> midi_events = parser.parse(midi_filepath, max_duration_seconds, dynamic_allocation, no_velocity_change, config_parser, gigatron_ticks_per_second);
+    std::vector<CustomMidiEvent> midi_events = parser.parse(midi_filepath, max_duration_seconds, dynamic_allocation, no_velocity_change, gigatron_ticks_per_second);
 
     long ppqn = parser.get_ppqn();
     long tempo_us = parser.get_tempo(); // 微秒/四分音符
