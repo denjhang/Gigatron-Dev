@@ -1,8 +1,9 @@
 """Build from the project root or any other directory. Never modify source inputs."""
 import argparse
 import hashlib
+import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import shutil
 import subprocess
@@ -17,6 +18,34 @@ GLCC = Path(os.environ.get('GLCC_ROOT', ROOT / 'toolchain/glcc-20251127-2.6.37')
 
 def run(command, cwd):
     subprocess.run([os.fspath(arg) for arg in command], cwd=cwd, check=True)
+
+
+def parse_fragments(report):
+    # GLCC prints inclusive hexadecimal ranges and appends e.g. (2/4) to split code.
+    fragments = []
+    for line in report.decode('utf-8', errors='replace').splitlines():
+        if not line.strip():
+            continue
+        match = re.fullmatch(r'([0-9a-fA-F]{4})-([0-9a-fA-F]{4})\s+\((\d+) bytes?\)\s+'
+                             r'(CODE|DATA|BSS)\s+(\S+)(?:\s+\(\d+/\d+\))?\s+(.+)', line.strip())
+        if not match:
+            raise SystemExit(f'Unexpected GLCC fragment: {line}')
+        first, last, size, kind, name, module = match.groups()
+        start, end = int(first, 16), int(last, 16) + 1
+        if end - start != int(size) or start >= end:
+            raise SystemExit(f'Invalid GLCC fragment range: {line}')
+        fragments.append(dict(start=start, end=end, kind=kind, name=name,
+                              module=PureWindowsPath(module).name))
+    if not fragments:
+        raise SystemExit('GLCC did not report any fragments')
+    return fragments
+
+
+def copy_audio(work):
+    sources = ['sound.s', 'clock.s']
+    for filename in sources:
+        shutil.copyfile(ROOT / 'sdk/audio' / filename, work / filename)
+    return sources
 
 
 def prepare_music(work, song, seconds, piano_accuracy):
@@ -59,10 +88,8 @@ def prepare_music(work, song, seconds, piano_accuracy):
     if template.count('bwv883f1701') != 3:
         raise SystemExit('Player template changed; check the declaration and playlist.')
     (work / 'music.c').write_text(template.replace('bwv883f1701', name), encoding='utf-8')
-    for filename in ('sound.s', 'clock.s'):
-        shutil.copyfile(ROOT / 'sdk/audio' / filename, work / filename)
     shutil.copyfile(PLAYER / 'music.ovl', work / 'music.ovl')
-    return f'music-{name}', 'music.ovl', ['sound.s', 'clock.s', 'music.c', data.name]
+    return f'music-{name}', 'music.ovl', [*copy_audio(work), 'music.c', data.name]
 
 
 def main():
@@ -89,11 +116,17 @@ def main():
             name, overlay, sources = prepare_music(work, song, args.time, args.piano_accuracy)
         elif args.target == 'harbor':
             demo = ROOT / 'examples/tide-harbor'
+            sources = []
+            for src in sorted(demo.iterdir(), key=lambda path: path.name):
+                if src.is_file() and src.suffix in ('.c', '.s', '.h'):
+                    shutil.copyfile(src, work / src.name)
+                    if src.suffix != '.h':
+                        sources.append(src.name)
             run([sys.executable, '-I', demo / 'panorama.py', 'panorama.h'], work)
-            shutil.copyfile(demo / 'harbor.c', work / 'harbor.c')
+            sources.extend(copy_audio(work))
             # All 256 columns are pixels, just like the scrolling game's reserved pages.
             shutil.copyfile(ROOT / 'games/block-shooter/game.ovl', work / 'game.ovl')
-            name, overlay, sources = 'tide-harbor', 'game.ovl', ['harbor.c']
+            name, overlay = 'tide-harbor', 'game.ovl'
         elif args.target == 'game':
             game = ROOT / 'games/block-shooter'
             shutil.copyfile(game / 'src/main.c', work / 'main.c')
@@ -106,18 +139,29 @@ def main():
         opts = ['-map=64k,./' + overlay, '--no-runtime-bss'] if overlay else ['-map=64k']
         # On Windows glcc's os.execv can return control before lcc exits.
         # Drain the inherited pipe to EOF before removing the build directory.
-        result = subprocess.run([sys.executable, '-B', cc, '-o', filename, '-rom=dev7', *opts, *sources],
-                                cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        sys.stdout.buffer.write(result.stdout)
-        if result.returncode or not (work / filename).is_file():
+        result = subprocess.run([sys.executable, '-B', cc, '-o', filename, '-rom=dev7', *opts,
+                                 '--fragments', *sources], cwd=work,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        gt1 = work / filename
+        if result.returncode or not gt1.is_file():
+            sys.stdout.buffer.write(result.stdout)
             raise SystemExit(f'GLCC failed to produce {filename}')
-        for data in work.glob('*.gbas.c'):
+        diagnostics, _, report = result.stdout.partition(b'\nFragment map')
+        if diagnostics.strip():
+            sys.stdout.buffer.write(diagnostics.rstrip() + b'\n')
+        digest = hashlib.sha256(gt1.read_bytes()).hexdigest()
+        layout = dict(sha256=digest, fragments=parse_fragments(report))
+        sidecar = work / (filename + '.map.json')
+        sidecar.write_text(json.dumps(layout, indent=2) + '\n', encoding='utf-8')
+        if args.target == 'music':
             dest = BUILD / 'music_data_c'
             dest.mkdir(exist_ok=True)
-            data.replace(dest / data.name)
-        out = BUILD / filename
-        (work / filename).replace(out)
-        print(f'{out.name}: {out.stat().st_size} bytes, SHA-256 {hashlib.sha256(out.read_bytes()).hexdigest()}')
+            for data in work.glob('*.gbas.c'):
+                data.replace(dest / data.name)
+        # Publish the map before replacing the GT1 that triggers live reload.
+        sidecar.replace(BUILD / sidecar.name)
+        out = gt1.replace(BUILD / filename)
+        print(f'{out.name}: {out.stat().st_size} bytes, SHA-256 {digest}')
 
 
 if __name__ == '__main__':
