@@ -10,7 +10,7 @@
 #define WIDTH 160
 #define HEIGHT 120
 #define GRID_SIZE 10  // 网格大小，与背景绘制保持一致
-#define CORNER_SIZE 10 // 角落区域大小
+#define CORNER_SIZE 20 // 角落区域大小
 #define MAX_SCROLL 170  // 最大滚动值，设置为250
 
 // 敌人状态定义
@@ -349,7 +349,7 @@ static void spawn_enemy()
             // 从屏幕边缘随机位置生成，避开四个角落的10x10区域
             int edge = SYS_Random() % 4; // 0=上，1=右，2=下，3=左
             int spawn_x, spawn_y;
-            int corner_size = 10; // 角落区域大小
+            int corner_size = 20; // 角落区域大小
 
             switch (edge) {
                 case 0: // 上边缘
