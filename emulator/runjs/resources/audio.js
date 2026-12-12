@@ -19,6 +19,8 @@ export class Audio {
         this.alpha = 0.99;
         this.scheduled = 0;
         this.full = false;
+        this.underruns = 0;
+        this.droppedSamples = 0;
 	this.audiobits = audiobits
 
         let numSamples = Math.floor(SAMPLES_PER_SECOND / 50);
@@ -69,7 +71,7 @@ export class Audio {
 
         /* if the tail can't keep ahead of realtime, jump it to now */
         if (this.tailTime < currentTime) {
-	    /* console.log('skip %o',currentTime - this.tailTime); */
+            this.underruns++;
             this.headTime = this.tailTime = currentTime + 3*buffer.duration;
             this.headBufferIndex = tailBufferIndex;
             scheduled = 0;
@@ -98,21 +100,15 @@ export class Audio {
         this.cycle += SAMPLES_PER_SECOND;
         if (this.cycle >= this.cpu.hz) {
             this.cycle -= this.cpu.hz;
-	    if (! this.full) {
-		let sample;
-		if (this.audiobits >= 8) {
-		    sample = (this.cpu.outx >> 0) / 128;
-		} else if (this.audiobits >= 6) {
-		    sample = (this.cpu.outx >> 2) / 32;
-		} else {
-		    sample = (this.cpu.outx >> 4) / 8;
-		}
-		this.bias = (this.alpha * this.bias) + ((1 - this.alpha) * sample);
-		sample = (sample - this.bias) * this.volume;
-		this.channelData[this.sampleIndex++] = sample;
-		if (this.sampleIndex == this.channelData.length)
-                    this._flushChannelData();
+            if (this.full) {
+                this.droppedSamples++;
+                return;
             }
+            const shift = this.audiobits >= 8 ? 0 : this.audiobits >= 6 ? 2 : 4;
+            const sample = (this.cpu.outx >> shift) / (128 >> shift);
+            this.bias = this.alpha * this.bias + (1 - this.alpha) * sample;
+            this.channelData[this.sampleIndex++] = (sample - this.bias) * this.volume;
+            if (this.sampleIndex === this.channelData.length) this._flushChannelData();
         }
     }
 }

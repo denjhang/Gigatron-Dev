@@ -182,7 +182,7 @@ $(function() {
 
     let loader = new Loader(cpu);
     let programName = gt1;
-    const monitor = attachMonitor(cpu, vga, loader, () => programName);
+    const monitor = attachMonitor(cpu, vga, loader, () => programName, audio);
 
     let spi = new Spi(cpu, 0);
     spi.loadvhdurl('./sd.vhd');

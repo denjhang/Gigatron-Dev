@@ -5,7 +5,7 @@ const byId = id => document.getElementById(id);
 const text = (id, value) => { byId(id).textContent = value; };
 const describe = f => `${f.module} · ${hex(f.address)} · ${f.name}`;
 
-export function attachMonitor(cpu, vga, loader, programName) {
+export function attachMonitor(cpu, vga, loader, programName, audio) {
     const profile = new Profile();
     const meter = new FrameMeter(performance.now());
     const panel = byId('scope');
@@ -88,6 +88,9 @@ export function attachMonitor(cpu, vga, loader, programName) {
                 row.textContent = `CH${i}   ${hex(key)}      ${String(cpu.ram[base]).padStart(3)}      ${cpu.ram[base + 1]}`;
             }
             text('timer', `soundTimer  ${cpu.ram[0x2c]}  ·  vIRQ  ${hex(cpu.ram[0x1f6] + 256 * cpu.ram[0x1f7])}`);
+            const ahead = Math.max(0, Math.round((audio.tailTime - audio.context.currentTime) * 1000));
+            text('audio-queue', audio.context.state !== 'running' ? '网页音频未启动 · 点击画面启用' :
+                `网页缓冲 ${ahead} ms · 欠载 ${audio.underruns} 次 · 丢弃 ${audio.droppedSamples} 样本`);
         }
     }
 
