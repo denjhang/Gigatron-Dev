@@ -13,6 +13,7 @@
 #include "imgui_impl_sdl2.h"
 #include "imgui_impl_opengl3.h"
 #include "imgui_freetype.h" // Add this include
+#include "imgui_internal.h" // For ImFloor
 
 // OpenGL loader (GLEW) must be included before SDL_opengl.h
 #include <GL/glew.h>
@@ -520,22 +521,33 @@ void BuildFonts(float dpi_scale)           // dpi_scale = 系统返回的 125%/1
 
     // 尝试加载 Roboto-Medium.ttf，如果不存在则尝试 Cousine-Regular.ttf
     // 确保字体文件路径正确，这里假设它们在 imgui-master-20251217/misc/fonts/ 目录下
-    if (!io.Fonts->AddFontFromFileTTF("imgui-master-20251217/misc/fonts/Roboto-Medium.ttf", cfg.SizePixels, &cfg, io.Fonts->GetGlyphRangesChineseSimplifiedCommon()))
+    // 尝试加载 Windows 系统字体，例如 "C:\\Windows\\Fonts\\segoeui.ttf" 或 "C:\\Windows\\Fonts\\msyh.ttc" (微软雅黑)
+    // 如果系统字体加载失败，则尝试项目内的字体
+    // 最后如果都失败，则回退到默认字体
+    const char* system_font_path = "C:\\Windows\\Fonts\\msyh.ttc"; // 微软雅黑
+    if (!io.Fonts->AddFontFromFileTTF(system_font_path, cfg.SizePixels, &cfg, io.Fonts->GetGlyphRangesChineseSimplifiedCommon()))
     {
-        // 如果 Roboto-Medium.ttf 加载失败，尝试加载 Cousine-Regular.ttf
-        if (!io.Fonts->AddFontFromFileTTF("imgui-master-20251217/misc/fonts/Cousine-Regular.ttf", cfg.SizePixels, &cfg, io.Fonts->GetGlyphRangesChineseSimplifiedCommon()))
+        fprintf(stderr, "WARNING: Could not load system font '%s'. Trying project fonts.\n", system_font_path);
+        if (!io.Fonts->AddFontFromFileTTF("imgui-master-20251217/misc/fonts/Roboto-Medium.ttf", cfg.SizePixels, &cfg, io.Fonts->GetGlyphRangesChineseSimplifiedCommon()))
         {
-            // 如果两者都失败，则回退到默认字体
-            io.Fonts->AddFontDefault();
-            fprintf(stderr, "WARNING: Could not load Roboto-Medium.ttf or Cousine-Regular.ttf. Using default ImGui font.\n");
+            if (!io.Fonts->AddFontFromFileTTF("imgui-master-20251217/misc/fonts/Cousine-Regular.ttf", cfg.SizePixels, &cfg, io.Fonts->GetGlyphRangesChineseSimplifiedCommon()))
+            {
+                io.Fonts->AddFontDefault();
+                fprintf(stderr, "WARNING: Could not load any specified fonts. Using default ImGui font.\n");
+            }
         }
     }
     
     io.Fonts->Build();                     // 真正生成位图
 }
 
+// Helper function for pixel alignment
+inline float PixelAlign(float x) { return ImFloor(x + 0.5f); }
 
 int main(int argc, char* argv[]) {
+    // Disable DPI scaling for the process
+    SetProcessDPIAware();
+
     GigatronState gt_state;
     int display_w, display_h; // 声明移到 main 函数开头
     int16_t audio_buffer[BUFFER_SAMPLES * 2]; // Stereo samples
@@ -685,6 +697,10 @@ int main(int argc, char* argv[]) {
     // Setup Dear ImGui style
     ImGui::StyleColorsDark();
     //ImGui::StyleColorsLight();
+
+    // Enable software anti-aliased lines and fills
+    ImGui::GetStyle().AntiAliasedLines = true;
+    ImGui::GetStyle().AntiAliasedFill = true;
 
     // Setup Platform/Renderer backends
     ImGui_ImplSDL2_InitForOpenGL(window, gl_context);
