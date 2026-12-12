@@ -1,0 +1,26 @@
+#include <windows.h>
+
+// 加速器表定义
+100 ACCELERATORS
+BEGIN
+    "Z", 1015, CONTROL, VIRTKEY  // Ctrl+Z -> 撤销
+    "Y", 1016, CONTROL, VIRTKEY  // Ctrl+Y -> 重做
+END
+
+// 图标资源定义 - 使用数字ID
+100             ICON    "icons/open.ico"
+101             ICON    "icons/save.ico"
+102             ICON    "icons/back.ico"
+103             ICON    "icons/forward.ico"
+104             ICON    "icons/up.ico"
+105             ICON    "icons/zoom_in.ico"
+106             ICON    "icons/zoom_out.ico"
+107             ICON    "icons/grid.ico"
+108             ICON    "icons/refresh.ico"
+109             ICON    "icons/about.ico"
+110             ICON    "icons/pencil.ico"
+111             ICON    "icons/picker.ico"
+112             ICON    "icons/color.ico"
+113             ICON    "icons/language.ico"
+114             ICON    "icons/undo.ico"
+115             ICON    "icons/redo.ico"
