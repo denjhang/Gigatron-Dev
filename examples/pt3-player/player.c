@@ -6,7 +6,8 @@
 #include "album.h"
 
 extern int pt_pitch(const byte *step, const byte *orn, int note, int *accum);
-extern void pt_voice(int channel, unsigned key, int volume, int wave);
+extern void pt_wait(int frame, int half_lines);
+extern void pt_commit(const unsigned *packet);
 extern void show_song(const char *title, int index, int total);
 extern void show_mode(int paused, int high);
 
@@ -154,8 +155,7 @@ static void instrument(Voice *v)
 {
     const byte *s;
     int a, b, add, level, tone, remaining;
-    v->buzz = v->gain = 0;
-    if (!v->enabled) return;
+    if (!v->enabled) { v->buzz = v->gain = 0; return; }
     s = v->sample + 2 + 4 * v->sp;
     a = *s; b = s[1];
     tone = pt_pitch(s, v->orn + 2 + v->op, v->note, v->offsets) + v->sliding;
@@ -180,7 +180,8 @@ static void instrument(Voice *v)
     if (level < 0) level = 0;
     level = volume_table[16 * v->volume + level];
     v->buzz = v->envelope && !(a & 1);
-    add = (((a >> 1) & 31) ^ 16) - 16;
+    add = 0;
+    if (a & 62) add = (((unsigned)(a & 62) >> 1) ^ 16) - 16;
     if (b & 128) {
         add += v->env_offset;
         if (b & 32) v->env_offset = add;
@@ -192,16 +193,17 @@ static void instrument(Voice *v)
         if (v->buzz) level = 38;
         if (level > noise_gain) noise_gain = level;
     }
-    v->tone_on = !(b & 16);
-    v->gain = v->tone_on ? level : 0;
+    v->tone_on = (b & 16) ^ 16;
+    if (b & 16) level = 0;
+    v->gain = level;
     if (++v->sp >= v->sample[1]) v->sp = v->sample[0];
     if (++v->op >= v->orn[1]) v->op = v->orn[0];
 }
 
 static unsigned lookup(const unsigned **pages, unsigned index)
 {
-    int page = index / 48;
-    return pages[page][index - page * 48];
+    unsigned block = index >> 4;
+    return pages[block][index & 15];
 }
 
 static unsigned buzz_key(void)
@@ -227,50 +229,60 @@ static unsigned buzz_key(void)
     /* Slow envelopes only: tick-rate amplitude, no high-rate AM. */
     if (p < 70) slow_level = 0;
     else {
-        int steps;
-        unsigned long time = (unsigned long)slow_phase + 4433;
-        steps = time / p;
-        slow_phase = time % p;
-        while (steps--) {
-            if (attack && slow_level < 31) slow_level++;
-            else if (!attack && slow_level) slow_level--;
-            else if (shape == 8 || shape == 12) slow_level = attack ? 0 : 31;
-            else if (shape == 10 || shape == 14) attack ^= 4;
-            else { slow_level = 0; attack = 0; break; }
-        }
+        /* Fold a complete slow-envelope span in constant time. Avoid two
+           long divisions and up to 63 individual volume steps per tick. */
+        unsigned time = slow_phase + 4433;
+        int steps, pos;
+        if (time < slow_phase) {
+            time -= p;
+            steps = 1 + time / p;
+        } else steps = time / p;
+        slow_phase += 4433 - steps * p;
+        if (shape == 10 || shape == 14) {
+            pos = ((attack ? slow_level : 63 - slow_level) + steps) & 63;
+            attack = pos < 32 ? 4 : 0;
+            slow_level = attack ? pos : 63 - pos;
+        } else if (shape == 8 || shape == 12) {
+            slow_level = (slow_level + (attack ? steps : -steps)) & 31;
+        } else if (steps > (attack ? 31 - slow_level : slow_level)) {
+            slow_level = attack = 0;
+        } else slow_level += attack ? steps : -steps;
     }
     return 0;
 }
 
-static byte meter[3], waves[3];
-static unsigned keys_out[3];
+static unsigned packet[8];
 static void mix(void)
 {
-    int i, gain, wave;
+    Voice *v;
+    unsigned *dst = packet;
+    int gain, wave;
     unsigned key, buzz = 0, p;
     byte used = 0;
     noise_gain = env_add = 0;
-    for (i = 0; i < 3; i++) instrument(voices + i);
+    instrument(voices);
+    instrument(voices + 1);
+    instrument(voices + 2);
     if (voices[0].buzz || voices[1].buzz || voices[2].buzz || env_count) buzz = buzz_key();
-    for (i = 0; i < 3; i++) {
-        Voice *v = voices + i;
+    for (v = voices; v < voices + 3; v++) {
         gain = v->gain;
         if (v->buzz && buzz) {
             /* One shared envelope source, even when the tone gate is open. */
             gain = used ? 0 : 55;
             used = 1;
             wave = SAW;
-            key = buzz;
+            key = gain ? buzz : 0;
         } else {
             if (v->buzz && v->tone_on) gain = slow_level * 2;
             wave = PULSE;
             p = v->period;
             key = gain ? lookup(tone_keys, p < 1024 ? p : 1024 + ((p - 1024) >> 2)) : 0;
         }
-        meter[i] = gain;
-        keys_out[i] = gain ? key : 0;
-        waves[i] = wave;
+        *dst++ = makew(wave, 127 - gain);
+        *dst++ = key;
     }
+    packet[6] = makew(NOISE, 127 - noise_gain);
+    packet[7] = noise_gain ? noise_keys[noise_period] : 0;
 }
 
 /* Decode ahead; commit all four voices together at the next music deadline. */
@@ -281,11 +293,19 @@ static void advance(void)
     mix();
 }
 
-static void commit_voices(void)
+/* Update a single changed strip on a light tick, never all 1440 pixels. */
+static byte widths[3];
+static void meter(int bar)
 {
-    int i;
-    for (i = 0; i < 3; i++) pt_voice(i + 1, keys_out[i], meter[i], waves[i]);
-    pt_voice(4, noise_gain ? noise_keys[noise_period] : 0, noise_gain, NOISE);
+    int gain = 127 - (packet[2 * bar] & 255);
+    int width = gain + (gain >> 1);
+    int old = widths[bar];
+    unsigned dst = makew(51 + 11 * bar, 52);
+    if (width > old)
+        SYS_Fill(dst + old, bar == 0 ? 0x3c : bar == 1 ? 0x3e : 0x0f, makew(5, width - old));
+    else if (width < old)
+        SYS_Fill(dst + width, 0x10, makew(5, old - width));
+    widths[bar] = width;
 }
 
 static void begin(void)
@@ -306,6 +326,7 @@ static void begin(void)
         voices[i].volume = 15;
     }
     pattern();
+    widths[0] = widths[1] = widths[2] = 0;
     show_song(titles[song_index], song_index, SONG_COUNT);
     show_mode(0, high);
     advance();
@@ -314,18 +335,25 @@ static void begin(void)
 
 int main(void)
 {
-    byte last = 0, keys, pressed, then, now, bar = 0;
-    unsigned phase = 0;
+    byte last = 0, keys, pressed, frame, bar = 0;
+    unsigned line;
     SYS_SetMode(3);
     sound_enable_all_channels();
     sound_reset(2);
     begin();
-    then = frameCount;
+    /* 625 scanlines per tick = one 521-line frame plus 104 lines. */
+    frame = frameCount + 1;
+    line = 104;
     for (;;) {
-        now = frameCount;
-        if (now == then) continue;
-        phase += (byte)(now - then) * 521;
-        then = now;
+        pt_wait(frame, line * 2);
+        if (!paused) {
+            pt_commit(packet);
+            ticks++;
+            soundTimer = 255;
+        }
+        frame++;
+        line += 104;
+        if (line >= 521) { line -= 521; frame++; }
         keys = ~buttonState;
         pressed = keys & ~last;
         last = keys;
@@ -333,30 +361,30 @@ int main(void)
             if (pressed & buttonRight) song_index = song_index + 1 == SONG_COUNT ? 0 : song_index + 1;
             else song_index = song_index ? song_index - 1 : SONG_COUNT - 1;
             begin();
-            then = frameCount;
-            phase = 0;
+            frame = frameCount + 1;
+            line = 104;
             continue;
         }
         if (pressed & (buttonStart | buttonA)) {
-            if (pressed & buttonStart) paused ^= 1;
+            byte was_playing = !paused;
             if (pressed & buttonA) high ^= 1;
-            if (paused) sound_all_off();
-            show_mode(paused, high);
-        }
-        if (paused) { phase = 0; continue; }
-        soundTimer = 255;
-        if (phase >= 625) {
-            phase -= 625;
-            commit_voices();
-            ticks++;
-            advance();
-        } else {
-            for (bar = 0; bar < 3; bar++) {
-                int width = meter[bar] + (meter[bar] >> 1);
-                unsigned dst = makew(51 + 11 * bar, 52);
-                if (width) SYS_Fill(dst, bar == 0 ? 0x3c : bar == 1 ? 0x3e : 0x0f, makew(5, width));
-                SYS_Fill(dst + width, 0x10, makew(5, 96 - width));
+            if (pressed & buttonStart) {
+                paused ^= 1;
+                if (paused) sound_all_off();
             }
+            show_mode(paused, high);
+            /* Drawing text can take longer than a tick. Re-anchor instead of
+               rushing through overdue notes, and prepare exactly one new tick. */
+            if (was_playing) advance();
+            frame = frameCount + 1;
+            line = 104;
+            continue;
         }
+        if (paused) continue;
+        if (countdown) {
+            meter(bar);
+            if (++bar == 3) bar = 0;
+        }
+        advance();
     }
 }

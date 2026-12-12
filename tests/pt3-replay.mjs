@@ -67,9 +67,26 @@ for (let i = 0; i < cpu.hz && boots < 2; i++) {
 assert.equal(boots, 2, 'ROM did not reach Main');
 loadGt1(cpu, new DataView(gt1.buffer, gt1.byteOffset, gt1.byteLength));
 
+// Measure from advance() entry to the first vCPU fetch back in main. This
+// includes the ROM's interleaved video time but excludes the scheduling wait.
+const entry = map.fragments.find(f => f.name === 'advance' && f.kind === 'CODE').start;
+const mainCode = new Uint8Array(65536);
+for (const f of map.fragments) {
+    if (f.kind === 'CODE' && f.name === 'main') mainCode.fill(1, f.start, f.end);
+}
+const decodeCycles = [], gaps = [];
+let decodeStart = 0;
 function scan(measure = false, partial = false) {
     let line = 0, low = ram[ticks];
     for (let cycle = 1; cycle <= frameCycles; cycle++) {
+        if (measure && cpu.pc === 0x307) {
+            const pc = cpu.y * 256 + cpu.x;
+            if (pc === entry) decodeStart = frames * frameCycles + cycle;
+            else if (decodeStart && mainCode[pc]) {
+                decodeCycles.push(frames * frameCycles + cycle - decodeStart);
+                decodeStart = 0;
+            }
+        }
         cpu.tick();
         // A word store can straddle VSYNC. Observe only the low-byte write of
         // each ++ticks, including ff -> 00, never a torn or repeated word.
@@ -181,6 +198,7 @@ function recordTick(cycle) {
     if (noiseOn()) noiseTicks++;
     if (lastCycle) {
         const gap = cycle - lastCycle;
+        gaps.push(gap);
         maxGap = Math.max(maxGap, gap);
         // A 50 Hz tick can straddle two 60 Hz refreshes. Allow four scanlines
         // for polling and the final register writes; report the exact maximum too.
@@ -237,6 +255,14 @@ if (values.dump) {
 const seconds = frames * frameCycles / cpu.hz;
 const tail = frames - lastCycle / frameCycles;
 if (tail > 2 + 4 / lines) anomaly(`no tick for final ${tail.toFixed(3)} frames`, frames);
+function timings(samples) {
+    const ms = samples.map(n => n * 1000 / cpu.hz).sort((a, b) => a - b);
+    const pct = p => +(ms[Math.floor((ms.length - 1) * p)] ?? 0).toFixed(3);
+    return {min: pct(0), median: pct(.5), p99: pct(.99), max: pct(1)};
+}
+const gapMs = timings(gaps), decodeMs = timings(decodeCycles);
+const late = gaps.filter(n => Math.abs(n - cpu.hz / 50) > cpu.hz / 1000).length;
+console.log('Timing (ms)', {gapMs, decodeMs, outside1ms: late});
 console.log('Playback', {
     frames, seconds, ticks: count, ticksPerSecond: +(count / seconds).toFixed(4),
     firstFullSeconds: bySecond.slice(0, Math.floor(seconds)),
@@ -244,7 +270,7 @@ console.log('Playback', {
     noiseTicks, noiseFrames, audioFrames, anomalies, examples, ...(values.loop && { looped }),
 });
 if (values.summary) console.log(JSON.stringify({song, initialTicks, count, frames, audioFrames,
-    buzzTicks, maxGapMs: maxGap * 1000 / cpu.hz, pitchHash: pitches.digest('hex')}));
+    buzzTicks, gapMs, decodeMs, late, maxGapMs: maxGap * 1000 / cpu.hz, pitchHash: pitches.digest('hex')}));
 assert(count || frames < 3, 'No music ticks');
 if (values.loop) assert(looped, `No loop within ${budget} frames; increase --frames`);
 

@@ -69,8 +69,11 @@ def emit(work, files):
         def lookup(name, values):
             chunks = []
             for i in range(0, len(values), 48):
-                chunks.append(f'{name}_{i}')
-                array(chunks[-1], values[i:i+48])
+                chunk = f'{name}_{i}'
+                array(chunk, values[i:i+48])
+                # Three 16-word views avoid per-voice division by 48.
+                for off in range(0, min(len(values) - i, 48), 16):
+                    chunks.append(f'{chunk}+{off}')
             print('const unsigned *' + name + '[] = {', ','.join(chunks), '};', file=out)
         lookup('tone_keys', [key(CLOCK / (16 * max(p, 1))) for p in divs])
         lookup('buzz_keys', [key(CLOCK / (256 * max(p, 1))) for p in range(347)])

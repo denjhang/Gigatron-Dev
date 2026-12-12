@@ -90,15 +90,18 @@ def check(job):
     ticks = result['count'] + result['initialTicks']
     rate = result['count'] * 31250 / (521 * result['frames'])
     print(f'{file.name} #{index} {PACK["title"](module)}: {ticks}/{count} ticks, {rate:.3f} Hz, '
-          f'gap {result["maxGapMs"]:.2f} ms, buzz {result["buzzTicks"]}/{buzz}, '
+          f'gap {result["gapMs"]["min"]:.2f}..{result["maxGapMs"]:.2f} ms, '
+          f'outside1ms {result["late"]}, decodeMax {result["decodeMs"]["max"]:.2f} ms, buzz {result["buzzTicks"]}/{buzz}, '
           f'slow {slow}, pitch {"OK" if match else "diff"}', flush=True)
     return (ticks == count and abs(rate - 50) < .1 and result['audioFrames'] > 0
-            and result['buzzTicks'] == buzz and match)
+            and result['buzzTicks'] == buzz and match
+            and result['late'] <= count // 1000 and result['maxGapMs'] < 25)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('library', type=Path)
+    parser.add_argument('--build', type=Path, default=ROOT / 'build', help='GT1 directory for before/after tests')
     parser.add_argument('--jobs', type=int, default=2)
     parser.add_argument('--first', type=int, help='check just the first N tracks')
     args = parser.parse_args()
@@ -106,7 +109,7 @@ if __name__ == '__main__':
     for i, volume in enumerate(PACK['albums'](args.library, 31000), 1):
         filename = 'pt3.gt1' if i == 1 else f'pt3-{i:02d}.gt1'
         for j, path in enumerate(volume, 1):
-            tasks.append((ROOT / 'build' / filename, j, path))
+            tasks.append((args.build.resolve() / filename, j, path))
     with ThreadPoolExecutor(args.jobs) as pool:
         ok = list(pool.map(check, tasks[:args.first]))
     print(f'{sum(ok)}/{len(ok)} passed')
