@@ -24,7 +24,7 @@ python scripts/build.py music
 | 第一次读 GLCC 和汇编 | [从一段 C 看懂 Python、vCPU 与内存映射](docs/hardware/glcc-from-c.md) · [128K7 与 ROMvX0 的精灵移植对照](docs/graphics/128k7-vs-vx0.md) |
 | 了解目前能做什么 | [状态与复核结果](docs/project-status.md) · [时间线](docs/development-history.md) · [下一步](docs/roadmap.md) |
 | 延续游戏 | [玩法及注意事项](games/block-shooter/README.md) · [主程序](games/block-shooter/src/main.c) · [滚动与擦除](docs/graphics/README.md) |
-| 制作或播放音乐 | [声音驱动](docs/audio/sound-engine.md) · [事件编码](docs/audio/music-format.md) · [乐器宏](docs/audio/instrument-macros.md) · [Tracker](docs/audio/tracker.md) |
+| 制作或播放音乐 | [PT3 直解播放器与五卷曲单](examples/pt3-player/README.md) · [声音驱动](docs/audio/sound-engine.md) · [事件编码](docs/audio/music-format.md) · [乐器宏](docs/audio/instrument-macros.md) · [Tracker](docs/audio/tracker.md) |
 | 仿真与 ROM | [原版轻量桌面入口](emulator/README.md) · [128k7s8 重建](docs/hardware/rom128k7.md) |
 | 接手或追溯改动 | [模块关系](docs/architecture.md) · [迁移映射](docs/migration-map.md) · [29 个快照](docs/snapshots.md) · [第三方来源](third_party/README.md) |
 

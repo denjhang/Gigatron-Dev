@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path, PureWindowsPath
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -94,7 +95,8 @@ def prepare_music(work, song, seconds, piano_accuracy):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('target', choices=['game', 'music', 'scrolling', 'harbor'])
+    parser.add_argument('target', choices=['game', 'music', 'scrolling', 'harbor', 'pt3'])
+    parser.add_argument('--library', type=Path, help='MmcM library root for pt3 (or set PT3_ROOT)')
     parser.add_argument('--song', type=Path, help='trusted local .mid, .gbas or generated .gbas.c')
     parser.add_argument('--time', type=float, help='pass a positive time limit to the MIDI converter')
     parser.add_argument('--piano-accuracy', type=int, metavar='HZ', help='override Instrument_0 macro rate')
@@ -109,6 +111,26 @@ def main():
     if not cc.is_file():
         raise SystemExit('Set GLCC_ROOT or restore the local toolchain; see toolchain/README.md.')
     BUILD.mkdir(exist_ok=True)
+    if args.target == 'pt3':
+        demo = ROOT / 'examples/pt3-player'
+        pack = runpy.run_path(str(demo / 'pack.py'))
+        config = ROOT / '.local/pt3-library.txt'
+        library = args.library or os.environ.get('PT3_ROOT')
+        if not library:
+            library = config.read_text(encoding='utf-8').strip() if config.is_file() else ROOT / '.local/mmcm'
+        for i, volume in enumerate(pack['albums'](Path(library), 31000), 1):
+            with tempfile.TemporaryDirectory(dir=BUILD) as folder:
+                work = Path(folder)
+                pack['emit'](work, volume)
+                for src in ['player.c', 'display.c', 'pt3.s']:
+                    shutil.copyfile(demo / src, work / src)
+                shutil.copyfile(ROOT / 'sdk/audio/sound.s', work / 'sound.s')
+                name = 'pt3' if i == 1 else f'pt3-{i:02d}'
+                print(name, [pack['title'](f) for f in volume], flush=True)
+                compile_gt1(cc, work, name, None, ['player.c', 'pt3.s', 'display.c', 'sound.s'])
+        return
+    if args.library:
+        parser.error('--library requires pt3')
     with tempfile.TemporaryDirectory(dir=BUILD) as folder:
         work = Path(folder)
         if args.target == 'music':
@@ -136,33 +158,39 @@ def main():
         else:
             shutil.copyfile(ROOT / 'examples/scrolling-test/scrolling.c', work / 'scrolling.c')
             name, overlay, sources = 'scrolling', None, ['scrolling.c']
-        filename = name + '.gt1'
-        opts = ['-map=64k,./' + overlay, '--no-runtime-bss'] if overlay else ['-map=64k']
-        # On Windows glcc's os.execv can return control before lcc exits.
-        # Drain the inherited pipe to EOF before removing the build directory.
-        result = subprocess.run([sys.executable, '-B', cc, '-o', filename, '-rom=dev7', *opts,
-                                 '--fragments', *sources], cwd=work,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        gt1 = work / filename
-        if result.returncode or not gt1.is_file():
-            sys.stdout.buffer.write(result.stdout)
-            raise SystemExit(f'GLCC failed to produce {filename}')
-        diagnostics, _, report = result.stdout.partition(b'\nFragment map')
-        if diagnostics.strip():
-            sys.stdout.buffer.write(diagnostics.rstrip() + b'\n')
-        digest = hashlib.sha256(gt1.read_bytes()).hexdigest()
-        layout = dict(sha256=digest, fragments=parse_fragments(report))
-        sidecar = work / (filename + '.map.json')
-        sidecar.write_text(json.dumps(layout, indent=2) + '\n', encoding='utf-8')
-        if args.target == 'music':
-            dest = BUILD / 'music_data_c'
-            dest.mkdir(exist_ok=True)
-            for data in work.glob('*.gbas.c'):
-                data.replace(dest / data.name)
-        # Publish the map before replacing the GT1 that triggers live reload.
-        sidecar.replace(BUILD / sidecar.name)
-        out = gt1.replace(BUILD / filename)
-        print(f'{out.name}: {out.stat().st_size} bytes, SHA-256 {digest}')
+        compile_gt1(cc, work, name, overlay, sources, args.target == 'music')
+
+
+def compile_gt1(cc, work, name, overlay, sources, music=False):
+    filename = name + '.gt1'
+    opts = ['-map=64k,./' + overlay, '--no-runtime-bss'] if overlay else ['-map=64k']
+    if name.startswith('pt3'):
+        opts.extend(['--no-runtime-bss', '--long-function-segment-size=64'])
+    # On Windows glcc's os.execv can return control before lcc exits.
+    # Drain the inherited pipe to EOF before removing the build directory.
+    result = subprocess.run([sys.executable, '-B', cc, '-o', filename, '-rom=dev7', *opts,
+                             '--fragments', *sources], cwd=work,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    gt1 = work / filename
+    if result.returncode or not gt1.is_file():
+        sys.stdout.buffer.write(result.stdout)
+        raise SystemExit(f'GLCC failed to produce {filename}')
+    diagnostics, _, report = result.stdout.partition(b'\nFragment map')
+    if diagnostics.strip():
+        sys.stdout.buffer.write(diagnostics.rstrip() + b'\n')
+    digest = hashlib.sha256(gt1.read_bytes()).hexdigest()
+    layout = dict(sha256=digest, fragments=parse_fragments(report))
+    sidecar = work / (filename + '.map.json')
+    sidecar.write_text(json.dumps(layout, indent=2) + '\n', encoding='utf-8')
+    if music:
+        dest = BUILD / 'music_data_c'
+        dest.mkdir(exist_ok=True)
+        for data in work.glob('*.gbas.c'):
+            data.replace(dest / data.name)
+    # Publish the map before replacing the GT1 that triggers live reload.
+    sidecar.replace(BUILD / sidecar.name)
+    out = gt1.replace(BUILD / filename)
+    print(f'{out.name}: {out.stat().st_size} bytes, SHA-256 {digest}')
 
 
 if __name__ == '__main__':
