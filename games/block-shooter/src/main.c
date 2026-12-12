@@ -106,6 +106,8 @@ static int auto_scroll_active = 0; // 自动滚动是否激活
 static int auto_scroll_target_distance = 0; // 自动滚动的目标距离
 static int auto_scroll_current_distance = 0; // 当前自动滚动的距离
 static int auto_scroll_direction = 0; // 自动滚动的方向
+static int auto_scroll_preparing = 0; // 自动滚动准备状态，0=未准备，1=准备中
+static int shooting_disabled = 0; // 射击是否被禁用，0=启用，1=禁用
 
 // 演示模式相关变量
 static int demo_mode = 0; // 演示模式标志，0=关闭，1=开启
@@ -129,6 +131,10 @@ static int demo_diagonal_move = 0; // 演示模式是否使用斜线移动，0=�
 static int demo_dx = 0; // 演示模式X方向速度分量
 static int demo_dy = 0; // 演示模式Y方向速度分量
 static int demo_can_shoot_while_moving = 1; // 演示模式是否可以在移动时射击，0=否，1=是
+
+// 主角子弹发射计时器
+static int player_shoot_timer = 0; // 主角子弹发射计时器
+static int player_shoot_interval = 3; // 主角子弹发射间隔，3帧
 
 void bg()
 {
@@ -471,6 +477,11 @@ static void spawn_enemy()
 static void shoot_bullets(int direction)
 {
     int i;
+    
+    // 检查射击是否被禁用
+    if (shooting_disabled) {
+        return;
+    }
     
     // 检查活跃子弹数量是否已达到上限
     if (active_bullet_count >= 4) {
@@ -1051,6 +1062,8 @@ static void reset_game()
     auto_scroll_target_distance = 0;
     auto_scroll_current_distance = 0;
     auto_scroll_direction = 0;
+    auto_scroll_preparing = 0;
+    shooting_disabled = 0;
     
     // 重置演示模式相关变量
     demo_mode = 0;
@@ -1074,6 +1087,9 @@ static void reset_game()
     demo_dx = 0;
     demo_dy = 0;
     demo_can_shoot_while_moving = 1;
+    
+    // 重置主角子弹发射计时器
+    player_shoot_timer = 0;
     
     // 重绘背景
     bg();
@@ -1358,18 +1374,21 @@ static void demo_auto_shoot()
         demo_target_enemy = best_enemy;
     }
     
-    // 瞄准逻辑：需要稳定瞄准一段时间才能射击，确保不发射空枪
-    // 允许在移动时射击，所以瞄准时间可以更短
+    // 增强瞄准逻辑：考虑子弹体积，精确瞄准敌人中心
     if (demo_target_enemy != -1 && demo_can_shoot_while_moving) {
         Enemy *target = &enemies[demo_target_enemy];
         
-        // 使用预判位置进行瞄准
-        int target_x = demo_enemy_predict_x;
-        int target_y = demo_enemy_predict_y;
+        // 使用预判位置进行瞄准，考虑子弹体积（6x6像素）
+        int target_x = demo_enemy_predict_x + target->sprite.w / 2; // 敌人中心X坐标
+        int target_y = demo_enemy_predict_y + target->sprite.h / 2; // 敌人中心Y坐标
         
-        int dx = abs(target_x - playerSprite.screen_x);
-        int dy = abs(target_y - playerSprite.screen_y);
-        int distance = dx + dy;
+        // 计算从玩家中心到敌人中心的向量
+        int player_center_x = playerSprite.screen_x + playerSprite.w / 2;
+        int player_center_y = playerSprite.screen_y + playerSprite.h / 2;
+        
+        int dx = target_x - player_center_x;
+        int dy = target_y - player_center_y;
+        int distance = abs(dx) + abs(dy);
         
         // 只有在80像素范围内才考虑射击
         if (distance < 80) {
@@ -1383,11 +1402,24 @@ static void demo_auto_shoot()
                     
                     // 根据敌人预判位置选择最优发射方向
                     int shoot_direction;
-                    int enemy_dx = target_x - playerSprite.screen_x;
-                    int enemy_dy = target_y - playerSprite.screen_y;
                     
-                    // 更精确的方向判断，考虑子弹飞行时间和斜线移动
-                    if (abs(enemy_dx) > abs(enemy_dy)) {
+                    // 更精确的方向判断，考虑子弹体积和飞行时间
+                    // 计算子弹到达目标位置需要的时间
+                    int bullet_speed = 10; // 子弹速度为10像素/帧
+                    int travel_time_x = abs(dx) / bullet_speed;
+                    int travel_time_y = abs(dy) / bullet_speed;
+                    int max_travel_time = (travel_time_x > travel_time_y) ? travel_time_x : travel_time_y;
+                    
+                    // 考虑敌人移动，调整瞄准点
+                    int adjusted_target_x = target_x + target->dx * max_travel_time;
+                    int adjusted_target_y = target_y + target->dy * max_travel_time;
+                    
+                    // 重新计算调整后的方向
+                    int adjusted_dx = adjusted_target_x - player_center_x;
+                    int adjusted_dy = adjusted_target_y - player_center_y;
+                    
+                    // 根据调整后的方向选择发射方向
+                    if (abs(adjusted_dx) > abs(adjusted_dy)) {
                         // 水平距离更大，选择左右发射
                         shoot_direction = 0;
                     } else {
@@ -1409,12 +1441,41 @@ static void demo_auto_shoot()
             demo_aimed_shot = 0;
         }
     } else {
-        // 没有目标或不允许移动时射击，重置瞄准
-        demo_aim_timer = 0;
-        demo_aimed_shot = 0;
-        
-        // 没有敌人时，不发射空枪，完全取消随机射击
-        // 这样可以确保AI不会发射空枪打空气
+        // 没有目标时，寻找新目标
+        if (active_enemy_count > 0) {
+            // 寻找最近的敌人
+            int closest_enemy = -1;
+            int closest_distance = 9999;
+            int i;
+            
+            for (i = 0; i < MAX_ENEMIES; i++) {
+                if (enemies[i].active) {
+                    // 计算从玩家中心到敌人中心的距离
+                    int enemy_center_x = enemies[i].sprite.screen_x + enemies[i].sprite.w / 2;
+                    int enemy_center_y = enemies[i].sprite.screen_y + enemies[i].sprite.h / 2;
+                    
+                    int dx = abs(enemy_center_x - (playerSprite.screen_x + playerSprite.w / 2));
+                    int dy = abs(enemy_center_y - (playerSprite.screen_y + playerSprite.h / 2));
+                    int distance = dx + dy;
+                    
+                    if (distance < closest_distance) {
+                        closest_distance = distance;
+                        closest_enemy = i;
+                    }
+                }
+            }
+            
+            if (closest_enemy != -1 && closest_distance < 60) {
+                // 设置新目标
+                demo_target_enemy = closest_enemy;
+                demo_aim_timer = 0;
+                demo_aimed_shot = 0;
+            }
+        } else {
+            // 没有敌人时，重置瞄准
+            demo_aim_timer = 0;
+            demo_aimed_shot = 0;
+        }
     }
 }
 
@@ -1573,19 +1634,55 @@ static void demo_auto_dodge(Sprite *sprite)
         int dx = predict_x - sprite->screen_x;
         int dy = predict_y - sprite->screen_y;
         
-        if (closest_distance < 30) {
-            // 非常接近，优先躲避，使用斜线移动
+        if (closest_distance < 40) {
+            // 非常接近，主动斜向运动到敌人的同一列或同一行，然后攻击
             demo_diagonal_move = 1;
             
-            // 计算远离敌人的方向
-            if (abs(dx) > abs(dy)) {
-                // 水平方向距离更大，优先水平躲避
-                demo_dx = (dx > 0) ? -player_speed : player_speed;
-                demo_dy = (-dy * player_speed) / abs(dx);
+            // 计算朝向敌人同一列或同一行的方向
+            int target_x = enemy->sprite.screen_x;
+            int target_y = enemy->sprite.screen_y;
+            
+            // 计算到目标位置的方向
+            int target_dx = target_x - sprite->screen_x;
+            int target_dy = target_y - sprite->screen_y;
+            
+            // 优先移动到同一列或同一行
+            if (abs(target_dx) > abs(target_dy)) {
+                // 水平距离更大，优先移动到同一列
+                demo_dx = (target_dx > 0) ? player_speed : -player_speed;
+                // 垂直方向微调，避免完全直线移动
+                demo_dy = (target_dy > 0) ? (player_speed / 2) : -(player_speed / 2);
+                if (demo_dy == 0) demo_dy = (SYS_Random() % 2 == 0) ? 1 : -1;
             } else {
-                // 垂直方向距离更大，优先垂直躲避
-                demo_dy = (dy > 0) ? -player_speed : player_speed;
-                demo_dx = (-dx * player_speed) / abs(dy);
+                // 垂直距离更大，优先移动到同一行
+                demo_dy = (target_dy > 0) ? player_speed : -player_speed;
+                // 水平方向微调，避免完全直线移动
+                demo_dx = (target_dx > 0) ? (player_speed / 2) : -(player_speed / 2);
+                if (demo_dx == 0) demo_dx = (SYS_Random() % 2 == 0) ? 1 : -1;
+            }
+            
+            // 确保不会后退到角落
+            int next_x = sprite->screen_x + demo_dx;
+            int next_y = sprite->screen_y + demo_dy;
+            
+            // 检查是否会进入角落区域
+            if ((next_x < CORNER_SIZE && next_y < CORNER_SIZE) || // 左上角
+                (next_x > WIDTH - CORNER_SIZE && next_y < CORNER_SIZE) || // 右上角
+                (next_x < CORNER_SIZE && next_y > HEIGHT - CORNER_SIZE) || // 左下角
+                (next_x > WIDTH - CORNER_SIZE && next_y > HEIGHT - CORNER_SIZE)) { // 右下角
+                
+                // 如果会进入角落，调整方向远离角落
+                if (next_x < CORNER_SIZE) {
+                    demo_dx = player_speed; // 向右
+                } else if (next_x > WIDTH - CORNER_SIZE) {
+                    demo_dx = -player_speed; // 向左
+                }
+                
+                if (next_y < CORNER_SIZE) {
+                    demo_dy = player_speed; // 向下
+                } else if (next_y > HEIGHT - CORNER_SIZE) {
+                    demo_dy = -player_speed; // 向上
+                }
             }
         } else if (closest_distance < 60) {
             // 中等距离，根据敌人血量和移动类型决定攻击或躲避
@@ -1667,18 +1764,24 @@ static int execute_key_action(Sprite *sprite)
 	if (move_delay < 1) move_delay = 1;
 	if (move_delay > 3) move_delay = 3;
 	
-	// A键发射左右子弹 - 每帧都可以发射
-	if(!(buttonState & KEY_A)) {
-		shoot_bullets(0);  // 0表示左右发射
+	// 更新子弹发射计时器
+	if (player_shoot_timer > 0) {
+		player_shoot_timer--;
 	}
 	
-	// B键发射上下子弹 - 在滚动时禁止发射纵向子弹，每帧都可以发射
-	if(!(buttonState & KEY_B) && scrollDirection == 0) {
-		shoot_bullets(1);  // 1表示上下发射
-	}
-	
-	// 只有当帧计数器达到移动延迟时才处理移动
+	// 只有当帧计数器达到移动延迟时才处理移动和射击
 	if (frame_counter % move_delay == 0) {
+		// A键发射左右子弹 - 每3帧发射一次
+		if(!(buttonState & KEY_A) && player_shoot_timer == 0) {
+			shoot_bullets(0);  // 0表示左右发射
+			player_shoot_timer = player_shoot_interval; // 重置发射计时器
+		}
+		
+		// B键发射上下子弹 - 在滚动时禁止发射纵向子弹，每3帧发射一次
+		if(!(buttonState & KEY_B) && scrollDirection == 0 && player_shoot_timer == 0) {
+			shoot_bullets(1);  // 1表示上下发射
+			player_shoot_timer = player_shoot_interval; // 重置发射计时器
+		}
 
 		// 检查每个按键是否被按下
 		if(!(buttonState & KEY_LEFT)) {
@@ -1814,8 +1917,16 @@ int main()
 		}
 		
 		// 自动滚动逻辑
-		if (active_enemy_count == 0 && !auto_scroll_active) {
-			// 所有敌人被击杀，启动自动滚动
+		if (active_enemy_count == 0 && !auto_scroll_active && !auto_scroll_preparing) {
+			// 所有敌人被击杀，准备自动滚动
+			auto_scroll_preparing = 1;
+			shooting_disabled = 1; // 禁止发射子弹
+		}
+		
+		// 检查是否可以开始自动滚动（所有子弹已销毁）
+		if (auto_scroll_preparing && active_bullet_count == 0) {
+			// 开始自动滚动
+			auto_scroll_preparing = 0;
 			auto_scroll_active = 1;
 			auto_scroll_target_distance = 10; // 滚动10像素
 			auto_scroll_current_distance = 0;
@@ -1849,6 +1960,7 @@ int main()
 				auto_scroll_active = 0;
 				auto_scroll_current_distance = 0;
 				scrollDirection = 0; // 停止主滚动方向
+				shooting_disabled = 0; // 恢复发射子弹功能
 			}
 		} else {
 			// 如果没有自动滚动，确保scrollDirection为0
