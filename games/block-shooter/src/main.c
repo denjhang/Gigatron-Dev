@@ -62,6 +62,8 @@ typedef struct {
     int original_color;    // 敌人原始颜色
     int hit_color_index;   // 被击中后的颜色阶段索引
     int state;             // 敌人状态：0=进入中，1=活跃
+    int stationary_timer;   // 静止计时器，记录敌人静止的时间（帧数）
+    int prev_x, prev_y;    // 上一帧的位置，用于检测是否静止
 } Enemy;
 
 #define MAX_ENEMIES 7       // 最大敌人数量
@@ -131,6 +133,18 @@ static int demo_diagonal_move = 0; // 演示模式是否使用斜线移动，0=�
 static int demo_dx = 0; // 演示模式X方向速度分量
 static int demo_dy = 0; // 演示模式Y方向速度分量
 static int demo_can_shoot_while_moving = 1; // 演示模式是否可以在移动时射击，0=否，1=是
+
+// AI行为打分系统相关变量
+#define MAX_BEHAVIOR_TYPES 8 // 最大行为类型数
+static int behavior_scores[MAX_BEHAVIOR_TYPES]; // 各种行为的得分
+static int behavior_attempts[MAX_BEHAVIOR_TYPES]; // 各种行为的尝试次数
+static int last_behavior_type = -1; // 上一次使用的行为类型
+static int last_shoot_result = 0; // 上一次射击结果，0=未射击，1=击中，-1=未击中
+static int consecutive_misses = 0; // 连续未击中次数
+static int ai_learning_enabled = 1; // AI学习是否启用，0=禁用，1=启用
+static int shoot_without_moving_penalty = 5; // 不移动就射击的惩罚分数
+static int hit_reward = 10; // 击中敌人的奖励分数
+static int miss_penalty = 2; // 未击中敌人的惩罚分数
 
 // 主角子弹发射计时器
 static int player_shoot_timer = 0; // 主角子弹发射计时器
@@ -301,6 +315,9 @@ static void init_enemies()
         enemies[i].sprite.h = 6;
         enemies[i].sprite.width_units = 1;
         enemies[i].sprite.height_units = 1;
+        enemies[i].stationary_timer = 0; // 初始化静止计时器
+        enemies[i].prev_x = 0; // 初始化上一帧位置
+        enemies[i].prev_y = 0;
     }
     active_enemy_count = 0; // 初始化活跃敌人计数
     enemy_spawn_timer = 0;  // 初始化敌人生成计时器
@@ -459,6 +476,11 @@ static void spawn_enemy()
             
             // 初始化移动距离
             enemies[i].distance_traveled = 0;
+            
+            // 初始化静止计时器和上一帧位置
+            enemies[i].stationary_timer = 0;
+            enemies[i].prev_x = enemies[i].world_x;
+            enemies[i].prev_y = enemies[i].world_y;
             
             // 转换为真实坐标
             screen_to_real_coords(&enemies[i].sprite);
@@ -624,6 +646,63 @@ static void update_enemies()
 
             int has_left_border = (enemy_left >= CORNER_SIZE && enemy_right <= WIDTH - CORNER_SIZE &&
                                    enemy_top >= CORNER_SIZE && enemy_bottom <= HEIGHT - CORNER_SIZE);
+            
+            // 检查敌人是否静止（0.5秒 = 30帧，假设60fps）
+            int is_stationary = (enemies[i].world_x == enemies[i].prev_x && enemies[i].world_y == enemies[i].prev_y);
+            
+            if (is_stationary) {
+                enemies[i].stationary_timer++;
+                // 如果静止超过0.5秒（30帧），随机分配新的行为模式
+                if (enemies[i].stationary_timer >= 30) {
+                    enemies[i].move_type = SYS_Random() % 3; // 随机选择移动类型
+                    
+                    // 根据新的move_type设置初始dx, dy
+                    switch (enemies[i].move_type) {
+                        case 0: // 直线移动
+                            enemies[i].dx = (SYS_Random() % 3 - 1) * enemies[i].speed;
+                            enemies[i].dy = (SYS_Random() % 3 - 1) * enemies[i].speed;
+                            // 确保至少有一个方向不为0
+                            if (enemies[i].dx == 0 && enemies[i].dy == 0) {
+                                enemies[i].dx = (SYS_Random() % 2 == 0) ? enemies[i].speed : -enemies[i].speed;
+                            }
+                            break;
+                        case 1: // 随机曲线移动
+                            enemies[i].dx = (SYS_Random() % 3 - 1) * enemies[i].speed;
+                            enemies[i].dy = (SYS_Random() % 3 - 1) * enemies[i].speed;
+                            // 确保至少有一个方向不为0
+                            if (enemies[i].dx == 0 && enemies[i].dy == 0) {
+                                enemies[i].dx = (SYS_Random() % 2 == 0) ? enemies[i].speed : -enemies[i].speed;
+                            }
+                            enemies[i].curve_counter = 0;
+                            break;
+                        case 2: // 追击玩家
+                            {
+                                int dx = playerSprite.screen_x - enemies[i].sprite.screen_x;
+                                int dy = playerSprite.screen_y - enemies[i].sprite.screen_y;
+                                int length = abs(dx) + abs(dy);
+                                if (length > 0) {
+                                    enemies[i].dx = (dx * enemies[i].speed) / length;
+                                    enemies[i].dy = (dy * enemies[i].speed) / length;
+                                } else {
+                                    // 如果与玩家重合，随机选择一个方向
+                                    enemies[i].dx = (SYS_Random() % 2 == 0) ? enemies[i].speed : -enemies[i].speed;
+                                    enemies[i].dy = (SYS_Random() % 2 == 0) ? enemies[i].speed : -enemies[i].speed;
+                                }
+                            }
+                            break;
+                    }
+                    
+                    // 重置静止计时器
+                    enemies[i].stationary_timer = 0;
+                }
+            } else {
+                // 敌人移动了，重置静止计时器
+                enemies[i].stationary_timer = 0;
+            }
+            
+            // 保存当前位置作为下一帧的上一帧位置
+            enemies[i].prev_x = enemies[i].world_x;
+            enemies[i].prev_y = enemies[i].world_y;
 
             if (enemies[i].state == ENEMY_STATE_ENTERING) {
                 if (has_left_border) {
@@ -883,6 +962,7 @@ static void draw_enemies()
 static void check_bullet_enemy_collisions()
 {
     int i, j;
+    int bullet_hit = 0; // 标记是否有子弹击中敌人
     
     for (i = 0; i < MAX_BULLETS; i++) {
         if (bullets[i].active) {
@@ -900,6 +980,17 @@ static void check_bullet_enemy_collisions()
                         // 销毁子弹
                         bullets[i].active = 0;
                         active_bullet_count--;
+                        
+                        // 标记有子弹击中敌人
+                        bullet_hit = 1;
+                        
+                        // AI学习：击中敌人加分
+                        if (demo_mode && ai_learning_enabled && last_behavior_type >= 0) {
+                            behavior_scores[last_behavior_type] += hit_reward;
+                            behavior_attempts[last_behavior_type]++;
+                            last_shoot_result = 1; // 标记为击中
+                            consecutive_misses = 0; // 重置连续未击中次数
+                        }
                         
                         // 敌人被击中后颜色阶段性变化
                         enemies[j].hit_color_index++;
@@ -970,6 +1061,16 @@ static void check_bullet_enemy_collisions()
                     }
                 }
             }
+        }
+    }
+    
+    // AI学习：如果没有子弹击中敌人，且上一次是射击行为，则扣分
+    if (demo_mode && ai_learning_enabled && !bullet_hit && last_shoot_result == 0) {
+        if (last_behavior_type >= 0) {
+            behavior_scores[last_behavior_type] -= miss_penalty;
+            behavior_attempts[last_behavior_type]++;
+            last_shoot_result = -1; // 标记为未击中
+            consecutive_misses++; // 增加连续未击中次数
         }
     }
 }
@@ -1088,6 +1189,17 @@ static void reset_game()
     demo_dy = 0;
     demo_can_shoot_while_moving = 1;
     
+    // 初始化AI行为打分系统
+    int i;
+    for (i = 0; i < MAX_BEHAVIOR_TYPES; i++) {
+        behavior_scores[i] = 0;
+        behavior_attempts[i] = 0;
+    }
+    last_behavior_type = -1;
+    last_shoot_result = 0;
+    consecutive_misses = 0;
+    ai_learning_enabled = 1;
+    
     // 重置主角子弹发射计时器
     player_shoot_timer = 0;
     
@@ -1111,6 +1223,12 @@ static void demo_auto_move(Sprite *sprite)
     if (frame_counter % move_delay == 0) {
         demo_move_timer++;
         demo_stable_direction_timer++;
+        
+        // AI学习：选择最佳行为类型
+        if (ai_learning_enabled && demo_move_timer % 20 == 0) { // 每20帧重新评估一次
+            int best_behavior = select_best_behavior();
+            apply_behavior(best_behavior);
+        }
         
         // 定义屏幕中心区域
         int center_x = WIDTH / 2;
@@ -1300,6 +1418,101 @@ static void demo_auto_move(Sprite *sprite)
     }
 }
 
+/* AI学习：选择最佳行为类型 */
+static int select_best_behavior()
+{
+    int best_behavior = 0;
+    int best_score = -9999;
+    int i;
+    
+    // 遍历所有行为类型，选择得分最高的
+    for (i = 0; i < MAX_BEHAVIOR_TYPES; i++) {
+        // 计算平均得分（总得分/尝试次数）
+        int avg_score = 0;
+        if (behavior_attempts[i] > 0) {
+            avg_score = behavior_scores[i] / behavior_attempts[i];
+        }
+        
+        // 如果尝试次数太少，给予一定的探索机会
+        if (behavior_attempts[i] < 3) {
+            avg_score += 5; // 给予探索奖励
+        }
+        
+        // 如果连续未击中次数过多，倾向于尝试不同的行为
+        if (consecutive_misses >= 3 && last_behavior_type == i) {
+            avg_score -= 10; // 惩罚重复失败的行为
+        }
+        
+        if (avg_score > best_score) {
+            best_score = avg_score;
+            best_behavior = i;
+        }
+    }
+    
+    return best_behavior;
+}
+
+/* AI学习：根据选择的行为类型设置移动参数 */
+static void apply_behavior(int behavior_type)
+{
+    switch (behavior_type) {
+        case 0: // 静止
+            demo_dx = 0;
+            demo_dy = 0;
+            demo_diagonal_move = 0;
+            demo_can_shoot_while_moving = 0;
+            break;
+        case 1: // 向右移动
+            demo_dx = player_speed;
+            demo_dy = 0;
+            demo_diagonal_move = 0;
+            demo_can_shoot_while_moving = 1;
+            break;
+        case 2: // 向左移动
+            demo_dx = -player_speed;
+            demo_dy = 0;
+            demo_diagonal_move = 0;
+            demo_can_shoot_while_moving = 1;
+            break;
+        case 3: // 向下移动
+            demo_dx = 0;
+            demo_dy = player_speed;
+            demo_diagonal_move = 0;
+            demo_can_shoot_while_moving = 1;
+            break;
+        case 4: // 向上移动
+            demo_dx = 0;
+            demo_dy = -player_speed;
+            demo_diagonal_move = 0;
+            demo_can_shoot_while_moving = 1;
+            break;
+        case 5: // 右上斜线移动
+            demo_dx = player_speed;
+            demo_dy = -player_speed;
+            demo_diagonal_move = 1;
+            demo_can_shoot_while_moving = 1;
+            break;
+        case 6: // 右下斜线移动
+            demo_dx = player_speed;
+            demo_dy = player_speed;
+            demo_diagonal_move = 1;
+            demo_can_shoot_while_moving = 1;
+            break;
+        case 7: // 左上斜线移动
+            demo_dx = -player_speed;
+            demo_dy = -player_speed;
+            demo_diagonal_move = 1;
+            demo_can_shoot_while_moving = 1;
+            break;
+        default: // 左下斜线移动（或其他）
+            demo_dx = -player_speed;
+            demo_dy = player_speed;
+            demo_diagonal_move = 1;
+            demo_can_shoot_while_moving = 1;
+            break;
+    }
+}
+
 /* 演示模式下的自动攻击逻辑 */
 static void demo_auto_shoot()
 {
@@ -1310,6 +1523,9 @@ static void demo_auto_shoot()
     // 允许在移动时射击，所以射击间隔可以更短
     int shoot_interval = demo_surrounded ? 2 : 3; // 被包围时每2帧发射一次，否则每3帧
     int aim_required_time = demo_surrounded ? 2 : 3; // 被包围时需要2帧瞄准，否则需要3帧
+    
+    // AI学习：如果连续未击中次数过多，倾向于移动后再射击
+    int should_move_before_shoot = (consecutive_misses >= 3);
     
     // 寻找最佳目标敌人，增强预判能力
     int best_enemy = -1;
@@ -1390,6 +1606,14 @@ static void demo_auto_shoot()
         int dy = target_y - player_center_y;
         int distance = abs(dx) + abs(dy);
         
+        // AI学习：根据连续未击中次数决定是否需要移动后再射击
+        if (should_move_before_shoot) {
+            // 连续未击中次数过多，倾向于移动后再射击
+            demo_aim_timer = 0;
+            demo_aimed_shot = 0;
+            return; // 不射击，等待移动
+        }
+        
         // 只有在80像素范围内才考虑射击
         if (distance < 80) {
             // 检查是否已经瞄准足够长时间
@@ -1399,6 +1623,24 @@ static void demo_auto_shoot()
                     demo_shoot_timer = 0;
                     demo_aim_timer = 0; // 重置瞄准计时器
                     demo_aimed_shot = 1; // 标记为瞄准射击
+                    
+                    // AI学习：记录当前行为类型
+                    int current_behavior_type;
+                    if (demo_diagonal_move) {
+                        // 斜线移动，根据主要方向分类
+                        if (abs(demo_dx) > abs(demo_dy)) {
+                            current_behavior_type = (demo_dx > 0) ? 1 : 2; // 右或左
+                        } else {
+                            current_behavior_type = (demo_dy > 0) ? 3 : 4; // 下或上
+                        }
+                    } else {
+                        // 四方向移动
+                        current_behavior_type = demo_direction + 5; // 5-8对应上下左右
+                    }
+                    
+                    // 记录行为类型
+                    last_behavior_type = current_behavior_type;
+                    last_shoot_result = 0; // 重置射击结果，等待碰撞检测
                     
                     // 根据敌人预判位置选择最优发射方向
                     int shoot_direction;
@@ -1478,6 +1720,7 @@ static void demo_auto_shoot()
         }
     }
 }
+
 
 /* 检测是否被包围 */
 static int check_if_surrounded(Sprite *sprite)
