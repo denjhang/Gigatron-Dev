@@ -10,7 +10,8 @@ ROOT = HERE.parents[1]
 OUT = ROOT / 'build/emulator'
 LOCAL = ROOT / '.local/emulator'
 FRONTEND = ('index_128k.html', 'main.js', 'audio.js', 'blinkenlights.js',
-            'gamepad.js', 'gigatron.js', 'loader_d.js', 'spi.js', 'vga.js')
+            'gamepad.js', 'gigatron.js', 'loader_d.js', 'spi.js', 'vga.js',
+            'gt1.js', 'profile.js', 'monitor.js', 'monitor.css')
 DESKTOP = {
     'neutralino-win_x64.exe': 'a237c71f197e5a25af1b74297a838659ef9c9dd37bb6d39faab9a19d241c9aa4',
     'neutralino.js': '70e3cbb8eda2452d1a7625b6d35045074acc8d2fe607786868fd8e7a4ae91dbc',

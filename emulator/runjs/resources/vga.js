@@ -48,6 +48,7 @@ export class Vga {
         if (falling & VSYNC) {
             this.row = -1; // After 4 more CPU cycles HSYNC increments row to 0
             this.pixel = 0;
+            this.onFrame?.(this.pixels);
             this.render();
         }
 

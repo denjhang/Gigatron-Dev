@@ -1,4 +1,4 @@
-"""Serve the editable 128K frontend and local build/*.gt1 on loopback only."""
+"""Serve the editable 128K frontend, local GT1 files and their maps on loopback only."""
 import argparse
 import os
 import shutil
@@ -24,11 +24,17 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         name = urlsplit(self.path).path[1:] or 'index_128k.html'
         mime = 'application/octet-stream'
-        if GT1.fullmatch(name):
+        gt1 = name.removesuffix('.map.json')
+        if GT1.fullmatch(gt1):
             path = BUILD / name
+            if gt1 != name:
+                binary = BUILD / gt1
+                if not binary.is_file() or binary.is_symlink():
+                    return self.send_error(404)
+                mime = 'application/json'
         elif name in ('gigatron.rom', 'sd.vhd', 'favicon.ico', 'neutralino.js'):
             path = ASSETS / name
-        elif name == 'index_128k.html' or re.fullmatch(r'[a-z0-9_]+\.js', name):
+        elif name == 'index_128k.html' or re.fullmatch(r'[a-z0-9_]+\.(?:js|css)', name):
             path = HERE / 'resources' / name
             mime = 'text/html; charset=utf-8'
         else:
@@ -37,6 +43,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(404)
         if name.endswith('.js'):
             mime = 'text/javascript'
+        elif name.endswith('.css'):
+            mime = 'text/css; charset=utf-8'
         with path.open('rb') as stream:
             self.send_response(200)
             self.send_header('Content-Type', mime)

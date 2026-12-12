@@ -2,6 +2,8 @@
    intercepts the SYS_Exec that starts the main menu,
    and patches the memory with the Gt1 file instead.  */
 
+import { findSysExec, loadGt1 } from './gt1.js';
+
 const {
     Observable,
     Subject,
@@ -36,12 +38,7 @@ export class Loader {
      */
 
     findsysexec() {
-        this.sysexecaddr = -1;
-        let xad = this.cpu.rom[0x00ad];
-        let xae = this.cpu.rom[0x00ae];
-        if ((xad & 0xff00) == 0x1400 && (xae & 0xff00) == 0xe000) {
-            this.sysexecaddr = ((xad & 0xff) << 8) | (xae & 0xff);
-        }
+        this.sysexecaddr = findSysExec(this.cpu);
     }
     
     /* loading gt1 files */
@@ -92,6 +89,7 @@ export class Loader {
                 for(let i = 0; i < 65536; i++) {
                     this.cpu.rom[i] = data.getUint16(i * 2);
                 }
+                this.onRom?.(data);
                 this.findsysexec();
                 return concat(
                     defer(() => {
@@ -143,41 +141,8 @@ export class Loader {
      */
 
     loadGt1(data) {
-        let channels = 0x3;
-        let offset = 0;
-        let execaddr = 0x200;
-        while (true) {
-            let addr = data.getUint16(offset);
-            offset += 2;
-            let size = data.getUint8(offset);
-            offset += 1;
-            size = (size == 0) ? 256 : size;
-            if (!(((addr >> 8) - 1) & 0xfc) &&
-                !(((addr & 0xff) + size + 1) & 0xfe) )
-                channels = 0;
-            for (let i = 0; i < size; i++) {
-                this.cpu.ram[addr] = data.getUint8(offset);
-                offset += 1;
-                addr += 1;
-            }
-            if (offset >= data.byteLength) {
-                break;
-            }
-            if (data.getUint8(offset) == 0) {
-                execaddr = data.getUint16(offset + 1);
-                break;
-            }
-        }
-        // Set channelMask
-        this.cpu.ram[0x21] |= channels;
-        // Set the vPC and vLR exec address
-        this.cpu.ram[0x16] = (execaddr - 2) & 0xff;
-        this.cpu.ram[0x17] = (execaddr >> 8) & 0xff;
-        this.cpu.ram[0x1a] = (execaddr - 2) & 0xff;
-        this.cpu.ram[0x1b] = (execaddr >> 8) & 0xff;
-        // shortcut SYS_Exec and jump to NEXTY
-        this.cpu.nextpc = 0x300;
-        this.cpu.ac = (-18/2) & 0xff;
+        const layout = loadGt1(this.cpu, data);
+        this.onProgram?.(layout, data);
     }
 
     /** wait for call to SYS_Exec or sys_Exec */

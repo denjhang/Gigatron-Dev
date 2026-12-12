@@ -1,3 +1,4 @@
+import { attachMonitor } from './monitor.js';
 import {
     Vga,
 } from './vga.js';
@@ -180,6 +181,8 @@ $(function() {
     });
 
     let loader = new Loader(cpu);
+    let programName = gt1;
+    const monitor = attachMonitor(cpu, vga, loader, () => programName);
 
     let spi = new Spi(cpu, 0);
     spi.loadvhdurl('./sd.vhd');
@@ -218,6 +221,7 @@ $(function() {
      */
     function loadGt1(file) {
         watch = false;
+        programName = file.name;
         document.title = `${file.name} · Gigatron 128K`;
         gamepad.stop();
         spi.stop();
@@ -240,6 +244,7 @@ $(function() {
 
     function loadRom(file) {
         watch = false;
+        programName = null;
         document.title = 'Gigatron 128K';
         gamepad.stop();
         spi.stop();
@@ -350,16 +355,21 @@ $(function() {
             const playAudio = audio.context.state === 'running';
             cycles += cpu.hz * Math.min(newdate-lastdate, 0.1);
             lastdate = newdate
+            const sample = monitor.active();
+            let executed = 0;
             while (--cycles > 0) {
+                if (sample && cpu.pc === 0x307) monitor.profile.fetch(cpu);
+                executed++;
                 cpu.tick();
                 vga.tick();
                 if (playAudio) audio.tick();
                 spi.tick();
                 loader.tick();
             }
+            monitor.update(executed);
             blinkenLights.tick(); // don't need realtime update
             gamepad.tick();
-        }, 20);
+        }, gt1 ? 8 : 20); // Keep GT1 render batches shorter than a 60 Hz refresh.
  
         // Chrome suspends the AudioContext on reload
         // and doesn't allow it to be resumed unless there

@@ -15,6 +15,7 @@
     <script src="https://unpkg.com/rxjs@^7/dist/bundles/rxjs.umd.min.js"></script>
     <link rel="stylesheet" href="https://stackpath.bootstrapcdn.com/bootswatch/4.1.0/slate/bootstrap.min.css" integrity="sha384-A0hm/Pn0Gvk8w7szlEuTOZrIyQCCBNXQF9ccseoCI36nWRfMEAapo5UJ56zLPvPw" crossorigin="anonymous">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/open-iconic/1.1.1/font/css/open-iconic-bootstrap.min.css" integrity="sha256-BJ/G+e+y7bQdrYkS2RBTyNfBHpA9IuGaPmf9htub5MQ=" crossorigin="anonymous" />
+    <link rel="stylesheet" href="./monitor.css">
     <script type="module" src="./main.js"></script>
 
     <style>
@@ -245,6 +246,44 @@
         </div>
 
     </div>
+
+    <details id="scope" open>
+        <summary>GIGATRON <span class="scope-label"> / 128K &nbsp; 运行监视器</span></summary>
+        <div class="metrics">
+            <div>VGA 刷新 / 秒<strong id="refresh-fps">—</strong></div>
+            <div>画面变化 / 秒<strong id="change-fps">—</strong></div>
+            <div>仿真速度<strong id="sim-speed">—</strong></div>
+        </div>
+        <canvas id="pace" width="360" height="38" aria-label="最近 30 秒的刷新与变化趋势"></canvas>
+        <nav aria-label="调试视图">
+            <button data-pane="hot" aria-pressed="true">热点路径</button>
+            <button data-pane="ram" aria-pressed="false">内存分布</button>
+            <button data-pane="audio" aria-pressed="false">四声道</button>
+        </nav>
+        <div class="strip"><span id="map-state"></span><span id="fetch-count"></span></div>
+        <section id="pane-hot">
+            <h3>取指占比</h3><div id="hotspots"></div>
+            <h3 id="paths-caption">跨区转移 · 次数</h3><div id="paths"></div>
+            <p>含等待与重试，不代表耗时。转移含跳转、返回与中断，并非调用栈。</p>
+        </section>
+        <section id="pane-ram" hidden>
+            <h3>GT1 逻辑地址 · 每格 256 B</h3>
+            <div id="map-size"></div>
+            <div id="pages"></div>
+            <div class="keys"><i class="code"></i> 代码 <i class="data"></i> 数据 <i class="bss"></i> BSS <i class="loaded"></i> 已载 <i class="video"></i> 显存区</div>
+            <pre id="page-info"></pre>
+            <p id="banks"></p>
+        </section>
+        <section id="pane-audio" hidden>
+            <h3>声道寄存器快照</h3>
+            <pre>      keyW      wavA    wavX</pre>
+            <pre id="voice1"></pre><pre id="voice2"></pre>
+            <pre id="voice3"></pre><pre id="voice4"></pre>
+            <p id="timer"></p>
+            <p>高亮表示频率和全局计时器非零，不代表实测音量。浏览器若静音，先点击画面。</p>
+        </section>
+        <footer><button id="freeze">暂停采样</button><button id="clear-profile">清零热点</button><button id="save-profile">导出 JSON</button></footer>
+    </details>
 
     <div id="error-modal" class="modal fade" role="alert">
         <div class="modal-dialog" role="document">
