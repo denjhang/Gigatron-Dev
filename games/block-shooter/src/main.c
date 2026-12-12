@@ -54,14 +54,24 @@ typedef struct {
     int curve_counter;     // 用于随机曲线移动的计数器
     int distance_traveled;  // 敌人移动的距离
     int original_color;    // 敌人原始颜色
-    int hit_timer;         // 被击中后的计时器
+    int hit_color_index;   // 被击中后的颜色阶段索引
 } Enemy;
 
-#define MAX_ENEMIES 5       // 最大敌人数量
+#define MAX_ENEMIES 7       // 最大敌人数量
 static Enemy enemies[MAX_ENEMIES];  // 敌人数组
 static int active_enemy_count = 0;   // 活跃敌人计数
 static int enemy_spawn_timer = 0;    // 敌人生成计时器
 static int enemy_hit_count = 0;      // 敌人成功袭击玩家的次数
+
+// 新增全局变量
+static int current_difficulty = 1;     // 当前难度指数，初始为1
+static int enemies_killed_for_difficulty = 0; // 用于难度提升的击杀计数
+static int max_active_enemies = 3;     // 当前允许的最大活动敌人数量，初始为3
+static int player_total_kills = 0;     // 玩家总击杀数，用于奖励
+
+// 敌人被击中后的颜色序列，从白色开始，然后逐渐变暗
+static int enemy_hit_colors[] = {0x3F, 0x3E, 0x3C, 0x3A, 0x38, 0x36, 0x34, 0x32, 0x30}; // 白色，黄色，橙色，绿色，青色，蓝色，紫色，红色，黑色
+#define MAX_ENEMY_HIT_COLORS (sizeof(enemy_hit_colors) / sizeof(enemy_hit_colors[0]))
 
 /* 玩家生命值系统 */
 static int player_lives = 3;         // 玩家生命值
@@ -255,64 +265,36 @@ static void spawn_enemy()
     int i;
     
     // 检查是否已达到最大敌人数量
-    if (active_enemy_count >= MAX_ENEMIES) {
+    if (active_enemy_count >= max_active_enemies) {
         return;
     }
     
     // 找到一个未使用的敌人槽位
     for (i = 0; i < MAX_ENEMIES; i++) {
         if (!enemies[i].active) {
-            // 定义所有可能的敌人颜色，排除主角颜色
+            // 定义所有可能的敌人颜色
             int available_colors[] = {0x3E, 0x3C, 0x3A, 0x38, 0x36}; // 黄色、橙色、绿色、青色、蓝色
             int color_count = sizeof(available_colors) / sizeof(available_colors[0]);
-            int color_index;
-            int color_found = 0;
+            int selected_color;
             
-            // 尝试找到一个未被使用的颜色，且不能与主角颜色相同
-            for (color_index = 0; color_index < color_count; color_index++) {
-                int is_color_used = 0;
-                int j;
-                
-                // 检查是否与主角颜色相同
-                if (available_colors[color_index] == playerSprite.color) {
-                    continue;
+            // 随机选择一个颜色，确保不与主角颜色相同
+            int valid_color_found = 0;
+            int attempts = 0;
+            int color_idx; // 将声明移到循环外部
+            while (!valid_color_found && attempts < 100) { // 增加尝试次数以确保找到不同颜色
+                selected_color = available_colors[rand() % color_count];
+                if (selected_color != playerSprite.color) {
+                    enemies[i].sprite.color = selected_color;
+                    valid_color_found = 1;
                 }
-                
-                // 检查是否已被其他敌人使用
-                for (j = 0; j < MAX_ENEMIES; j++) {
-                    if (enemies[j].active && enemies[j].sprite.color == available_colors[color_index]) {
-                        is_color_used = 1;
-                        break;
-                    }
-                }
-                if (!is_color_used) {
-                    color_found = 1;
-                    break;
-                }
+                attempts++;
             }
-            
-            // 如果找到了未使用的颜色，则使用它；否则，随机选择一个（但不能与主角相同）
-            if (color_found) {
-                enemies[i].sprite.color = available_colors[color_index];
-            } else {
-                // 随机选择一个颜色，但不能与主角相同
-                int valid_color_found = 0;
-                int attempts = 0;
-                while (!valid_color_found && attempts < 10) {
-                    int random_color = available_colors[rand() % color_count];
-                    if (random_color != playerSprite.color) {
-                        enemies[i].sprite.color = random_color;
-                        valid_color_found = 1;
-                    }
-                    attempts++;
-                }
-                // 如果10次尝试都失败，使用第一个不等于主角颜色的颜色
-                if (!valid_color_found) {
-                    for (color_index = 0; color_index < color_count; color_index++) {
-                        if (available_colors[color_index] != playerSprite.color) {
-                            enemies[i].sprite.color = available_colors[color_index];
-                            break;
-                        }
+            // 如果100次尝试都失败，使用第一个不等于主角颜色的颜色
+            if (!valid_color_found) {
+                for (color_idx = 0; color_idx < color_count; color_idx++) {
+                    if (available_colors[color_idx] != playerSprite.color) {
+                        enemies[i].sprite.color = available_colors[color_idx];
+                        break;
                     }
                 }
             }
@@ -332,8 +314,8 @@ static void spawn_enemy()
             
             // 保存原始颜色
             enemies[i].original_color = enemies[i].sprite.color;
-            // 初始化被击中计时器
-            enemies[i].hit_timer = 0;
+            // 初始化被击中颜色阶段索引
+            enemies[i].hit_color_index = 0;
             
             // 随机选择移动类型（0=直线，1=随机曲线，2=追击玩家）
             enemies[i].move_type = rand() % 3;
@@ -361,40 +343,40 @@ static void spawn_enemy()
                         // 右半部分，避开右上角
                         enemies[i].sprite.screen_x = WIDTH/2 + rand() % (WIDTH/2 - 16);
                     }
-                    enemies[i].sprite.screen_y = 0;
+                    enemies[i].sprite.screen_y = 1; // 距离上边缘至少1像素
                     break;
                 case 1: // 右边缘
                     // 避开右上角和右下角的10x10区域
                     if (rand() % 2) {
                         // 上半部分，避开右上角
-                        enemies[i].sprite.screen_y = 10 + rand() % (HEIGHT/2 - 16);
+                        enemies[i].sprite.screen_y = 1 + rand() % (HEIGHT/2 - 16);
                     } else {
                         // 下半部分，避开右下角
                         enemies[i].sprite.screen_y = HEIGHT/2 + rand() % (HEIGHT/2 - 16);
                     }
-                    enemies[i].sprite.screen_x = WIDTH - 6;
+                    enemies[i].sprite.screen_x = WIDTH - 6 - 1; // 距离右边缘至少1像素
                     break;
                 case 2: // 下边缘
                     // 避开左下角和右下角的10x10区域
                     if (rand() % 2) {
                         // 左半部分，避开左下角
-                        enemies[i].sprite.screen_x = 10 + rand() % (WIDTH/2 - 16);
+                        enemies[i].sprite.screen_x = 1 + rand() % (WIDTH/2 - 16);
                     } else {
                         // 右半部分，避开右下角
                         enemies[i].sprite.screen_x = WIDTH/2 + rand() % (WIDTH/2 - 16);
                     }
-                    enemies[i].sprite.screen_y = HEIGHT - 6;
+                    enemies[i].sprite.screen_y = HEIGHT - 6 - 1; // 距离下边缘至少1像素
                     break;
                 case 3: // 左边缘
                     // 避开左上角和左下角的10x10区域
                     if (rand() % 2) {
                         // 上半部分，避开左上角
-                        enemies[i].sprite.screen_y = 10 + rand() % (HEIGHT/2 - 16);
+                        enemies[i].sprite.screen_y = 1 + rand() % (HEIGHT/2 - 16);
                     } else {
                         // 下半部分，避开左下角
                         enemies[i].sprite.screen_y = HEIGHT/2 + rand() % (HEIGHT/2 - 16);
                     }
-                    enemies[i].sprite.screen_x = 0;
+                    enemies[i].sprite.screen_x = 1; // 距离左边缘至少1像素
                     break;
             }
             
@@ -591,15 +573,6 @@ static void update_enemies()
             // 保存旧位置
             Sprite prev_enemy = enemies[i].sprite;
             
-            // 处理被击中计时器
-            if (enemies[i].hit_timer > 0) {
-                enemies[i].hit_timer--;
-                if (enemies[i].hit_timer == 0) {
-                    // 计时器结束，恢复原始颜色
-                    enemies[i].sprite.color = enemies[i].original_color;
-                }
-            }
-            
             // 根据移动类型更新位置
             switch (enemies[i].move_type) {
                 case 0: // 直线移动
@@ -673,17 +646,7 @@ static void draw_enemies()
                 enemies[i].sprite.screen_x <= WIDTH - enemies[i].sprite.w &&
                 enemies[i].sprite.screen_y >= 0 &&
                 enemies[i].sprite.screen_y <= HEIGHT - enemies[i].sprite.h) {
-                
-                // 如果敌人被击中，使用被击中颜色，否则使用当前颜色（可能是原始颜色或被击中颜色）
-                if (enemies[i].hit_timer > 0) {
-                    // 绘制被击中颜色
-                    int original_color = enemies[i].sprite.color; // 保存当前颜色
-                    enemies[i].sprite.color = 0x0F; // 被击中颜色
-                    draw_sprite(&enemies[i].sprite);
-                    enemies[i].sprite.color = original_color; // 恢复原始颜色，以便下次更新
-                } else {
-                    draw_sprite(&enemies[i].sprite);
-                }
+                draw_sprite(&enemies[i].sprite);
             }
         }
     }
@@ -711,9 +674,23 @@ static void check_bullet_enemy_collisions()
                         bullets[i].active = 0;
                         active_bullet_count--;
                         
-                        // 设置敌人被击中状态
-                        enemies[j].hit_timer = 10; // 设置一个短暂的计时器，例如10帧
-                        enemies[j].sprite.color = 0x0F; // 改变为白色（或任何你想要的被击中颜色）
+                        // 敌人被击中后颜色阶段性变化
+                        enemies[j].hit_color_index++;
+                        if (enemies[j].hit_color_index >= MAX_ENEMY_HIT_COLORS) {
+                            enemies[j].hit_color_index = MAX_ENEMY_HIT_COLORS - 1; // 达到最大阶段后保持最后一个颜色
+                        }
+                        
+                        // 设置敌人颜色，确保不与玩家颜色相同
+                        int new_color = enemy_hit_colors[enemies[j].hit_color_index];
+                        if (new_color == playerSprite.color) {
+                            // 如果新颜色与玩家颜色相同，尝试下一个颜色
+                            enemies[j].hit_color_index++;
+                            if (enemies[j].hit_color_index >= MAX_ENEMY_HIT_COLORS) {
+                                enemies[j].hit_color_index = 0; // 循环到第一个颜色
+                            }
+                            new_color = enemy_hit_colors[enemies[j].hit_color_index];
+                        }
+                        enemies[j].sprite.color = new_color;
                         
                         // 如果敌人血量为0，销毁敌人并擦除
                         if (enemies[j].health <= 0) {
@@ -724,6 +701,27 @@ static void check_bullet_enemy_collisions()
                             
                             // 增加玩家击杀计数
                             player_kill_count++;
+                            player_total_kills++; // 新增：更新总击杀数
+
+                            // 难度提升：每击杀5个敌人增加难度1，活动敌人数量加1，最多5
+                            enemies_killed_for_difficulty++;
+                            if (enemies_killed_for_difficulty >= 5) {
+                                enemies_killed_for_difficulty = 0; // 重置计数
+                                if (current_difficulty < 5) { // 难度最多为5
+                                    current_difficulty++;
+                                    if (max_active_enemies < 7) { // 活动敌人数量最多为7
+                                        max_active_enemies++;
+                                    }
+                                }
+                            }
+
+                            // 奖励：每击杀5个敌人增加生命1并且恢复颜色
+                            if (player_total_kills % 5 == 0) {
+                                player_lives++; // 增加生命
+                                // 恢复颜色到初始状态
+                                current_player_color_index = 0;
+                                playerSprite.color = player_colors[current_player_color_index];
+                            }
                             
                             // 每击杀2个敌人，速度增加1，但不大于7
                             if (player_kill_count % 2 == 0) {
@@ -819,6 +817,12 @@ static void reset_game()
     
     // 重置敌人成功袭击次数
     enemy_hit_count = 0;
+    
+    // 新增：重置难度和击杀相关变量
+    current_difficulty = 1;
+    enemies_killed_for_difficulty = 0;
+    max_active_enemies = 1;
+    player_total_kills = 0;
     
     // 重置滚动
     scrollX = 0;
@@ -977,9 +981,12 @@ int main()
 		
 		// 生成新敌人
 		enemy_spawn_timer++;
-		if (enemy_spawn_timer >= 60) { // 每60帧（约1秒）尝试生成一个敌人
+		if (enemy_spawn_timer >= 30) { // 每30帧（约0.5秒）尝试生成一个敌人
 			enemy_spawn_timer = 0;
-			spawn_enemy();
+			// 确保屏幕上至少有1个活动敌人，并根据难度指数增加活动敌人数量
+			if (active_enemy_count < max_active_enemies || active_enemy_count < 1) {
+				spawn_enemy();
+			}
 		}
 		
 		// 更新累加滚动量，固定速度为1
