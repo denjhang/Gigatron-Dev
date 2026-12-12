@@ -5,13 +5,10 @@
 #include <cmath> // For std::round
 #include <map>
 #include <fstream> // Include fstream for file operations
-#include <iomanip> // For std::setfill and std::setw
 
-#define byte unsigned char // 定义 byte 类型
-
-#include "MidiFile.h"
-#include "MidiEvent.h"
-#include "MidiMessage.h"
+#include "midifile-master/include/MidiFile.h"
+#include "midifile-master/include/MidiEvent.h"
+#include "midifile-master/include/MidiMessage.h"
 #include "ini_parser.h"
 
 // 转换 MIDI 音符索引到 Gigatron 引擎支持的范围 (12-105)
@@ -334,15 +331,6 @@ struct CustomMidiEvent {
     bool is_release_event; // 是否为释放事件
     int modulation;     // MIDI 调制轮值 (CC 1)
     int wave_value;     // 宏事件中的波形值
-    std::string macro_type; // 宏类型 (e.g., "vol", "wave", "pitch_bend")
-    int macro_value;    // 宏值
-    long macro_duration; // 宏步骤的持续时间，以 Gigatron ticks 为单位
-    bool is_on_macro; // 是否为音符“on”阶段的宏事件
-    bool is_release_macro; // 是否为音符“release”阶段的宏事件
-    long note_on_timestamp; // 对应 Note On 事件的时间戳
-    long note_off_timestamp; // 对应 Note Off 事件的时间戳
-    int note_on_velocity; // 对应 Note On 事件的力度
-    int note_on_program; // 对应 Note On 事件的乐器程序号
 };
 
 // 音符状态跟踪结构体
@@ -448,112 +436,180 @@ public:
 
                 if (message.isNoteOn()) {
                     int midi_channel = message.getChannel();
-                    int gigatron_channel = -1; // Initialize to an invalid value
-                    // int note = message.getKeyNumber(); // 移动到下面
+                    int gigatron_channel;
+                    int note = message.getKeyNumber();
 
-                    if (dynamic_allocation) {
-                        // 动态分配模式
-                        // 查找一个可用的Gigatron通道
-                        // 优先选择当前未被任何MIDI通道占用的Gigatron通道
-                        // 如果所有通道都被占用，则选择最早可用的通道（即宏执行结束最早的通道）
-                        
-                        // 动态分配模式
-                        // 查找一个可用的Gigatron通道
-                        // 优先按顺序选择当前未被任何MIDI通道占用的Gigatron通道，且其宏执行已结束
-                        // 如果所有通道都被占用，则选择最早可用的通道（即宏执行结束最早的通道）
-
-                        long earliest_available_tick = -1; // 声明一次
-                        int candidate_gigatron_channel = -1; // 声明一次
-                        bool found_free_channel = false;
-
-                        // 1. 尝试找到一个当前“真正空闲”的Gigatron通道 (按顺序1-4)
-                        for (int ch = 1; ch <= 4; ++ch) {
-                            bool is_mapped_to_any_midi_channel = false;
-                            for (auto const& [m_chan, g_chan] : _midi_channel_to_gigatron_channel_map) {
-                                if (g_chan == ch) {
-                                    is_mapped_to_any_midi_channel = true;
-                                    break;
-                                }
-                            }
-                            // 如果通道未被映射，且其宏执行已结束 (或从未被使用过)
-                            if (!is_mapped_to_any_midi_channel && _gigatron_channel_available_at_tick[ch] <= event.tick) {
-                                candidate_gigatron_channel = ch;
-                                found_free_channel = true;
-                                break; // 找到第一个空闲通道，按顺序优先
-                            }
-                        }
-
-                        if (found_free_channel) {
-                            // 找到了一个真正空闲的通道
-                            gigatron_channel = candidate_gigatron_channel;
-                            _midi_channel_to_gigatron_channel_map[midi_channel] = gigatron_channel;
-                            _gigatron_channel_last_note_on_tick[gigatron_channel] = event.tick;
-                            _debug_log << "[DYNAMIC] Assigned new Gigatron Channel " << gigatron_channel << " to MIDI Channel " << midi_channel << " (free and sequential)" << std::endl;
-                        } else {
-                            // 没有找到真正空闲的通道，所有Gigatron通道都被占用或其宏事件尚未结束
-                            // 执行FIFO策略：找到最早可用的Gigatron通道进行替换
-                            for (int ch = 1; ch <= 4; ++ch) {
-                                if (candidate_gigatron_channel == -1 || _gigatron_channel_available_at_tick[ch] < earliest_available_tick) {
-                                    earliest_available_tick = _gigatron_channel_available_at_tick[ch];
-                                    candidate_gigatron_channel = ch;
-                                }
-                            }
-
-                            // 如果当前事件的开始时间早于最早可用时间，则忽略此Note On事件
-                            // 否则，进行通道替换
-                            if (event.tick < earliest_available_tick) {
-                                _debug_log << "[DYNAMIC] Skipping Note On for MIDI Channel " << midi_channel << " (no available Gigatron channel before event tick " << event.tick << ")" << std::endl;
-                                continue; // 跳过此事件
-                            }
-
-                            gigatron_channel = candidate_gigatron_channel;
-                            // 找到被替换的MIDI通道
-                            int midi_channel_to_evict = -1;
-                            for (auto const& [m_chan, g_chan] : _midi_channel_to_gigatron_channel_map) {
-                                if (g_chan == gigatron_channel) {
-                                    midi_channel_to_evict = m_chan;
-                                    break;
-                                }
-                            }
-                            if (midi_channel_to_evict != -1) {
-                                _debug_log << "[DYNAMIC] Evicting MIDI Channel " << midi_channel_to_evict << " from Gigatron Channel " << gigatron_channel << " (earliest available at tick: " << earliest_available_tick << ")" << std::endl;
-                                _midi_channel_to_gigatron_channel_map.erase(midi_channel_to_evict);
-                                _gigatron_channel_last_note_on_tick.erase(gigatron_channel);
-                            }
-                            _midi_channel_to_gigatron_channel_map[midi_channel] = gigatron_channel;
-                            _gigatron_channel_last_note_on_tick[gigatron_channel] = event.tick;
-                            _debug_log << "[DYNAMIC] Assigned Gigatron Channel " << gigatron_channel << " to new MIDI Channel " << midi_channel << " (reassigned via FIFO)" << std::endl;
-                        }
+                    if (_midi_channel_to_gigatron_channel_map.count(midi_channel)) {
+                        // MIDI channel is already mapped
+                        gigatron_channel = _midi_channel_to_gigatron_channel_map[midi_channel];
+                        _gigatron_channel_last_note_on_tick[gigatron_channel] = event.tick;
                     } else {
-                        // 静态分配模式
-                        if (_midi_channel_to_gigatron_channel_map.count(midi_channel)) {
-                            gigatron_channel = _midi_channel_to_gigatron_channel_map[midi_channel];
-                            _gigatron_channel_last_note_on_tick[gigatron_channel] = event.tick;
-                        } else {
+                        // MIDI channel is not yet mapped
+                        if (dynamic_allocation) {
+                            // 动态分配模式：智能处理单音轨复音
                             if (_midi_channel_to_gigatron_channel_map.size() < 4) {
-                                gigatron_channel = _midi_channel_to_gigatron_channel_map.size() + 1;
+                                // Assign a new Gigatron channel
+                                gigatron_channel = _available_gigatron_channels.front();
+                                _available_gigatron_channels.erase(_available_gigatron_channels.begin());
+                                _midi_channel_to_gigatron_channel_map[midi_channel] = gigatron_channel;
+                                _gigatron_channel_last_note_on_tick[gigatron_channel] = event.tick;
+                                _debug_log << "[DYNAMIC] Assigned new Gigatron Channel " << gigatron_channel << " to MIDI Channel " << midi_channel << std::endl;
+                            } else {
+                                // All 4 Gigatron channels are in use, apply intelligent allocation for polyphony
+                                
+                                // 检查当前MIDI通道是否已有活动音符
+                                bool midi_channel_has_active_notes = false;
+                                for (auto const& [note_key, note_state] : _active_notes) {
+                                    if (note_state.active && note_state.channel == midi_channel) {
+                                        midi_channel_has_active_notes = true;
+                                        break;
+                                    }
+                                }
+                                
+                                if (midi_channel_has_active_notes) {
+                                    // 当前MIDI通道已有活动音符，需要智能分配
+                                    // 优先替换最久未使用的Gigatron通道
+                                    int oldest_gigatron_channel = -1;
+                                    long min_tick = -1;
+
+                                    for (auto const& [g_chan, tick] : _gigatron_channel_last_note_on_tick) {
+                                        if (oldest_gigatron_channel == -1 || tick < min_tick) {
+                                            min_tick = tick;
+                                            oldest_gigatron_channel = g_chan;
+                                        }
+                                    }
+
+                                    int midi_channel_to_evict = -1;
+                                    for (auto const& [m_chan, g_chan] : _midi_channel_to_gigatron_channel_map) {
+                                        if (g_chan == oldest_gigatron_channel) {
+                                            midi_channel_to_evict = m_chan;
+                                            break;
+                                        }
+                                    }
+
+                                    _debug_log << "[DYNAMIC] Evicting MIDI Channel " << midi_channel_to_evict << " from Gigatron Channel " << oldest_gigatron_channel << " (oldest note on tick: " << min_tick << ")" << std::endl;
+                                    _midi_channel_to_gigatron_channel_map.erase(midi_channel_to_evict);
+                                    _gigatron_channel_last_note_on_tick.erase(oldest_gigatron_channel);
+
+                                    gigatron_channel = oldest_gigatron_channel;
+                                    _midi_channel_to_gigatron_channel_map[midi_channel] = gigatron_channel;
+                                    _gigatron_channel_last_note_on_tick[gigatron_channel] = event.tick;
+                                    _debug_log << "[DYNAMIC] Assigned Gigatron Channel " << gigatron_channel << " to new MIDI Channel " << midi_channel << " via FIFO (polyphony)" << std::endl;
+                                } else {
+                                    // 当前MIDI通道没有活动音符，可以安全替换
+                                    // 使用FIFO策略
+                                    int oldest_gigatron_channel = -1;
+                                    long min_tick = -1;
+
+                                    for (auto const& [g_chan, tick] : _gigatron_channel_last_note_on_tick) {
+                                        if (oldest_gigatron_channel == -1 || tick < min_tick) {
+                                            min_tick = tick;
+                                            oldest_gigatron_channel = g_chan;
+                                        }
+                                    }
+
+                                    int midi_channel_to_evict = -1;
+                                    for (auto const& [m_chan, g_chan] : _midi_channel_to_gigatron_channel_map) {
+                                        if (g_chan == oldest_gigatron_channel) {
+                                            midi_channel_to_evict = m_chan;
+                                            break;
+                                        }
+                                    }
+
+                                    _debug_log << "[DYNAMIC] Evicting MIDI Channel " << midi_channel_to_evict << " from Gigatron Channel " << oldest_gigatron_channel << " (oldest note on tick: " << min_tick << ")" << std::endl;
+                                    _midi_channel_to_gigatron_channel_map.erase(midi_channel_to_evict);
+                                    _gigatron_channel_last_note_on_tick.erase(oldest_gigatron_channel);
+
+                                    gigatron_channel = oldest_gigatron_channel;
+                                    _midi_channel_to_gigatron_channel_map[midi_channel] = gigatron_channel;
+                                    _gigatron_channel_last_note_on_tick[gigatron_channel] = event.tick;
+                                    _debug_log << "[DYNAMIC] Assigned Gigatron Channel " << gigatron_channel << " to new MIDI Channel " << midi_channel << " via FIFO" << std::endl;
+                                }
+                            }
+                        } else {
+                            // 静态分配模式：扫描所有MIDI通道，对有音符的通道直接分配
+                            if (_midi_channel_to_gigatron_channel_map.size() < 4) {
+                                // 还有可用的Gigatron通道，直接分配
+                                gigatron_channel = _midi_channel_to_gigatron_channel_map.size() + 1; // 分配下一个可用的Gigatron通道
                                 _midi_channel_to_gigatron_channel_map[midi_channel] = gigatron_channel;
                                 _gigatron_channel_last_note_on_tick[gigatron_channel] = event.tick;
                                 _debug_log << "[STATIC] Mapped MIDI Channel " << midi_channel << " to Gigatron Channel " << gigatron_channel << std::endl;
                             } else {
+                                // 已经分配了4个Gigatron通道，忽略新的MIDI通道
                                 _debug_log << "[STATIC] Skipping MIDI Channel " << midi_channel << " (already have 4 channels mapped in static mode)" << std::endl;
                                 continue;
                             }
                         }
                     }
 
-                    // 如果没有分配到有效的Gigatron通道，则跳过此事件
-                    if (gigatron_channel == -1) {
-                        continue;
+                    // 处理单音轨复音的FIFO分配
+                    if (dynamic_allocation) {
+                        // 检查当前MIDI通道是否已有复音队列
+                        if (!_midi_channel_polyphony_queue.count(midi_channel)) {
+                            _midi_channel_polyphony_queue[midi_channel] = std::vector<PolyphonyQueueItem>();
+                        }
+
+                        // 检查当前音符是否已经在队列中
+                        bool note_already_in_queue = false;
+                        for (const auto& item : _midi_channel_polyphony_queue[midi_channel]) {
+                            if (item.note == note) {
+                                note_already_in_queue = true;
+                                break;
+                            }
+                        }
+
+                        if (!note_already_in_queue) {
+                            // 查找可用的Gigatron通道
+                            std::vector<int> available_channels;
+                            for (int ch = 1; ch <= 4; ch++) {
+                                bool channel_in_use = false;
+                                for (const auto& item : _midi_channel_polyphony_queue[midi_channel]) {
+                                    if (item.gigatron_channel == ch) {
+                                        channel_in_use = true;
+                                        break;
+                                    }
+                                }
+                                if (!channel_in_use) {
+                                    available_channels.push_back(ch);
+                                }
+                            }
+
+                            int assigned_channel;
+                            if (!available_channels.empty()) {
+                                // 有可用通道，使用第一个可用通道
+                                assigned_channel = available_channels[0];
+                                _debug_log << "[POLYPHONY] Assigned available Gigatron Channel " << assigned_channel << " to note " << note << " on MIDI Channel " << midi_channel << std::endl;
+                            } else {
+                                // 所有通道都被占用，使用FIFO策略替换最旧的音符
+                                auto& queue = _midi_channel_polyphony_queue[midi_channel];
+                                if (!queue.empty()) {
+                                    auto oldest_item = queue.front();
+                                    assigned_channel = oldest_item.gigatron_channel;
+                                    queue.erase(queue.begin()); // 移除最旧的项
+                                    _debug_log << "[POLYPHONY] Replaced oldest note " << oldest_item.note << " on Gigatron Channel " << assigned_channel << " with new note " << note << " on MIDI Channel " << midi_channel << std::endl;
+                                } else {
+                                    // 队列为空，使用默认通道
+                                    assigned_channel = gigatron_channel;
+                                }
+                            }
+
+                            // 添加新音符到队列
+                            PolyphonyQueueItem new_item;
+                            new_item.note = note;
+                            new_item.gigatron_channel = assigned_channel;
+                            new_item.start_tick = event.tick;
+                            _midi_channel_polyphony_queue[midi_channel].push_back(new_item);
+
+                            // 使用分配的通道而不是原始的gigatron_channel
+                            gigatron_channel = assigned_channel;
+                        }
                     }
-                    
-                    int note = message.getKeyNumber(); // 移动到这里
 
                     // 创建音符状态跟踪
-                    std::string note_key = std::to_string(gigatron_channel) + "_" + std::to_string(note);
+                    std::string note_key = std::to_string(gigatron_channel) + "_" + std::to_string(message.getKeyNumber());
                     NoteState note_state;
                     note_state.channel = gigatron_channel;
-                    note_state.note = note;
+                    note_state.note = message.getKeyNumber();
                     note_state.velocity = message.getVelocity();
                     note_state.volume = _channel_volumes[midi_channel];
                     note_state.expression = _channel_expressions[midi_channel];
@@ -567,7 +623,7 @@ public:
                     CustomMidiEvent new_event;
                     new_event.channel = gigatron_channel;
                     new_event.original_midi_channel = midi_channel; // 添加原始 MIDI 通道
-                    new_event.note = note;
+                    new_event.note = message.getKeyNumber();
                     new_event.velocity = message.getVelocity();
                     new_event.program = _channel_programs[midi_channel]; // Use current program for this MIDI channel
                     new_event.timestamp = event.tick;
@@ -584,23 +640,6 @@ public:
                     new_event.modulation = _channel_modulations[midi_channel]; // 设置当前调制轮值
                     new_event.wave_value = -1; // 初始化波形值
                     events.push_back(new_event);
-
-                    // 如果乐器有配置，生成宏事件
-                    if (_config_parser && _config_parser->hasInstrument(new_event.program)) {
-                        const InstrumentConfig& instrument_config = _config_parser->getInstrumentConfig(new_event.program);
-                        std::pair<std::vector<CustomMidiEvent>, long> macro_result = generateMacroEvents(
-                            note_state,
-                            instrument_config,
-                            event.tick,
-                            event.getLinkedEvent()->tick, // Note Off 的时间戳
-                            (static_cast<double>(_tempo) * gigatron_ticks_per_second_param) / (static_cast<double>(_ppqn) * 1000000.0), // 计算 gigatron_ticks_per_midi_tick
-                            midi_channel
-                        );
-                        // 将生成的宏事件添加到主事件列表中
-                        events.insert(events.end(), macro_result.first.begin(), macro_result.first.end());
-                        // 更新 Gigatron 通道可用时间
-                        _gigatron_channel_available_at_tick[gigatron_channel] = std::max(_gigatron_channel_available_at_tick[gigatron_channel], macro_result.second);
-                    }
 
                 } else if (message.isNoteOff()) {
                     int midi_channel = message.getChannel();
@@ -836,19 +875,16 @@ private:
     std::map<std::string, NoteState> _active_notes; // 存储当前活动的音符状态
     std::map<int, std::vector<PolyphonyQueueItem>> _midi_channel_polyphony_queue; // 每个MIDI通道的复音FIFO队列
     std::map<int, std::vector<int>> _gigatron_channel_usage; // 每个Gigatron通道被哪些MIDI通道使用
-    std::map<int, long> _gigatron_channel_available_at_tick; // 存储Gigatron通道何时可用
     IniParser* _config_parser = nullptr; // 配置解析器指针
 
 public:
-    MidiFileParserImpl(IniParser* config_parser_ptr = nullptr) : _config_parser(config_parser_ptr) {
+    MidiFileParserImpl(IniParser* config_parser = nullptr) : _config_parser(config_parser) {
         _debug_log.open("debug_midi_converter.log", std::ios_base::trunc); // 在构造函数中打开文件，每次运行清空
         if (!_debug_log.is_open()) {
             std::cerr << "Error: Could not open debug log file." << std::endl;
         } else {
             _debug_log << "Debug log opened." << std::endl;
         }
-        // 初始化 _config_parser
-        _config_parser = config_parser_ptr;
         // 初始化Gigatron通道映射
         // _available_gigatron_channels 已经在声明时初始化
         // _channel_pitch_bends 初始化所有通道的弯音轮值为 0.0
@@ -865,301 +901,6 @@ public:
             _data_entry_msb[i] = -1; // 初始化 Data Entry MSB
             _data_entry_lsb[i] = -1; // 初始化 Data Entry LSB
         }
-        for (int i = 1; i <= 4; ++i) {
-            _gigatron_channel_available_at_tick[i] = 0; // 初始化为0
-        }
-    }
-
-    ~MidiFileParserImpl() {
-        if (_debug_log.is_open()) {
-            _debug_log << "Debug log closed." << std::endl;
-            _debug_log.close(); // 在析构函数中关闭文件
-        }
-    }
-};
-int main(int argc, char* argv[]) {
-    double max_duration_seconds = -1.0; // 默认不限制时长
-    double pitch_bend_multiplier = 1.0; // 默认弯音轮放大倍数为 1.0
-    bool dynamic_allocation = false; // 默认不使用动态分配
-    int gigatron_ticks_per_second = 60; // 默认 Gigatron tick 精度为 60 (1/60 秒)
-    int min_volume_boost = 0; // 默认最低音量抬升为 0
-    int timer_compensation_target = 60; // 默认定时器补偿目标为 60
-    // bool no_pitch_bend = false; // 默认不禁用弯音和颤音 (已移除，因为未使用)
-    bool no_velocity_change = false; // 默认不禁用力度变化
-    double speed_multiplier = 1.0; // 默认速度倍数为 1.0 (正常速度)
-    int default_volume_levels = 64; // 默认音量等级为64（不精简）
-    int cmd_volume_levels = -1; // 命令行指定的音量等级，-1表示未指定
-    
-    // 通道波形强制指定参数
-    int channel_waveforms[5] = {-1, -1, -1, -1, -1}; // 索引1-4对应通道1-4，-1表示使用默认波形
-    
-    // 配置文件参数
-    std::string config_file = ""; // 默认不使用配置文件
-    IniParser* config_parser = nullptr; // 配置解析器指针
-
-    // 存储每个 (Gigatron Channel, Note) 对的最终 Note Off 时间点
-    std::map<std::pair<int, int>, long> active_note_final_off_ticks;
-
-
-    // 用于跟踪每个Gigatron通道上次输出的状态，避免重复输出
-    std::map<int, int> last_output_note;
-    std::map<int, int> last_output_vol;
-    std::map<int, int> last_output_wave;
-    std::map<int, int> last_output_pitch_bend;
-    std::map<int, bool> channel_is_on; // 跟踪通道是否正在播放音符
-
-    // 初始化last_output_state
-    for (int i = 1; i <= 4; ++i) { // Gigatron通道为1-4
-        last_output_note[i] = -1;
-        last_output_vol[i] = -1;
-        last_output_wave[i] = -1;
-        last_output_pitch_bend[i] = -9999; // 使用一个不太可能是真实弯音的值
-        channel_is_on[i] = false;
-    }
-
-    if (argc < 3) {
-        std::cerr << "Usage: " << argv[0] << " <midi_file_path> <output_gbas_file_path> [options]" << std::endl;
-        std::cerr << std::endl;
-        std::cerr << "Options:" << std::endl;
-        std::cerr << "  -d                          Enable dynamic channel allocation (default: static allocation)" << std::endl;
-        std::cerr << "  -nv                         Disable velocity changes during note on (volume fixed at note on)" << std::endl;
-        std::cerr << "  -np                         Disable pitch bend and modulation (quantize to semitones only, pitch=0)" << std::endl;
-        std::cerr << "  -time <seconds>             Maximum duration in seconds (default: unlimited)" << std::endl;
-        std::cerr << "  -pitch_multiple <value>     Pitch bend multiplier (default: 1.0)" << std::endl;
-        std::cerr << "  -accuracy <levels>          Volume accuracy levels 1-64 (default: 64)" << std::endl;
-        std::cerr << "  -vl <levels>               Volume accuracy levels 1-64 (alias for -accuracy)" << std::endl;
-        std::cerr << "  -min_volume <value>         Minimum volume level 0-63 (default: 0)" << std::endl;
-        std::cerr << "  -compensate <value>         Timer compensation target (default: 60)" << std::endl;
-        std::cerr << "  -speed <value>              Playback speed multiplier (default: 1.0)" << std::endl;
-        std::cerr << "  -ch1wave <wave>             Channel 1 waveform (0=noise, 1=triangle, 2=square, 3=sawtooth, -1=auto)" << std::endl;
-        std::cerr << "  -ch2wave <wave>             Channel 2 waveform (0=noise, 1=triangle, 2=square, 3=sawtooth, -1=auto)" << std::endl;
-        std::cerr << "  -ch3wave <wave>             Channel 3 waveform (0=noise, 1=triangle, 2=square, 3=sawtooth, -1=auto)" << std::endl;
-        std::cerr << "  -ch4wave <wave>             Channel 4 waveform (0=noise, 1=triangle, 2=square, 3=sawtooth, -1=auto)" << std::endl;
-        std::cerr << "  -config <file>              Use INI configuration file for instrument settings" << std::endl;
-        std::cerr << std::endl;
-        std::cerr << "Examples:" << std::endl;
-        std::cerr << "  " << argv[0] << " input.mid output.gbas" << std::endl;
-        std::cerr << "  " << argv[0] << " ff1_open.mid ff1.gbas -d -nv -time 40 -pitch_multiple 5 -accuracy 20 -min_volume 20 -compensate 60 -ch1wave 1 -ch2wave 0 -ch3wave 3 -ch4wave 1" << std::endl;
-        std::cerr << "  " << argv[0] << " bwv813v.mid bwv813v.gbas -d -config midi_config.ini" << std::endl;
-        return 1;
-    }
-
-    std::string midi_filepath = argv[1];
-    std::string output_filepath = argv[2];
-    
-    // 从 midi_filepath 中提取文件名
-    std::string midifile_name = midi_filepath;
-    size_t last_slash = midifile_name.find_last_of("/\\");
-    if (last_slash != std::string::npos) {
-        midifile_name = midifile_name.substr(last_slash + 1);
-    }
-    
-    // 提取不带扩展名的文件名，用于C数组名称
-    std::string base_filename = midifile_name;
-    size_t dot_pos = base_filename.find_last_of('.');
-    if (dot_pos != std::string::npos) {
-        base_filename = base_filename.substr(0, dot_pos);
-    }
-    
-    // 确保输出文件扩展名为.c
-    if (output_filepath.length() >= 4 && output_filepath.substr(output_filepath.length() - 4) == ".gbas") {
-        output_filepath = output_filepath.substr(0, output_filepath.length() - 4) + ".c";
-    } else if (output_filepath.length() < 2 || output_filepath.substr(output_filepath.length() - 2) != ".c") {
-        output_filepath += ".c";
-    }
-    
-    // 解析命令行参数
-    for (int i = 3; i < argc; i++) {
-        std::string arg = argv[i];
-        
-        if (arg == "-d") {
-            dynamic_allocation = true;
-        } else if (arg == "-nv") {
-            no_velocity_change = true;
-        } else if (arg == "-np") {
-            // no_pitch_bend = true; // 已移除，因为变量已删除
-        } else if (arg == "-time" && i + 1 < argc) {
-            try {
-                max_duration_seconds = std::stod(argv[++i]);
-                if (max_duration_seconds <= 0) {
-                    std::cerr << "Error: time must be a positive number." << std::endl;
-                    return 1;
-                }
-            } catch (const std::exception& e) {
-                std::cerr << "Error: Invalid time argument. Must be a number." << std::endl;
-                return 1;
-            }
-        } else if (arg == "-pitch_multiple" && i + 1 < argc) {
-            try {
-                pitch_bend_multiplier = std::stod(argv[++i]);
-                if (pitch_bend_multiplier <= 0) {
-                    std::cerr << "Error: pitch_multiple must be a positive number." << std::endl;
-                    return 1;
-                }
-            } catch (const std::exception& e) {
-                std::cerr << "Error: Invalid pitch_multiple argument. Must be a number." << std::endl;
-                return 1;
-            }
-        } else if (arg == "-accuracy" && i + 1 < argc) {
-            try {
-                cmd_volume_levels = std::stoi(argv[++i]);
-                if (cmd_volume_levels < 1 || cmd_volume_levels > 64) {
-                    std::cerr << "Error: accuracy must be between 1 and 64." << std::endl;
-                    return 1;
-                }
-            } catch (const std::exception& e) {
-                std::cerr << "Error: Invalid accuracy argument. Must be an integer." << std::endl;
-                return 1;
-            }
-        } else if (arg == "-vl" && i + 1 < argc) {
-            try {
-                cmd_volume_levels = std::stoi(argv[++i]);
-                if (cmd_volume_levels < 1 || cmd_volume_levels > 64) {
-                    std::cerr << "Error: volume levels must be between 1 and 64." << std::endl;
-                    return 1;
-                }
-            } catch (const std::exception& e) {
-                std::cerr << "Error: Invalid volume levels argument. Must be an integer." << std::endl;
-                return 1;
-            }
-        } else if (arg == "-min_volume" && i + 1 < argc) {
-            try {
-                min_volume_boost = std::stoi(argv[++i]);
-                if (min_volume_boost < 0 || min_volume_boost > 63) {
-                    std::cerr << "Error: min_volume must be between 0 and 63." << std::endl;
-                    return 1;
-                }
-            } catch (const std::exception& e) {
-                std::cerr << "Error: Invalid min_volume argument. Must be an integer." << std::endl;
-                return 1;
-            }
-        } else if (arg == "-compensate" && i + 1 < argc) {
-            try {
-                timer_compensation_target = std::stoi(argv[++i]);
-                if (timer_compensation_target <= 0) {
-                    std::cerr << "Error: compensate must be a positive integer." << std::endl;
-                    return 1;
-                }
-            } catch (const std::exception& e) {
-                std::cerr << "Error: Invalid compensate argument. Must be an integer." << std::endl;
-                return 1;
-            }
-        } else if (arg == "-speed" && i + 1 < argc) {
-            try {
-                speed_multiplier = std::stod(argv[++i]);
-                if (speed_multiplier <= 0) {
-                    std::cerr << "Error: speed must be a positive number." << std::endl;
-                    return 1;
-                }
-            } catch (const std::exception& e) {
-                std::cerr << "Error: Invalid speed argument. Must be a number." << std::endl;
-                return 1;
-            }
-        } else if (arg == "-ch1wave" && i + 1 < argc) {
-            try {
-                channel_waveforms[1] = std::stoi(argv[++i]);
-                if (channel_waveforms[1] < -1 || channel_waveforms[1] > 3) {
-                    std::cerr << "Error: ch1wave must be between -1 and 3 (-1=auto, 0=noise, 1=triangle, 2=square, 3=sawtooth)." << std::endl;
-                    return 1;
-                }
-            } catch (const std::exception& e) {
-                std::cerr << "Error: Invalid ch1wave argument. Must be an integer." << std::endl;
-                return 1;
-            }
-        } else if (arg == "-ch2wave" && i + 1 < argc) {
-            try {
-                channel_waveforms[2] = std::stoi(argv[++i]);
-                if (channel_waveforms[2] < -1 || channel_waveforms[2] > 3) {
-                    std::cerr << "Error: ch2wave must be between -1 and 3 (-1=auto, 0=noise, 1=triangle, 2=square, 3=sawtooth)." << std::endl;
-                    return 1;
-                }
-            } catch (const std::exception& e) {
-                std::cerr << "Error: Invalid ch2wave argument. Must be an integer." << std::endl;
-                return 1;
-            }
-        } else if (arg == "-ch3wave" && i + 1 < argc) {
-            try {
-                channel_waveforms[3] = std::stoi(argv[++i]);
-                if (channel_waveforms[3] < -1 || channel_waveforms[3] > 3) {
-                    std::cerr << "Error: ch3wave must be between -1 and 3 (-1=auto, 0=noise, 1=triangle, 2=square, 3=sawtooth)." << std::endl;
-                    return 1;
-                }
-            } catch (const std::exception& e) {
-                std::cerr << "Error: Invalid ch3wave argument. Must be an integer." << std::endl;
-                return 1;
-            }
-        } else if (arg == "-ch4wave" && i + 1 < argc) {
-            try {
-                channel_waveforms[4] = std::stoi(argv[++i]);
-                if (channel_waveforms[4] < -1 || channel_waveforms[4] > 3) {
-                    std::cerr << "Error: ch4wave must be between -1 and 3 (-1=auto, 0=noise, 1=triangle, 2=square, 3=sawtooth)." << std::endl;
-                    return 1;
-                }
-            } catch (const std::exception& e) {
-                std::cerr << "Error: Invalid ch4wave argument. Must be an integer." << std::endl;
-                return 1;
-            }
-        } else if (arg == "-config" && i + 1 < argc) {
-            config_file = argv[++i];
-        } else {
-            std::cerr << "Error: Unknown option '" << arg << "'" << std::endl;
-            return 1;
-        }
-    }
-
-    // 如果指定了配置文件，则解析配置文件
-    if (!config_file.empty()) {
-        config_parser = new IniParser();
-        if (!config_parser->parse(config_file)) {
-            std::cerr << "Error: Failed to parse configuration file " << config_file << std::endl;
-            delete config_parser;
-            return 1;
-        }
-        std::cerr << "Successfully loaded configuration from " << config_file << std::endl;
-    }
-
-    std::ofstream output_file(output_filepath);
-    if (!output_file.is_open()) {
-        std::cerr << "Error: Could not open output file " << output_filepath << std::endl;
-        if (config_parser) {
-            delete config_parser;
-        }
-        return 1;
-    }
-
-    std::map<int, std::vector<int>> _gigatron_channel_usage; // 每个Gigatron通道被哪些MIDI通道使用
-    // std::map<int, long> _gigatron_channel_available_at_tick; // 存储Gigatron通道何时可用 (移除)
-    IniParser* _config_parser = nullptr; // 配置解析器指针
-
-public:
-    MidiFileParserImpl(IniParser* config_parser_ptr = nullptr) : _config_parser(config_parser_ptr) {
-        _debug_log.open("debug_midi_converter.log", std::ios_base::trunc); // 在构造函数中打开文件，每次运行清空
-        if (!_debug_log.is_open()) {
-            std::cerr << "Error: Could not open debug log file." << std::endl;
-        } else {
-            _debug_log << "Debug log opened." << std::endl;
-        }
-        // 初始化 _config_parser
-        _config_parser = config_parser_ptr;
-        // 初始化Gigatron通道映射
-        // _available_gigatron_channels 已经在声明时初始化
-        // _channel_pitch_bends 初始化所有通道的弯音轮值为 0.0
-        // _channel_volumes 初始化所有通道的音量为 127（最大）
-        // _channel_expressions 初始化所有通道的表情为 127（最大）
-        for (int i = 0; i < 16; ++i) {
-            _channel_pitch_bends[i] = 0.0; // 默认弯音值为 0 半音
-            _channel_volumes[i] = 127; // 默认音量为 127
-            _channel_expressions[i] = 127; // 默认表情为 127
-            _channel_modulations[i] = 0; // 默认调制轮值为 0
-            _channel_pitch_bend_range[i] = 2.0; // 默认弯音轮灵敏度为 2 半音
-            _rpn_msb[i] = -1; // 初始化 RPN MSB
-            _rpn_lsb[i] = -1; // 初始化 RPN LSB
-            _data_entry_msb[i] = -1; // 初始化 Data Entry MSB
-            _data_entry_lsb[i] = -1; // 初始化 Data Entry LSB
-        }
-        // for (int i = 1; i <= 4; ++i) { // 移除 _gigatron_channel_available_at_tick 的初始化
-        //     _gigatron_channel_available_at_tick[i] = 0; // 初始化为0
-        // }
     }
 
     ~MidiFileParserImpl() {
@@ -1252,20 +993,6 @@ int main(int argc, char* argv[]) {
     size_t last_slash = midifile_name.find_last_of("/\\");
     if (last_slash != std::string::npos) {
         midifile_name = midifile_name.substr(last_slash + 1);
-    }
-    
-    // 提取不带扩展名的文件名，用于C数组名称
-    std::string base_filename = midifile_name;
-    size_t dot_pos = base_filename.find_last_of('.');
-    if (dot_pos != std::string::npos) {
-        base_filename = base_filename.substr(0, dot_pos);
-    }
-    
-    // 确保输出文件扩展名为.c
-    if (output_filepath.length() >= 4 && output_filepath.substr(output_filepath.length() - 4) == ".gbas") {
-        output_filepath = output_filepath.substr(0, output_filepath.length() - 4) + ".c";
-    } else if (output_filepath.length() < 2 || output_filepath.substr(output_filepath.length() - 2) != ".c") {
-        output_filepath += ".c";
     }
     
     // 解析命令行参数
@@ -1433,8 +1160,11 @@ int main(int argc, char* argv[]) {
     long ppqn = parser.get_ppqn();
     long tempo_us = parser.get_tempo(); // 微秒/四分音符
 
-    // 计算每个 MIDI tick 对应的 Gigatron tick
-    double gigatron_ticks_per_midi_tick = (static_cast<double>(tempo_us) * gigatron_ticks_per_second) / (static_cast<double>(ppqn) * 1000000.0);
+    // 计算每个 MIDI tick 对应的 Gigatron tick，并应用速度倍数
+    // 速度倍数 < 1.0 表示减慢播放速度（时间间隔增大）
+    // 速度倍数 > 1.0 表示加快播放速度（时间间隔减小）
+    double gigatron_ticks_per_midi_tick = (static_cast<double>(tempo_us) * gigatron_ticks_per_second) / (static_cast<double>(ppqn) * 1000000.0 * speed_multiplier);
+
 
     // 按照时间戳排序 MIDI 事件
     std::sort(midi_events.begin(), midi_events.end(), [](const CustomMidiEvent& a, const CustomMidiEvent& b) {
@@ -1442,199 +1172,846 @@ int main(int argc, char* argv[]) {
     });
 
     // 在应用 min_volume_boost 之前，找到所有 Note On 事件的实际 Gigatron 音量范围
-    // 移除 volume_offset 的计算和应用，直接使用 min_volume_boost 作为下限
-    // std::cerr << "DEBUG: min_volume_boost is " << min_volume_boost << std::endl;
+    long sum_gigatron_volume = 0;
+    int count_gigatron_volume = 0;
+    bool found_any_note_on = false;
 
-    // 输出C文件头部
-    output_file << "/* extern const byte* " << base_filename << "[];\n";
-    output_file << " * -- generated by midi_converter from file " << midifile_name << "\n";
-    output_file << " */\n\n";
+    for (const auto& event : midi_events) {
+        if (!event.is_note_off && event.velocity > 0) { // 只考虑非零音量的 Note On 事件
+            double base_velocity = event.velocity; // 0-127
+            double volume_controller = event.volume; // 0-127
+            double expression_controller = event.expression; // 0-127
+            
+            double normalized_volume = (base_velocity / 127.0) * (volume_controller / 127.0) * (expression_controller / 127.0);
+            int current_gigatron_volume = static_cast<int>(std::round(normalized_volume * 63.0));
 
-    // 输出宏定义
-    output_file << "#define D(x) x                     /* wait x frames */\n";
-    output_file << "#define X(c) 127+(c)               /* channel c off */\n";
-    output_file << "#define N(c,n) 143+(c),(n)         /* channel c on, note=n */\n";
-    output_file << "#define M(c,n,v) 159+(c),(n),(v)   /* channel c on, note=n, wavA=v */\n";
-    output_file << "#define byte unsigned char\n";
-    output_file << "#define nohop __attribute__((nohop))\n\n";
-    // 将 MIDI 事件转换为新的C格式数据
-    std::vector<std::vector<std::string>> segments;
-    std::vector<std::string> current_segment;
-    long last_processed_gigatron_tick = 0; // Tracks the end time of the last command
+            if (current_gigatron_volume > 0) { // 忽略音量为0的事件
+                sum_gigatron_volume += current_gigatron_volume;
+                count_gigatron_volume++;
+                found_any_note_on = true;
+            }
+        }
+    }
 
-    // 跟踪每个通道的状态
-    struct ChannelState {
-        int note = -1;
-        int vol = 0;
-        bool active = false;
-    };
-    std::map<int, ChannelState> channel_states;
+    double volume_offset = 0.0;
+    if (found_any_note_on && min_volume_boost > 0) {
+        double original_avg_gigatron_volume = static_cast<double>(sum_gigatron_volume) / count_gigatron_volume;
+        // 目标平均值设定为 min_volume_boost 和 63 的中间值，或者 min_volume_boost 自身，取决于实际情况
+        // 这里我们简单地将目标平均值设定为 min_volume_boost 和 63 的平均值
+        double target_avg_gigatron_volume = (static_cast<double>(min_volume_boost) + 63.0) / 2.0;
+        
+        volume_offset = target_avg_gigatron_volume - original_avg_gigatron_volume;
+        std::cerr << "DEBUG: Original average Gigatron volume: " << original_avg_gigatron_volume << std::endl;
+        std::cerr << "DEBUG: Target average Gigatron volume: " << target_avg_gigatron_volume << std::endl;
+        std::cerr << "DEBUG: Calculated volume offset: " << volume_offset << std::endl;
+    } else {
+        std::cerr << "Warning: No Note On events found or min_volume_boost is 0. Volume boosting will not be applied based on average." << std::endl;
+    }
+
+    output_file << R"(_runtimePath_ "../runtime"
+_runtimeStart_ &hFFFF
+_codeRomType_ ROMv5a
+'_enable8BitAudioEmu_ ON 'experimental
+
+'本程序实现了基于查找表和sound on的声音合成引擎，尤其对查找表音高进行了精确调音。
+'因此Gigatron目前是：
+'1.4通道的复古波合成器，带有6/8 bit DAC音频输出
+'2.支持4种内置波形，0噪音，1三角波，2方波，3锯齿波，每个通道可以自由使用这4个波形。
+'3.支持自定义波形，通过改变oscH和oscL寄存器实现自定义
+'4.低音质短PCM回放，实现方法参考at67的musicdemo
+'5.音高范围C0到A7，跨越近8个八度
+'6.软件定义音量，范围是0到63
+
+
+'audio fix for ROMv5a
+poke &h21, peek(&h21) OR 3
+sound off
+cls : mode 2
+print "Gigatron 64K"
+print "MIDI Engine by denjhang"
+print ")" << midifile_name << R"("
+'初始化
+
+
+
+def index, fix_num ,oct, button, keystat, demo, old_timer, tick_note_ext
+wave=1
+vol=63
+index=0
+oct=5
+tick_sum=0
+
+
+call music_data
+
+
+)" << std::endl;
+
+// 添加 sound_engine9.gbas 中缺失的过程定义
+output_file << R"(
+proc fix
+
+if oct==0
+call fix_oct0
+endif
+
+if oct==1
+call fix_oct1
+endif
+
+if oct==2
+call fix_oct2
+endif
+
+if oct==3
+call fix_oct3
+endif
+
+if oct==4
+call fix_oct4
+endif
+
+if oct==5
+call fix_oct5
+endif
+
+if oct==6
+call fix_oct6
+endif
+
+if oct==7
+call fix_oct6
+endif
+
+endproc
+
+proc fix_oct0
+if index == 0	'C
+fix_num=67
+endif
+if index == 1	'C# (C和D的平均值)
+fix_num=(67+74)/2
+endif
+if index == 2	'D
+fix_num=74
+endif
+if index == 3	'D# (D和E的平均值)
+fix_num=(74+86)/2
+endif
+if index == 4	'E
+fix_num=86
+endif
+if index == 5	'F
+fix_num=86
+endif
+if index == 6	'F# (F和G的平均值)
+fix_num=(86+104)/2
+endif
+if index == 7	'G
+fix_num=104
+endif
+if index == 8	'G# (G和A的平均值)
+fix_num=(104+0)/2
+endif
+if index == 9	'A
+fix_num=0
+endif
+if index == 10	'A# (A和B的平均值)
+fix_num=(0+3)/2
+endif
+if index == 11	'B
+fix_num=3
+endif
+endproc
+
+proc fix_oct1
+if index == 0	'C
+fix_num=13
+endif
+if index == 1	'C#
+fix_num=(13+34)/2
+endif
+if index == 2	'D
+fix_num=34
+endif
+if index == 3	'D#
+fix_num=(34+44)/2
+endif
+if index == 4	'E
+fix_num=44
+endif
+if index == 5	'F
+fix_num=63
+endif
+if index == 6	'F#
+fix_num=(63+79)/2
+endif
+if index == 7	'G
+fix_num=79
+endif
+if index == 8	'G#
+fix_num=(79+103)/2
+endif
+if index == 9	'A
+fix_num=103
+endif
+if index == 10	'A#
+fix_num=(103+5)/2
+endif
+if index == 11	'B
+fix_num=5
+endif
+endproc
+
+proc fix_oct2
+if index == 0	'C
+fix_num=16
+endif
+if index == 1	'C#
+fix_num=(16+58)/2
+endif
+if index == 2	'D
+fix_num=58
+endif
+if index == 3	'D#
+fix_num=(58+91)/2
+endif
+if index == 4	'E
+fix_num=91
+endif
+if index == 5	'F
+fix_num=115
+endif
+if index == 6	'F#
+fix_num=(115+38)/2
+endif
+if index == 7	'G
+fix_num=38
+endif
+if index == 8	'G#
+fix_num=(38+87)/2
+endif
+if index == 9	'A
+fix_num=87
+endif
+if index == 10	'A#
+fix_num=(87+2)/2
+endif
+if index == 11	'B
+fix_num=2
+endif
+endproc
+
+proc fix_oct3
+if index == 0	'C
+fix_num=43
+endif
+if index == 1	'C#
+fix_num=(43+102)/2
+endif
+if index == 2	'D
+fix_num=102
+endif
+if index == 3	'D#
+fix_num=(102+56)/2
+endif
+if index == 4	'E
+fix_num=56
+endif
+if index == 5	'F
+fix_num=95
+endif
+if index == 6	'F#
+fix_num=(95+54)/2
+endif
+if index == 7	'G
+fix_num=54
+endif
+if index == 8	'G#
+fix_num=(54+27)/2
+endif
+if index == 9	'A
+fix_num=27
+endif
+if index == 10	'A#
+fix_num=(27+20)/2
+endif
+if index == 11	'B
+fix_num=20
+endif
+
+endproc
+
+proc fix_oct4
+if index == 0	'C
+fix_num=88
+endif
+if index == 1	'C#
+fix_num=(88+88)/2
+endif
+if index == 2	'D
+fix_num=88
+endif
+if index == 3	'D#
+fix_num=(88+91)/2
+endif
+if index == 4	'E
+fix_num=91
+endif
+if index == 5	'F
+fix_num=62
+endif
+if index == 6	'F#
+fix_num=(62+113)/2
+endif
+if index == 7	'G
+fix_num=113
+endif
+if index == 8	'G#
+fix_num=(113+56)/2
+endif
+if index == 9	'A
+fix_num=56
+endif
+if index == 10	'A#
+fix_num=(56+42)/2
+endif
+if index == 11	'B
+fix_num=42
+endif
+endproc
+
+proc fix_oct5
+if index == 0	'C
+fix_num=23
+endif
+if index == 1	'C#
+fix_num=(23+51)/2
+endif
+if index == 2	'D
+fix_num=51
+endif
+if index == 3	'D#
+fix_num=(51+91)/2
+endif
+if index == 4	'E
+fix_num=91
+endif
+if index == 5	'F
+fix_num=120
+endif
+if index == 6	'F#
+fix_num=(120+103)/2
+endif
+if index == 7	'G
+fix_num=103
+endif
+if index == 8	'G#
+fix_num=(103+136)/2
+endif
+if index == 9	'A
+fix_num=136
+endif
+if index == 10	'A#
+fix_num=(136+65)/2
+endif
+if index == 11	'B
+fix_num=65
+endif
+endproc
+
+proc fix_oct6
+if index == 0	'C
+fix_num=88
+endif
+if index == 1	'C#
+fix_num=(88+88)/2
+endif
+if index == 2	'D
+fix_num=88
+endif
+if index == 3	'D#
+fix_num=(88+91)/2
+endif
+if index == 4	'E
+fix_num=91
+endif
+if index == 5	'F
+fix_num=62
+endif
+if index == 6	'F#
+fix_num=(62+113)/2
+endif
+if index == 7	'G
+fix_num=113
+endif
+if index == 8	'G#
+fix_num=(113+56)/2
+endif
+if index == 9	'A
+fix_num=56
+endif
+if index == 10	'A#
+fix_num=(56+42)/2
+endif
+if index == 11	'B
+fix_num=42
+endif
+endproc
+
+
+proc fix_oct7
+if index == 0	'C
+fix_num=88
+endif
+if index == 1	'C#
+fix_num=(88+88)/2
+endif
+if index == 2	'D
+fix_num=88
+endif
+if index == 3	'D#
+fix_num=(88+91)/2
+endif
+if index == 4	'E
+fix_num=91
+endif
+if index == 5	'F
+fix_num=62
+endif
+if index == 6	'F#
+fix_num=(62+113)/2
+endif
+if index == 7	'G
+fix_num=113
+endif
+if index == 8	'G#
+fix_num=(113+56)/2
+endif
+if index == 9	'A
+fix_num=56
+endif
+if index == 10	'A#
+fix_num=(56+42)/2
+endif
+if index == 11	'B
+fix_num=42
+endif
+endproc
+
+proc stop_music
+repeat
+sound off
+wait
+
+&forever
+endproc
+
+dim enotes%(12) = 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72,
+'定义音符数组 	  C5  C5# D5  D5# E5   F  F#  G5  G5# A5  A5# B5
+def vis_ch,vis_note,vis_vol,vis_wave
+proc eatSound_Timer,tick_note
+pset 10+vis_note,40,vis_vol AND &h3F  '超简单可视化
+set SOUND_TIMER, 1
+wait_0:
+
+if 	get("SOUND_TIMER") > 0
+
+goto wait_0 '定时器不变化时，重新判断，此时cpu空闲
+endif
+tick_sum=tick_sum+1 				'定时器变化时，总tick加1
+'gprintf "TIMER=%d,tick=%d",get("SOUND_TIMER"),tick_sum
+if tick_sum==tick_note  		'马上进行对比，如果tick等于总tick，则播放声音
+tick_note_ext=tick_note		'只赋值，然后回到乐谱程序播放4个通道的音符
+ 
+else							'如果tick不等于总tick，则重新判断，此时cpu空闲
+set SOUND_TIMER, 1
+
+goto wait_0
+endif
+
+endproc
+
+proc beep,ch,note,vol,wave,Pitch_Bend
+  
+ 'MIDI note到本引擎的oct和index换算，已经验算
+ oct=note/12-1
+ index=note-12*(oct+1)
+ 
+    local n
+ call fix
+    n = get("MUSIC_NOTE", peek(@enotes + index)+12*(oct-5))+fix_num+Pitch_Bend
+ '查表和修正音高
+ 
+    sound on, ch, n, vol, wave  ' 通道 2，频率-查表得出，音量-最大，波形1-三角波
+ set SOUND_TIMER, 1 			'播放完成之后定时器重置，
+ 
+ 'gprintf "TIMER=%d,tick=%d,beep,%d,%d,%d,%d,%d,sound_frq=%d,pitch=%d"	,get("SOUND_TIMER"),tick_sum,ch,note,vol,wave,tick_note_ext,n,Pitch_Bend
+  vis_ch=ch : vis_note=note : vis_vol=vol : vis_wave=wave
+
+endproc
+
+
+)" << std::endl;
+
+long max_gigatron_tick = -1;
+if (max_duration_seconds > 0) {
+    // 应用速度倍数到最大时长
+    // 如果速度减慢（speed_multiplier < 1.0），则需要更多的 Gigatron ticks 来表示相同的实际时间
+    max_gigatron_tick = static_cast<long>(max_duration_seconds * 60.0 / speed_multiplier); // 1秒 = 60 Gigatron ticks
+}
+
+    // 将 MIDI 事件按时间戳分组，以便同时播放多个通道
+    std::map<long, std::vector<CustomMidiEvent>> events_by_tick;
     
-    for (int ch = 1; ch <= 4; ch++) {
-        channel_states[ch] = ChannelState();
+    for (const auto& event : midi_events) {
+        long gigatron_start_tick = static_cast<long>(event.timestamp * gigatron_ticks_per_midi_tick);
+        gigatron_start_tick = std::max(1L, gigatron_start_tick);
+        
+        CustomMidiEvent modified_event = event;
+        // The channel in modified_event is already the mapped Gigatron channel from MidiFileParserImpl::parse
+        
+        events_by_tick[gigatron_start_tick].push_back(modified_event);
     }
     
-    // 处理所有MIDI事件
-    for (const auto& event : midi_events) {
-        long current_event_gigatron_start_tick = static_cast<long>(event.timestamp * gigatron_ticks_per_midi_tick);
-        current_event_gigatron_start_tick = std::max(0L, current_event_gigatron_start_tick); // Ensure non-negative
+    output_file << "proc music_data '先定时，再演奏，一次性演奏4个通道" << std::endl;
+    output_file << "start:" << std::endl;
+    // 获取第一个eatSound_Timer的时间数值减去1
+    // 首先获取第一个事件的时间戳
+    if (!events_by_tick.empty()) {
+        long first_tick = events_by_tick.begin()->first;
+        output_file << "\ttick_sum=" << (first_tick - 1) << std::endl;
+    } else {
+        output_file << "\ttick_sum=0" << std::endl;
+    }
+    
+    std::map<long, std::vector<CustomMidiEvent>> macro_events; // 存储宏事件
+    
+    // 如果使用了配置文件，为每个Note On事件生成宏序列事件
+    if (config_parser) {
+        for (const auto& pair : events_by_tick) {
+            long tick = pair.first;
+            for (const auto& event : pair.second) {
+                // 只处理Note On事件（非Note Off且速度大于0）
+                if (!event.is_note_off && event.velocity > 0) {
+                    // 获取乐器配置
+                    int program = event.program;
+                    // 使用 original_midi_channel 来判断是否是鼓声通道 (MIDI Channel 9, 即索引 9)
+                    bool is_drum = (event.original_midi_channel == 9 && event.note >= 27 && event.note <= 87);
+                    
+                    // 获取精度
+                    int instrument_config_accuracy = default_volume_levels; // 存储配置文件中的精度
+                    if (config_parser) {
+                        instrument_config_accuracy = is_drum ? get_drum_accuracy(event.note, config_parser) : get_instrument_accuracy(program, config_parser);
+                    }
 
-        // Calculate delay from the end of the last command to the start of the current event
-        long delay_to_event_start = current_event_gigatron_start_tick - last_processed_gigatron_tick;
+                    int current_effective_accuracy = instrument_config_accuracy; // 默认使用配置文件中的精度
+                    // 如果命令行指定了精度，则使用命令行指定的精度，优先级高于配置文件
+                    if (cmd_volume_levels != -1) {
+                        current_effective_accuracy = cmd_volume_levels;
+                    }
+                    
+                    // 计算音符持续时间（以Gigatron tick为单位）
+                    long duration_ticks = static_cast<long>(event.duration * gigatron_ticks_per_midi_tick);
+                    
+                    // 如果有持续时间，生成宏序列事件
+                    if (duration_ticks > 0) {
+                        // 获取宏序列
+                        std::vector<int> vol_sequence = is_drum ?
+                            std::vector<int>{63} : get_instrument_volume_sequence(program, config_parser);
+                        std::vector<int> wave_sequence = is_drum ?
+                            std::vector<int>{get_drum_waveform(event.note, config_parser)} : get_instrument_waveform_sequence(program, config_parser);
+                        std::vector<int> pitch_bend_sequence = is_drum ?
+                            std::vector<int>{0} : get_instrument_pitch_bend_sequence(program, config_parser);
+                        int note_offset = is_drum ? 0 : get_instrument_note_offset(program, config_parser);
+                        
+                        // 获取释放序列
+                        std::vector<int> release_vol_sequence = is_drum ?
+                            std::vector<int>{0} : get_instrument_release_volume_sequence(program, config_parser);
+                        std::vector<int> release_wave_sequence = is_drum ?
+                            std::vector<int>{0} : get_instrument_release_waveform_sequence(program, config_parser);
+                        std::vector<int> release_pitch_bend_sequence = is_drum ?
+                            std::vector<int>{0} : get_instrument_release_pitch_bend_sequence(program, config_parser);
+                        
+                        // 计算每个宏事件的时间间隔，基于 60 Gigatron ticks/second 和有效精度
+                        long tick_increment = static_cast<long>(std::round(60.0 / current_effective_accuracy));
+                        if (tick_increment == 0) tick_increment = 1; // 避免除以零或间隔为零
 
-        if (delay_to_event_start > 0) {
-            // Output D(delay_to_event_start)
-            while (delay_to_event_start > 127) {
-                current_segment.push_back("D(127)");
-                delay_to_event_start -= 127;
-                if (current_segment.size() > 60) {
-                    segments.push_back(current_segment);
-                    current_segment.clear();
+                        long note_on_gigatron_tick = tick; // Note On 事件的 Gigatron tick
+                        long midi_note_off_gigatron_tick = tick + duration_ticks; // 原始 MIDI Note Off 应该发生的 Gigatron tick
+
+                        // 计算释放宏的持续时间
+                        long release_duration_ticks = release_vol_sequence.size() * tick_increment;
+                        // 最终的 Note Off 时间点，包括释放宏的持续时间
+                        long final_note_off_gigatron_tick = midi_note_off_gigatron_tick + release_duration_ticks;
+
+                        // 存储最终的 Note Off 时间点，用于后续判断是否忽略原始 Note Off 事件
+                        // 使用 (channel, note) 作为键，因为一个通道可能同时播放多个音符（在动态分配模式下）
+                        // 并且宏是针对单个音符的
+                        active_note_final_off_ticks[{event.channel, event.note}] = final_note_off_gigatron_tick;
+
+                        // 生成音符持续期间的宏序列事件
+                        for (size_t i = 0; i < vol_sequence.size(); ++i) {
+                            long macro_tick = note_on_gigatron_tick + i * tick_increment;
+                            
+                            // 如果宏事件超出了原始 MIDI Note Off 的时间，则停止生成
+                            if (macro_tick >= midi_note_off_gigatron_tick) {
+                                break;
+                            }
+
+                            CustomMidiEvent macro_event = event;
+                            macro_event.timestamp = macro_tick;
+                            macro_event.duration = 0; // 宏事件没有持续时间
+                            macro_event.is_macro_event = true; // 标记为宏事件
+                            
+                            // 应用宏值
+                            if (i < vol_sequence.size()) {
+                                int macro_vol_base = std::max(0, std::min(63, vol_sequence[i]));
+                                // 对于宏事件，直接使用宏定义的音量，不进行简化和音量抬升
+                                macro_event.volume = macro_vol_base;
+                                std::cerr << "DEBUG: Macro Event - Tick: " << macro_tick << ", Channel: " << macro_event.channel
+                                          << ", Note: " << macro_event.note << ", Macro Vol Base: " << macro_vol_base
+                                          << ", Final Vol (Macro): " << macro_event.volume << std::endl;
+                            }
+                            
+                            if (!wave_sequence.empty()) {
+                                if (i < wave_sequence.size()) {
+                                    macro_event.wave_value = wave_sequence[i];
+                                } else {
+                                    // 如果索引超出范围，使用序列中的最后一个波形值
+                                    macro_event.wave_value = wave_sequence.back();
+                                }
+                            } else {
+                                // 如果波形序列为空，使用默认波形（例如三角波）
+                                macro_event.wave_value = 1;
+                            }
+                            
+                            if (i < pitch_bend_sequence.size()) {
+                                macro_event.pitch_bend = pitch_bend_sequence[i] / 100.0; // 转换为半音单位
+                            }
+                            
+                            // 应用音高偏移
+                            macro_event.note = event.note + note_offset;
+                            
+                            macro_events[macro_tick].push_back(macro_event);
+                        }
+                        
+                        // 生成音符释放后的宏序列事件
+                        for (size_t i = 0; i < release_vol_sequence.size(); ++i) {
+                            long release_macro_tick = midi_note_off_gigatron_tick + i * tick_increment;
+                            
+                            CustomMidiEvent release_macro_event = event;
+                            release_macro_event.timestamp = release_macro_tick;
+                            release_macro_event.duration = 0; // 宏事件没有持续时间
+                            release_macro_event.is_macro_event = true; // 标记为宏事件
+                            release_macro_event.is_release_event = true; // 标记为释放事件
+                            
+                            // 应用释放宏值
+                            if (i < release_vol_sequence.size()) {
+                                int release_macro_vol_base = std::max(0, std::min(63, release_vol_sequence[i]));
+                                release_macro_event.volume = release_macro_vol_base;
+                                std::cerr << "DEBUG: Release Macro Event - Tick: " << release_macro_tick << ", Channel: " << release_macro_event.channel
+                                          << ", Note: " << release_macro_event.note << ", Release Macro Vol Base: " << release_macro_vol_base
+                                          << ", Final Vol (Release Macro): " << release_macro_event.volume << std::endl;
+                            }
+                            
+                            if (!release_wave_sequence.empty()) {
+                                if (i < release_wave_sequence.size()) {
+                                    release_macro_event.wave_value = release_wave_sequence[i];
+                                } else {
+                                    // 如果索引超出范围，使用序列中的最后一个波形值
+                                    release_macro_event.wave_value = release_wave_sequence.back();
+                                }
+                            } else {
+                                // 如果释放波形序列为空，使用默认波形（例如三角波）
+                                release_macro_event.wave_value = 1;
+                            }
+                            
+                            if (i < release_pitch_bend_sequence.size()) {
+                                release_macro_event.pitch_bend = release_pitch_bend_sequence[i] / 100.0; // 转换为半音单位
+                            }
+                            
+                            // 应用音高偏移
+                            release_macro_event.note = event.note + note_offset;
+                            
+                            macro_events[release_macro_tick].push_back(release_macro_event);
+                        }
+
+                        // 在最终的 Note Off 时间点添加一个 sound off 事件
+                        // 只有当有释放宏时才添加这个最终的 Note Off 事件，否则使用原始的 Note Off
+                        if (!release_vol_sequence.empty()) {
+                            CustomMidiEvent final_note_off_event = event; // 复制原始 Note On 事件
+                            final_note_off_event.timestamp = final_note_off_gigatron_tick;
+                            final_note_off_event.duration = 0;
+                            final_note_off_event.is_note_off = true; // 标记为最终的 Note Off 事件
+                            final_note_off_event.is_macro_event = false; // 这不是宏事件，而是最终的音符关闭
+                            final_note_off_event.is_release_event = false; // 这不是释放宏事件
+                            final_note_off_event.volume = 0; // 确保最终的 Note Off 事件音量为 0
+                            macro_events[final_note_off_gigatron_tick].push_back(final_note_off_event);
+                        }
+                    }
                 }
             }
-            if (delay_to_event_start > 0) {
-                current_segment.push_back("D(" + std::to_string(delay_to_event_start) + ")");
-            }
+        }
+        
+        // 将宏事件合并到events_by_tick中
+        for (const auto& pair : macro_events) {
+            // 确保宏事件不会覆盖原始的Note On事件，而是添加到现有事件之后
+            events_by_tick[pair.first].insert(events_by_tick[pair.first].end(),
+                pair.second.begin(), pair.second.end());
+        }
+    }
+    
+    // 按时间戳排序并生成输出
+    for (const auto& pair : events_by_tick) {
+        long tick = pair.first;
+        
+        // 如果设置了最大时长，并且当前事件的时间戳超过了最大 Gigatron tick，则停止处理
+        if (max_gigatron_tick != -1 && tick > max_gigatron_tick) {
+            break; // 跳出循环
         }
 
-        // Now process the event itself
-        int channel = event.channel;
-        int note = convert_midi_note(event.note);
-        if (event.is_macro_event) {
-            // 处理宏事件
-            if (event.macro_type == "vol") {
-                int vol = 127 - event.macro_value; // 应用用户要求的 127 - 音量值
-                // 确保音量在有效范围内（64-127）
-                vol = std::max(64, std::min(127, vol));
+        // 先输出定时调用
+        output_file << "\tcall eatSound_Timer," << tick << std::endl;
+        output_file << std::endl;
+        
+        // 排序当前tick内的事件，确保处理顺序一致
+        std::vector<CustomMidiEvent> current_tick_events = pair.second;
+        std::sort(current_tick_events.begin(), current_tick_events.end(), [](const CustomMidiEvent& a, const CustomMidiEvent& b) {
+            return a.channel < b.channel;
+        });
 
-                // 宏事件的M指令应该总是输出，因为它们代表了音量随时间的变化
-                current_segment.push_back("M(" + std::to_string(channel) + "," + std::to_string(event.note) + "," + std::to_string(vol) + ")");
-                channel_states[channel].vol = vol;
-                channel_states[channel].active = true; // 宏事件保持音符活跃
+        // 存储当前tick内每个Gigatron通道的最终状态
+        std::map<int, ChannelState> final_channel_states_for_tick;
 
+        for (const auto& event : current_tick_events) {
+            int channel = event.channel;
+
+            // 确定当前事件的有效音量等级
+            int current_effective_volume_levels = default_volume_levels;
+            if (cmd_volume_levels != -1) {
+                current_effective_volume_levels = cmd_volume_levels;
+            } else if (config_parser) {
+                // 假设如果存在config_parser，则使用其默认精度
+                current_effective_volume_levels = config_parser->getDefaultAccuracy();
             }
-        } else if (event.is_note_off) {
-            // Note Off事件
-            if (channel_states[channel].active) {
-                // 关闭通道
-                current_segment.push_back("X(" + std::to_string(channel) + ")");
-                channel_states[channel].active = false;
-                channel_states[channel].note = -1;
-                channel_states[channel].vol = 0;
+
+            if (event.is_note_off) {
+                // 检查这个 Note Off 事件是否是原始的 MIDI Note Off，但其对应的 Note On 有释放宏
+                // 如果是，并且这个 Note Off 的时间戳早于最终的 Note Off 时间戳，则忽略它
+                auto it = active_note_final_off_ticks.find({event.channel, event.note});
+                if (it != active_note_final_off_ticks.end() && event.timestamp < it->second) {
+                    // 这是一个被释放宏延长的 Note Off，忽略它
+                    continue;
+                }
+                // 否则，这是一个真正的 Note Off 事件（要么没有释放宏，要么是最终的 Note Off 事件）
+                // 此时，我们不立即输出 sound off，而是将其状态记录下来，在后续统一处理
+                final_channel_states_for_tick[channel].is_note_off = true;
+                final_channel_states_for_tick[channel].note = -1;
+                final_channel_states_for_tick[channel].vol = 0; // 强制设置为0，表示音符关闭
+                final_channel_states_for_tick[channel].wave = -1;
+                final_channel_states_for_tick[channel].pitch_bend = -9999;
+                continue; // 处理下一个事件
             }
-            // Note Off 是瞬时事件，duration_of_this_event_in_gigatron_ticks 保持 0
-        } else if (event.velocity > 0) {
-            // Note On事件
-            // 计算音量
+
+            // 计算当前事件的最终音符、音量、波形和弯音单位
+            double total_bend_semitones = event.pitch_bend;
+            int note_offset = static_cast<int>(std::round(total_bend_semitones));
+            double fine_bend_semitones = total_bend_semitones - note_offset;
+            int final_note = convert_midi_note(event.note + note_offset);
+
             double base_velocity = event.velocity;
-            double volume_controller_adjusted = std::max(0.0, 127.0 - event.volume);
-            double expression_controller_adjusted = std::max(0.0, 127.0 - event.expression);
-            double normalized_volume = (base_velocity / 127.0) * (volume_controller_adjusted / 127.0) * (expression_controller_adjusted / 127.0);
+            double volume_controller = event.volume;
+            double expression_controller = event.expression;
+            double normalized_volume = (base_velocity / 127.0) * (volume_controller / 127.0) * (expression_controller / 127.0);
             int gigatron_volume = static_cast<int>(std::round(normalized_volume * 63.0));
-            
-            // 统一音量计算逻辑：始终应用 127 - 音量值 转换
-            int current_gigatron_volume = gigatron_volume; // 原始 0-63 范围的音量
-            int simplified_vol = simplify_volume(current_gigatron_volume, default_volume_levels);
-            int boosted_vol = apply_volume_boost(simplified_vol, min_volume_boost);
-            int vol = 127 - boosted_vol; // 应用用户要求的 127 - 音量值
-            // 确保音量在有效范围内（64-127）
-            vol = std::max(64, std::min(127, vol));
-            
-            // 如果通道已经激活，先关闭
-            if (channel_states[channel].active) {
-                current_segment.push_back("X(" + std::to_string(channel) + ")");
-            }
-            
-            // 开启新音符
-            if (vol > 0) {
-                // 使用M(c,n,v)格式，包含音量
-                current_segment.push_back("M(" + std::to_string(channel) + "," + std::to_string(note) + "," + std::to_string(vol) + ")");
+            int vol;
+
+            if (event.is_macro_event) {
+                // 如果是宏事件，直接使用宏定义的音量，不进行简化和音量抬升
+                vol = event.volume;
             } else {
-                // 音量为0，使用N(c,n)格式
-                current_segment.push_back("N(" + std::to_string(channel) + "," + std::to_string(note) + ")");
+                // 否则，应用音量简化和抬升
+                int simplified_vol = simplify_volume(static_cast<int>(std::round(gigatron_volume + volume_offset)), current_effective_volume_levels);
+                vol = apply_volume_boost(simplified_vol, min_volume_boost);
             }
-            
-            channel_states[channel].active = true;
-            channel_states[channel].note = note;
-            channel_states[channel].vol = vol;
-            // Note On 是瞬时事件，duration_of_this_event_in_gigatron_ticks 保持 0
-        } else if (event.is_volume_change) {
-            // 音量/表情/调制变化事件 (非宏)
-            // 重新计算音量
-            double base_velocity = event.velocity;
-            double volume_controller_adjusted = std::max(0.0, 127.0 - event.volume);
-            double expression_controller_adjusted = std::max(0.0, 127.0 - event.expression);
-            double normalized_volume = (base_velocity / 127.0) * (volume_controller_adjusted / 127.0) * (expression_controller_adjusted / 127.0);
-            int gigatron_volume = static_cast<int>(std::round(normalized_volume * 63.0));
 
-            // 统一音量计算逻辑：始终应用 127 - 音量值 转换
-            int current_gigatron_volume = gigatron_volume; // 原始 0-63 范围的音量
-            int simplified_vol = simplify_volume(current_gigatron_volume, default_volume_levels);
-            int boosted_vol = apply_volume_boost(simplified_vol, min_volume_boost);
-            int vol = 127 - boosted_vol; // 应用用户要求的 127 - 音量值
-            // 确保音量在有效范围内（64-127）
-            vol = std::max(64, std::min(127, vol));
+            int wave;
+            if (channel_waveforms[channel] != -1) {
+                wave = channel_waveforms[channel];
+            } else if (event.is_macro_event) {
+                // 对于宏事件，波形值已经存储在event.wave_value中
+                wave = event.wave_value;
+            } else {
+                wave = convert_midi_waveform(event.program, config_parser);
+            }
 
-            if (channel_states[channel].active && channel_states[channel].vol != vol) {
-                current_segment.push_back("M(" + std::to_string(channel) + "," + std::to_string(channel_states[channel].note) + "," + std::to_string(vol) + ")");
-                channel_states[channel].vol = vol;
+            int final_pitch_bend_gigatron_unit = 0;
+            if (!no_pitch_bend) {
+                double current_pitch_bend_cents = fine_bend_semitones * 100.0;
+                const double max_vibrato_depth_cents = 50.0;
+                double vibrato_depth_cents = (static_cast<double>(event.modulation) / 127.0) * max_vibrato_depth_cents;
+                current_pitch_bend_cents += vibrato_depth_cents;
+                final_pitch_bend_gigatron_unit = static_cast<int>(current_pitch_bend_cents * pitch_bend_multiplier + (current_pitch_bend_cents > 0 ? 0.5 : -0.5));
             }
-            // 音量变化是瞬时事件，duration_of_this_event_in_gigatron_ticks 保持 0
-        }
-        
-        // 更新 last_processed_gigatron_tick 到当前事件的开始时间
-        last_processed_gigatron_tick = current_event_gigatron_start_tick;
 
-        // 检查段大小，如果接近限制则开始新段
-        if (current_segment.size() > 60) { // 60是一个经验值，避免行过长
-            segments.push_back(current_segment);
-            current_segment.clear();
+            // 更新当前tick内该通道的最终状态
+            final_channel_states_for_tick[channel].note = final_note;
+            final_channel_states_for_tick[channel].vol = vol;
+            final_channel_states_for_tick[channel].wave = wave;
+            final_channel_states_for_tick[channel].pitch_bend = final_pitch_bend_gigatron_unit;
+            final_channel_states_for_tick[channel].is_note_off = false; // 只要有Note On或宏事件，就不是Note Off
         }
-    }
-    
-    // 添加剩余的数据
-    if (!current_segment.empty()) {
-        segments.push_back(current_segment);
-    }
-    
-    // 输出数据段
-    for (size_t i = 0; i < segments.size(); ++i) {
-        output_file << "nohop static const byte " << base_filename;
-        if (segments.size() > 1) {
-            output_file << std::setfill('0') << std::setw(3) << i;
-        }
-        output_file << "[] = {" << std::endl;
-        
-        const auto& segment = segments[i];
-        for (size_t j = 0; j < segment.size(); ++j) {
-            output_file << "  " << segment[j];
-            if (j < segment.size() - 1) {
-                output_file << ",";
+
+        // 遍历当前tick内每个通道的最终状态，并输出
+        for (const auto& final_state_pair : final_channel_states_for_tick) {
+            int channel = final_state_pair.first;
+            const auto& state = final_state_pair.second;
+
+            if (state.is_note_off) {
+            } else {
+                // 检查是否有任何参数自上次输出以来发生变化
+                bool changed = false;
+                if (state.note != last_output_note[channel] ||
+                    state.vol != last_output_vol[channel] ||
+                    state.wave != last_output_wave[channel] ||
+                    state.pitch_bend != last_output_pitch_bend[channel])
+                {
+                    changed = true;
+                }
+
+                // 如果音量为0，且通道当前是开启状态，则需要关闭声音
+                // 此时，通过将音量设置为0来隐式关闭声音，而不是显式输出 sound off
+                if (state.vol == 0 && channel_is_on[channel]) {
+                    // 标记为关闭，并重置上次输出的值，以便下次音量大于0时能重新输出 call beep
+                    channel_is_on[channel] = false;
+                    last_output_note[channel] = -1;
+                    last_output_vol[channel] = -1;
+                    last_output_wave[channel] = -1;
+                    last_output_pitch_bend[channel] = -9999;
+                }
+                
+                // 只有当音量大于0时才输出 call beep，或者当音量为0但需要更新状态时
+                // 如果音量为0，且通道之前是开启状态，则不需要输出 call beep，因为已经通过上述逻辑处理了关闭
+                if (state.vol > 0 || (state.vol == 0 && changed && !channel_is_on[channel])) {
+                    if (changed || !channel_is_on[channel]) { // 如果有变化或者通道之前是关闭的，则输出
+                        output_file << "\tcall beep," << channel << "," << state.note << "," << state.vol << "," << state.wave << "," << state.pitch_bend << std::endl;
+                        // 更新上次输出的值
+                        last_output_note[channel] = state.note;
+                        last_output_vol[channel] = state.vol;
+                        last_output_wave[channel] = state.wave;
+                        last_output_pitch_bend[channel] = state.pitch_bend;
+                        channel_is_on[channel] = true; // 标记为开启
+                    }
+                }
             }
-            if (j % 8 == 7) { // 每8个宏换行
-                output_file << std::endl;
-            }
-        }
-        
-        output_file << ",0" << std::endl; // 段结束标记
-        output_file << "};" << std::endl << std::endl;
-    }
-    
-    // 输出指针数组
-    output_file << "nohop const byte *" << base_filename << "[] = {" << std::endl;
-    for (size_t i = 0; i < segments.size(); ++i) {
-        output_file << "  " << base_filename;
-        if (segments.size() > 1) {
-            output_file << std::setfill('0') << std::setw(3) << i;
-        }
-        if (i < segments.size() - 1) {
-            output_file << "," << std::endl;
         }
     }
-    output_file << "," << std::endl;
-    output_file << "  0" << std::endl;
-    output_file << "};" << std::endl;
     
+    output_file << "\tsound off" << std::endl;
+    output_file << "\tgoto start" << std::endl;
+    output_file << "endproc" << std::endl;
+ 
     output_file.close();
     return 0;
 }
