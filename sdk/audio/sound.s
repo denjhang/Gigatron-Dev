@@ -178,16 +178,33 @@ def scope():
         def code_midi_note():
             nohop()
             label('.midi_note')
-            ADDI(0x10);STW(vLR)
-            LDW('_midi.p');PEEK();INC('_midi.p');STW('_midi.cmd')
-            LDW(vLR);_BLT('.freq')
-            LDI(0xfa);ST('_midi.tmp')
-            LDW('_midi.p');PEEK();INC('_midi.p');POKE('_midi.tmp')
-            label('.freq')
-            LDI(0xfc);ST('_midi.tmp')
+            # Read note 'n' and store it in _midi.tmp
+            LDW('_midi.p');PEEK();INC('_midi.p');STW('_midi.tmp')
+
+            # Check if it's an M or W command (has wavA parameter)
+            # _midi.cmd still holds the command type (143+c, 159+c, or 175+c)
+            LDW('_midi.cmd');SUBI(159);_BLT('.freq_wavA_skip') # If < 0, it's N command (143+c), skip wavA
+
+            # It's an M or W command, read wavA (v) and write to 0xfa
+            LDI(0xfa);ST(vACL) # Use vACL as temporary for address 0xfa
+            LDW('_midi.p');PEEK();INC('_midi.p');POKE(vACL)
+
+            # Check if it's a W command (has wavX parameter)
+            LDW('_midi.cmd');SUBI(175);_BLT('.freq_wavX_skip') # If < 0, it's M command (159+c), skip wavX
+
+            # It's a W command, read wavX (w) and write to 0xfb
+            LDI(0xfb);ST(vACL) # Use vACL as temporary for address 0xfb
+            LDW('_midi.p');PEEK();INC('_midi.p');POKE(vACL)
+
+            label('.freq_wavX_skip') # M commands jump here after wavA
+            label('.freq_wavA_skip') # N commands jump here after note 'n'
+
+            # Now set the frequency
+            LDI(0xfc);ST(vACL) # Use vACL as temporary for address 0xfc
+            LDW('_midi.tmp');STW('_midi.cmd') # Move 'n' from _midi.tmp to _midi.cmd for notesTable lookup
             LDWI(v('notesTable')-22);ADDW('_midi.cmd');ADDW('_midi.cmd');STW('_midi.cmd')
             LUP(0);ST(vLR);LDW('_midi.cmd');LUP(1);ST(vLR+1)
-            LDW(vLR);DOKE('_midi.tmp');_CALLJ('.getcmd')
+            LDW(vLR);DOKE(vACL);_CALLJ('.getcmd')
 
         def code_midi_tick():
             nohop()
