@@ -282,7 +282,7 @@ static void spawn_enemy()
             int attempts = 0;
             int color_idx; // 将声明移到循环外部
             while (!valid_color_found && attempts < 100) { // 增加尝试次数以确保找到不同颜色
-                selected_color = available_colors[rand() % color_count];
+                selected_color = available_colors[SYS_Random() % color_count];
                 if (selected_color != playerSprite.color) {
                     enemies[i].sprite.color = selected_color;
                     valid_color_found = 1;
@@ -318,7 +318,7 @@ static void spawn_enemy()
             enemies[i].hit_color_index = 0;
             
             // 随机选择移动类型（0=直线，1=随机曲线，2=追击玩家）
-            enemies[i].move_type = rand() % 3;
+            enemies[i].move_type = SYS_Random() % 3;
             
             // 根据敌人成功袭击次数设置最低速度
             int min_speed = 1;
@@ -329,52 +329,52 @@ static void spawn_enemy()
             }
             
             // 设置移动速度（min_speed到5）
-            enemies[i].speed = (rand() % (6 - min_speed)) + min_speed;
+            enemies[i].speed = (SYS_Random() % (6 - min_speed)) + min_speed;
             
             // 从屏幕边缘随机位置生成，避开四个角落的10x10区域
-            int edge = rand() % 4; // 0=上，1=右，2=下，3=左
+            int edge = SYS_Random() % 4; // 0=上，1=右，2=下，3=左
             switch (edge) {
                 case 0: // 上边缘
                     // 避开左上角和右上角的10x10区域
-                    if (rand() % 2) {
+                    if (SYS_Random() % 2) {
                         // 左半部分，避开左上角
-                        enemies[i].sprite.screen_x = 10 + rand() % (WIDTH/2 - 16);
+                        enemies[i].sprite.screen_x = 10 + SYS_Random() % (WIDTH/2 - 16);
                     } else {
                         // 右半部分，避开右上角
-                        enemies[i].sprite.screen_x = WIDTH/2 + rand() % (WIDTH/2 - 16);
+                        enemies[i].sprite.screen_x = WIDTH/2 + SYS_Random() % (WIDTH/2 - 16);
                     }
                     enemies[i].sprite.screen_y = 1; // 距离上边缘至少1像素
                     break;
                 case 1: // 右边缘
                     // 避开右上角和右下角的10x10区域
-                    if (rand() % 2) {
+                    if (SYS_Random() % 2) {
                         // 上半部分，避开右上角
-                        enemies[i].sprite.screen_y = 1 + rand() % (HEIGHT/2 - 16);
+                        enemies[i].sprite.screen_y = 1 + SYS_Random() % (HEIGHT/2 - 16);
                     } else {
                         // 下半部分，避开右下角
-                        enemies[i].sprite.screen_y = HEIGHT/2 + rand() % (HEIGHT/2 - 16);
+                        enemies[i].sprite.screen_y = HEIGHT/2 + SYS_Random() % (HEIGHT/2 - 16);
                     }
                     enemies[i].sprite.screen_x = WIDTH - 6 - 1; // 距离右边缘至少1像素
                     break;
                 case 2: // 下边缘
                     // 避开左下角和右下角的10x10区域
-                    if (rand() % 2) {
+                    if (SYS_Random() % 2) {
                         // 左半部分，避开左下角
-                        enemies[i].sprite.screen_x = 1 + rand() % (WIDTH/2 - 16);
+                        enemies[i].sprite.screen_x = 1 + SYS_Random() % (WIDTH/2 - 16);
                     } else {
                         // 右半部分，避开右下角
-                        enemies[i].sprite.screen_x = WIDTH/2 + rand() % (WIDTH/2 - 16);
+                        enemies[i].sprite.screen_x = WIDTH/2 + SYS_Random() % (WIDTH/2 - 16);
                     }
                     enemies[i].sprite.screen_y = HEIGHT - 6 - 1; // 距离下边缘至少1像素
                     break;
                 case 3: // 左边缘
                     // 避开左上角和左下角的10x10区域
-                    if (rand() % 2) {
+                    if (SYS_Random() % 2) {
                         // 上半部分，避开左上角
-                        enemies[i].sprite.screen_y = 1 + rand() % (HEIGHT/2 - 16);
+                        enemies[i].sprite.screen_y = 1 + SYS_Random() % (HEIGHT/2 - 16);
                     } else {
                         // 下半部分，避开左下角
-                        enemies[i].sprite.screen_y = HEIGHT/2 + rand() % (HEIGHT/2 - 16);
+                        enemies[i].sprite.screen_y = HEIGHT/2 + SYS_Random() % (HEIGHT/2 - 16);
                     }
                     enemies[i].sprite.screen_x = 1; // 距离左边缘至少1像素
                     break;
@@ -393,8 +393,8 @@ static void spawn_enemy()
                 enemies[i].dy = (dy * enemies[i].speed) / length;
             } else {
                 // 如果已经在中心，随机方向
-                enemies[i].dx = (rand() % 3 - 1) * enemies[i].speed;
-                enemies[i].dy = (rand() % 3 - 1) * enemies[i].speed;
+                enemies[i].dx = (SYS_Random() % 3 - 1) * enemies[i].speed;
+                enemies[i].dy = (SYS_Random() % 3 - 1) * enemies[i].speed;
             }
             
             // 确保敌人刚生成时不会停留在边框附近10像素内，必须至少向屏幕内方向移动
@@ -584,8 +584,8 @@ static void update_enemies()
                     enemies[i].curve_counter++;
                     // 每隔一段时间改变方向
                     if (enemies[i].curve_counter % 20 == 0) {
-                        enemies[i].dx = (rand() % 3 - 1) * enemies[i].speed;
-                        enemies[i].dy = (rand() % 3 - 1) * enemies[i].speed;
+                        enemies[i].dx = (SYS_Random() % 3 - 1) * enemies[i].speed;
+                        enemies[i].dy = (SYS_Random() % 3 - 1) * enemies[i].speed;
                     }
                     enemies[i].sprite.screen_x += enemies[i].dx;
                     enemies[i].sprite.screen_y += enemies[i].dy;
