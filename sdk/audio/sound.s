@@ -180,21 +180,22 @@ def scope():
             label('.midi_note')
             #------note----start---------------------------------------
             
+            # set note
             ADDI(0x10);STW(vLR)
             LDW('_midi.p');PEEK();INC('_midi.p');STW('_midi.cmd')
+
+            # set volume
             LDW(vLR);_BLT('.freq')
             LDI(0xfa);ST('_midi.tmp')
             LDW('_midi.p');PEEK();INC('_midi.p');POKE('_midi.tmp')
             
-            # Check if it's a W(c,n,v,w) event (vLR >= 0xBF)
+            # set wave 
             LDW(vLR);_BLT('.freq')
             LDI(0xfb);ST('_midi.tmp') 
-
-            # Set _midi.tmp to 0xfb for waveform
             LDW('_midi.p');PEEK();INC('_midi.p');POKE('_midi.tmp')
 
             # Read 'w' and write to 0xfb
-            
+            #-------note---end-------------------------------------------
             label('.freq')
             LDI(0xfc);ST('_midi.tmp')
             LDWI(v('notesTable')-22);ADDW('_midi.cmd');ADDW('_midi.cmd');STW('_midi.cmd')
