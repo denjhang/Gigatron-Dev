@@ -2232,13 +2232,23 @@ static int execute_key_action(Sprite *sprite)
 {
 	int need_redraw = 0;
 	
-	// 处理Start键切换演示模式
+	// 处理Start键切换演示模式 - 改进：只有仅按下start键时才激活
 	static int prev_start_state = 1; // 初始为未按下状态
 	int current_start_state = (buttonState & KEY_START);
 	
-	// 检测Start键的按下（从释放到按下）
-	if (prev_start_state != 0 && current_start_state == 0) {
-		// Start键被按下，切换演示模式
+	// 检查是否只有Start键被按下（其他按键都未按下）
+	int only_start_pressed = (current_start_state == 0) &&  // Start键被按下
+	                         (buttonState & KEY_LEFT) &&     // 左键未按下
+	                         (buttonState & KEY_RIGHT) &&    // 右键未按下
+	                         (buttonState & KEY_UP) &&       // 上键未按下
+	                         (buttonState & KEY_DOWN) &&     // 下键未按下
+	                         (buttonState & KEY_A) &&        // A键未按下
+	                         (buttonState & KEY_B) &&        // B键未按下
+	                         (buttonState & KEY_SELECT);     // Select键未按下
+	
+	// 检测Start键的按下（从释放到按下）且只有Start键被按下
+	if (prev_start_state != 0 && only_start_pressed) {
+		// Start键被单独按下，切换演示模式
 		demo_mode = !demo_mode;
 		// 移除进入演示模式时的变量重置，实现演示模式持久化
 		need_redraw = 1;
