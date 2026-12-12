@@ -154,6 +154,10 @@ static int good_aim_bonus = 8; // 良好瞄准的奖励分数
 static int player_shoot_timer = 0; // 主角子弹发射计时器
 static int player_shoot_interval = 3; // 主角子弹发射间隔，3帧
 
+// 函数声明
+static int select_best_behavior();
+static void apply_behavior(int behavior_type);
+
 void bg()
 {
 	int i, j;
