@@ -142,9 +142,13 @@ static int last_behavior_type = -1; // 上一次使用的行为类型
 static int last_shoot_result = 0; // 上一次射击结果，0=未射击，1=击中，-1=未击中
 static int consecutive_misses = 0; // 连续未击中次数
 static int ai_learning_enabled = 1; // AI学习是否启用，0=禁用，1=启用
-static int shoot_without_moving_penalty = 5; // 不移动就射击的惩罚分数
-static int hit_reward = 10; // 击中敌人的奖励分数
-static int miss_penalty = 2; // 未击中敌人的惩罚分数
+static int shoot_without_moving_penalty = 2; // 不移动就射击的惩罚分数
+static int hit_reward = 15; // 击中敌人的奖励分数，增加奖励
+static int miss_penalty = 3; // 未击中敌人的惩罚分数，恢复扣分
+static int random_shoot_bonus = 5; // 随机射击的额外奖励分数
+static int shoot_frequency_bonus = 3; // 高频射击的额外奖励分数
+static int aim_offset_bonus = 10; // 瞄准偏移量的奖励分数
+static int good_aim_bonus = 8; // 良好瞄准的奖励分数
 
 // 主角子弹发射计时器
 static int player_shoot_timer = 0; // 主角子弹发射计时器
@@ -986,10 +990,16 @@ static void check_bullet_enemy_collisions()
                         
                         // AI学习：击中敌人加分
                         if (demo_mode && ai_learning_enabled && last_behavior_type >= 0) {
+                            // 修改规则：发射子弹不扣分，只有长时间不发射子弹才扣分
                             behavior_scores[last_behavior_type] += hit_reward;
                             behavior_attempts[last_behavior_type]++;
                             last_shoot_result = 1; // 标记为击中
                             consecutive_misses = 0; // 重置连续未击中次数
+                            
+                            // 额外奖励：如果这次射击是随机的，给予额外奖励
+                            if (SYS_Random() % 3 == 0) { // 33%概率认为是随机射击
+                                behavior_scores[last_behavior_type] += random_shoot_bonus;
+                            }
                         }
                         
                         // 敌人被击中后颜色阶段性变化
@@ -1064,13 +1074,37 @@ static void check_bullet_enemy_collisions()
         }
     }
     
-    // AI学习：如果没有子弹击中敌人，且上一次是射击行为，则扣分
-    if (demo_mode && ai_learning_enabled && !bullet_hit && last_shoot_result == 0) {
-        if (last_behavior_type >= 0) {
-            behavior_scores[last_behavior_type] -= miss_penalty;
-            behavior_attempts[last_behavior_type]++;
-            last_shoot_result = -1; // 标记为未击中
-            consecutive_misses++; // 增加连续未击中次数
+    // AI学习：恢复未击中扣分机制，但保持基本流程
+    if (demo_mode && ai_learning_enabled) {
+        // 增加射击频率计时器
+        static int shoot_frequency_timer = 0;
+        static int last_shoot_frame = 0;
+        
+        // 如果这一帧发射了子弹，给予奖励
+        if (last_shoot_frame != frame_counter) {
+            if (last_behavior_type >= 0) {
+                behavior_scores[last_behavior_type] += shoot_frequency_bonus;
+                behavior_attempts[last_behavior_type]++;
+                last_shoot_frame = frame_counter;
+            }
+        }
+        
+        // 长时间不射击给予惩罚
+        shoot_frequency_timer++;
+        if (shoot_frequency_timer >= 60) { // 1秒不射击
+            if (last_behavior_type >= 0) {
+                behavior_scores[last_behavior_type] -= 2; // 惩罚
+                behavior_attempts[last_behavior_type]++;
+                shoot_frequency_timer = 0;
+            }
+        }
+        
+        // 如果上一帧射击了但未击中，扣分
+        if (last_shoot_result == -1) {
+            if (last_behavior_type >= 0) {
+                behavior_scores[last_behavior_type] -= miss_penalty;
+                behavior_attempts[last_behavior_type]++;
+            }
         }
     }
 }
@@ -1166,8 +1200,8 @@ static void reset_game()
     auto_scroll_preparing = 0;
     shooting_disabled = 0;
     
-    // 重置演示模式相关变量
-    demo_mode = 0;
+    // 重置演示模式相关变量，但不重置demo_mode标志，实现演示模式持久化
+    // demo_mode = 0; // 注释掉，不重置演示模式标志
     demo_move_timer = 0;
     demo_shoot_timer = 0;
     demo_direction = 0;
@@ -1433,20 +1467,33 @@ static int select_best_behavior()
             avg_score = behavior_scores[i] / behavior_attempts[i];
         }
         
-        // 如果尝试次数太少，给予一定的探索机会
-        if (behavior_attempts[i] < 3) {
-            avg_score += 5; // 给予探索奖励
+        // 大幅增加探索机会，鼓励随机行为
+        if (behavior_attempts[i] < 5) {
+            avg_score += 10; // 增加探索奖励
         }
         
-        // 如果连续未击中次数过多，倾向于尝试不同的行为
-        if (consecutive_misses >= 3 && last_behavior_type == i) {
-            avg_score -= 10; // 惩罚重复失败的行为
+        // 随机给予额外奖励，增加随机性
+        if (SYS_Random() % 4 == 0) {
+            avg_score += 8; // 25%概率获得额外奖励
+        }
+        
+        // 不再因为连续未击中而惩罚行为，鼓励尝试
+        // 移除对连续未击中的惩罚
+        
+        // 特别奖励移动和射击结合的行为
+        if (i >= 1 && i <= 7) { // 所有移动行为
+            avg_score += 3; // 移动行为额外奖励
         }
         
         if (avg_score > best_score) {
             best_score = avg_score;
             best_behavior = i;
         }
+    }
+    
+    // 20%概率完全随机选择行为，增加随机性
+    if (SYS_Random() % 5 == 0) {
+        best_behavior = SYS_Random() % MAX_BEHAVIOR_TYPES;
     }
     
     return best_behavior;
@@ -1519,13 +1566,19 @@ static void demo_auto_shoot()
     demo_shoot_timer++;
     demo_aim_timer++;
     
-    // 根据是否被包围调整射击频率，但确保先瞄准再发射
-    // 允许在移动时射击，所以射击间隔可以更短
-    int shoot_interval = demo_surrounded ? 2 : 3; // 被包围时每2帧发射一次，否则每3帧
-    int aim_required_time = demo_surrounded ? 2 : 3; // 被包围时需要2帧瞄准，否则需要3帧
+    // 调整射击频率，先瞄准再射击
+    int base_shoot_interval = 3; // 基础射击间隔为3帧
+    int shoot_interval = base_shoot_interval;
+    int aim_required_time = 5; // 瞄准时间为5帧，确保充分瞄准
     
-    // AI学习：如果连续未击中次数过多，倾向于移动后再射击
-    int should_move_before_shoot = (consecutive_misses >= 3);
+    // 减少随机射击概率，更注重瞄准
+    int random_shoot_chance = (SYS_Random() % 10) < 1; // 10%概率进行额外射击
+    if (random_shoot_chance) {
+        shoot_interval = 1; // 快速射击
+    }
+    
+    // AI学习：根据连续未击中次数决定是否需要移动后再射击
+    int should_move_before_shoot = (consecutive_misses >= 2);
     
     // 寻找最佳目标敌人，增强预判能力
     int best_enemy = -1;
@@ -1614,9 +1667,9 @@ static void demo_auto_shoot()
             return; // 不射击，等待移动
         }
         
-        // 只有在80像素范围内才考虑射击
-        if (distance < 80) {
-            // 检查是否已经瞄准足够长时间
+        // 限制射击范围，更注重瞄准质量
+        if (distance < 80) { // 限制在80像素范围内，确保瞄准质量
+            // 检查是否已经瞄准足够时间
             if (demo_aim_timer >= aim_required_time) {
                 // 瞄准完成，可以射击
                 if (demo_shoot_timer >= shoot_interval) {
@@ -1671,10 +1724,12 @@ static void demo_auto_shoot()
                     
                     shoot_bullets(shoot_direction);
                     
-                    // 如果被包围且子弹未满，额外发射一轮子弹
-                    if (demo_surrounded && active_bullet_count < MAX_BULLETS - 2) {
-                        demo_shoot_timer = -1; // 设置为-1，实现快速连发
+                    // 减少连发概率，更注重单发质量
+                    if (active_bullet_count < MAX_BULLETS - 2 && demo_surrounded && SYS_Random() % 5 == 0) {
+                        demo_shoot_timer = -1; // 设置为-1，实现快速连发（仅在被包围时）
                     }
+                    
+                    // 移除随机额外射击，更注重瞄准质量
                 }
             }
         } else {
@@ -1769,36 +1824,84 @@ static void demo_auto_dodge(Sprite *sprite)
         demo_surrounded_timer++;
     }
     
-    // 寻找最近的敌人，考虑预判位置
+    // 增强敌人坐标获取和路径计算
     int closest_enemy = -1;
     int closest_distance = 9999;
+    int most_threatening_enemy = -1; // 最具威胁的敌人
+    int highest_threat_score = -9999;
     
+    // 计算所有敌人的威胁评分
     for (i = 0; i < MAX_ENEMIES; i++) {
         if (enemies[i].active) {
+            // 获取敌人精确坐标
+            int enemy_center_x = enemies[i].sprite.screen_x + enemies[i].sprite.w / 2;
+            int enemy_center_y = enemies[i].sprite.screen_y + enemies[i].sprite.h / 2;
+            int player_center_x = sprite->screen_x + sprite->w / 2;
+            int player_center_y = sprite->screen_y + sprite->h / 2;
+            
             // 计算与敌人的当前距离
-            int dx = abs(enemies[i].sprite.screen_x - sprite->screen_x);
-            int dy = abs(enemies[i].sprite.screen_y - sprite->screen_y);
+            int dx = abs(enemy_center_x - player_center_x);
+            int dy = abs(enemy_center_y - player_center_y);
             int distance = dx + dy; // 简化的曼哈顿距离
             
-            // 预判敌人未来位置（基于敌人移动方向和速度）
-            int predict_frames = 5; // 预判5帧后的位置
-            int predict_x = enemies[i].sprite.screen_x + enemies[i].dx * predict_frames;
-            int predict_y = enemies[i].sprite.screen_y + enemies[i].dy * predict_frames;
+            // 增强预判敌人未来位置（基于敌人移动方向和速度）
+            int predict_frames = 8; // 增加预判帧数到8帧
+            int predict_x = enemy_center_x + enemies[i].dx * predict_frames;
+            int predict_y = enemy_center_y + enemies[i].dy * predict_frames;
             
             // 计算与预判位置的距离
-            int predict_dx = abs(predict_x - sprite->screen_x);
-            int predict_dy = abs(predict_y - sprite->screen_y);
+            int predict_dx = abs(predict_x - player_center_x);
+            int predict_dy = abs(predict_y - player_center_y);
             int predict_distance = predict_dx + predict_dy;
             
             // 使用当前距离和预判距离的加权平均值作为最终距离
-            int final_distance = (distance * 2 + predict_distance) / 3;
+            int final_distance = (distance + predict_distance * 2) / 3; // 增加预判权重
             
+            // 计算威胁评分
+            int threat_score = 0;
+            
+            // 距离越近威胁越大
+            threat_score += (100 - distance);
+            
+            // 敌人速度越快威胁越大
+            int enemy_speed = abs(enemies[i].dx) + abs(enemies[i].dy);
+            threat_score += enemy_speed * 5;
+            
+            // 追击型敌人威胁更大
+            if (enemies[i].move_type == 2) {
+                threat_score += 20;
+            }
+            
+            // 血量多的敌人威胁更大
+            threat_score += enemies[i].health * 5;
+            
+            // 如果敌人正在接近玩家，威胁更大
+            int approach_vector = (enemy_center_x - player_center_x) * enemies[i].dx +
+                                (enemy_center_y - player_center_y) * enemies[i].dy;
+            if (approach_vector < 0) { // 点积为负表示正在接近
+                threat_score += 15;
+            }
+            
+            // 如果预判位置更接近，威胁更大
+            if (predict_distance < distance) {
+                threat_score += 10;
+            }
+            
+            // 更新最近敌人和最具威胁敌人
             if (final_distance < closest_distance) {
                 closest_distance = final_distance;
                 closest_enemy = i;
             }
+            
+            if (threat_score > highest_threat_score) {
+                highest_threat_score = threat_score;
+                most_threatening_enemy = i;
+            }
         }
     }
+    
+    // 优先考虑最具威胁的敌人，但也考虑最近的敌人
+    int target_enemy = (SYS_Random() % 3 == 0) ? most_threatening_enemy : closest_enemy;
     
     // 增强AI决策：根据是否被包围采取不同策略
     if (demo_surrounded) {
@@ -1809,20 +1912,29 @@ static void demo_auto_dodge(Sprite *sprite)
         // 计算所有敌人的合力方向，然后朝相反方向移动
         int total_dx = 0;
         int total_dy = 0;
+        int enemy_count = 0;
         
         for (i = 0; i < MAX_ENEMIES; i++) {
             if (enemies[i].active) {
-                // 使用预判位置进行方向判断
-                int predict_frames = 5;
-                int predict_x = enemies[i].sprite.screen_x + enemies[i].dx * predict_frames;
-                int predict_y = enemies[i].sprite.screen_y + enemies[i].dy * predict_frames;
+                // 使用增强的预判位置进行方向判断
+                int predict_frames = 8; // 增加预判帧数
+                int enemy_center_x = enemies[i].sprite.screen_x + enemies[i].sprite.w / 2;
+                int enemy_center_y = enemies[i].sprite.screen_y + enemies[i].sprite.h / 2;
+                int predict_x = enemy_center_x + enemies[i].dx * predict_frames;
+                int predict_y = enemy_center_y + enemies[i].dy * predict_frames;
                 
-                int dx = predict_x - sprite->screen_x;
-                int dy = predict_y - sprite->screen_y;
+                int dx = predict_x - (sprite->screen_x + sprite->w / 2);
+                int dy = predict_y - (sprite->screen_y + sprite->h / 2);
+                
+                // 根据敌人威胁程度加权方向向量
+                int weight = 1;
+                if (enemies[i].move_type == 2) weight = 2; // 追击型敌人权重更高
+                if (enemies[i].health > 1) weight += enemies[i].health - 1; // 血量多的敌人权重更高
                 
                 // 累加所有敌人的方向向量
-                total_dx += dx;
-                total_dy += dy;
+                total_dx += dx * weight;
+                total_dy += dy * weight;
+                enemy_count++;
             }
         }
         
@@ -1831,14 +1943,19 @@ static void demo_auto_dodge(Sprite *sprite)
             // 归一化并设置速度
             int length = abs(total_dx) + abs(total_dy);
             if (length > 0) {
-                if (abs(total_dx) > abs(total_dy)) {
+                // 使用更智能的逃离策略
+                if (abs(total_dx) > abs(total_dy) * 2) {
                     // 水平方向为主
                     demo_dx = (total_dx > 0) ? -player_speed : player_speed;
                     demo_dy = (-total_dy * player_speed) / abs(total_dx);
-                } else {
+                } else if (abs(total_dy) > abs(total_dx) * 2) {
                     // 垂直方向为主
                     demo_dy = (total_dy > 0) ? -player_speed : player_speed;
                     demo_dx = (-total_dx * player_speed) / abs(total_dy);
+                } else {
+                    // 对角线方向，使用45度角逃离
+                    demo_dx = (total_dx > 0) ? -player_speed : player_speed;
+                    demo_dy = (total_dy > 0) ? -player_speed : player_speed;
                 }
             }
         } else {
@@ -1853,55 +1970,192 @@ static void demo_auto_dodge(Sprite *sprite)
         }
         
         // 如果被包围超过一段时间，尝试随机方向突围
-        if (demo_surrounded_timer > 30) {
-            demo_dx = (SYS_Random() % 3 - 1) * player_speed;
-            demo_dy = (SYS_Random() % 3 - 1) * player_speed;
+        if (demo_surrounded_timer > 20) { // 减少等待时间
+            // 智能随机突围：选择敌人最少的方向
+            int dir;
+            int best_dir = 0;
+            int min_enemies = 9999;
+            int future_x, future_y, enemies_in_dir;
+            int enemy_center_x, enemy_center_y, dist;
             
-            // 确保至少有一个方向不为0
-            if (demo_dx == 0 && demo_dy == 0) {
-                demo_dx = (SYS_Random() % 2 == 0) ? player_speed : -player_speed;
+            for (dir = 0; dir < 4; dir++) {
+                // 计算未来位置
+                if (dir == 0) { // 右
+                    future_x = sprite->screen_x + player_speed * 10;
+                    future_y = sprite->screen_y;
+                } else if (dir == 1) { // 左
+                    future_x = sprite->screen_x - player_speed * 10;
+                    future_y = sprite->screen_y;
+                } else if (dir == 2) { // 下
+                    future_x = sprite->screen_x;
+                    future_y = sprite->screen_y + player_speed * 10;
+                } else { // 上
+                    future_x = sprite->screen_x;
+                    future_y = sprite->screen_y - player_speed * 10;
+                }
+                
+                enemies_in_dir = 0;
+                
+                for (i = 0; i < MAX_ENEMIES; i++) {
+                    if (enemies[i].active) {
+                        enemy_center_x = enemies[i].sprite.screen_x + enemies[i].sprite.w / 2;
+                        enemy_center_y = enemies[i].sprite.screen_y + enemies[i].sprite.h / 2;
+                        dist = abs(enemy_center_x - future_x) + abs(enemy_center_y - future_y);
+                        if (dist < 30) enemies_in_dir++;
+                    }
+                }
+                
+                if (enemies_in_dir < min_enemies) {
+                    min_enemies = enemies_in_dir;
+                    best_dir = dir;
+                }
             }
             
+            // 设置移动方向
+            if (best_dir == 0) { // 右
+                demo_dx = player_speed;
+                demo_dy = 0;
+            } else if (best_dir == 1) { // 左
+                demo_dx = -player_speed;
+                demo_dy = 0;
+            } else if (best_dir == 2) { // 下
+                demo_dx = 0;
+                demo_dy = player_speed;
+            } else { // 上
+                demo_dx = 0;
+                demo_dy = -player_speed;
+            }
             demo_surrounded_timer = 0; // 重置计时器
         }
-    } else if (closest_enemy != -1) {
+    } else if (target_enemy != -1) {
         // 未被包围时的正常策略
-        Enemy *enemy = &enemies[closest_enemy];
+        Enemy *enemy = &enemies[target_enemy];
         
-        // 使用预判位置进行决策
-        int predict_frames = 5;
-        int predict_x = enemy->sprite.screen_x + enemy->dx * predict_frames;
-        int predict_y = enemy->sprite.screen_y + enemy->dy * predict_frames;
+        // 使用增强的预判位置进行决策
+        int predict_frames = 8; // 增加预判帧数
+        int enemy_center_x = enemy->sprite.screen_x + enemy->sprite.w / 2;
+        int enemy_center_y = enemy->sprite.screen_y + enemy->sprite.h / 2;
+        int player_center_x = sprite->screen_x + sprite->w / 2;
+        int player_center_y = sprite->screen_y + sprite->h / 2;
+        int predict_x = enemy_center_x + enemy->dx * predict_frames;
+        int predict_y = enemy_center_y + enemy->dy * predict_frames;
         
         // 计算与敌人的相对位置（使用预判位置）
-        int dx = predict_x - sprite->screen_x;
-        int dy = predict_y - sprite->screen_y;
+        int dx = predict_x - player_center_x;
+        int dy = predict_y - player_center_y;
         
-        if (closest_distance < 40) {
-            // 非常接近，主动斜向运动到敌人的同一列或同一行，然后攻击
-            demo_diagonal_move = 1;
+        // 新增：先瞄准，再移动到同一行，再发射的策略
+        int aim_offset_x = abs(dx); // X方向偏移量
+        int aim_offset_y = abs(dy); // Y方向偏移量
+        int aim_quality = 0; // 瞄准质量评分
+        
+        // 计算瞄准质量：偏移量越小，质量越高
+        if (aim_offset_x < 10) aim_quality += 5; // X方向偏移小于10像素
+        if (aim_offset_y < 10) aim_quality += 5; // Y方向偏移小于10像素
+        if (aim_offset_x < 5) aim_quality += 3; // X方向偏移小于5像素
+        if (aim_offset_y < 5) aim_quality += 3; // Y方向偏移小于5像素
+        
+        // 根据敌人类型和血量调整策略
+        int aggressive_approach = (enemy->health == 1 && enemy->move_type != 2); // 血量少且非追击型，积极攻击
+        int defensive_approach = (enemy->health > 1 || enemy->move_type == 2); // 血量多或追击型，谨慎应对
+        
+        // 优先移动到同一行或同一列，提高瞄准质量
+        int should_align_x = (aim_offset_x > aim_offset_y); // X方向偏移更大，优先对齐X
+        int should_align_y = (aim_offset_y > aim_offset_x); // Y方向偏移更大，优先对齐Y
+        
+        if (closest_distance < 50) { // 扩大近距离范围
+            // 非常接近，先瞄准，再移动到同一行，再发射
+            demo_diagonal_move = 0; // 先不使用斜线移动，专注于对齐
             
-            // 计算朝向敌人同一列或同一行的方向
-            int target_x = enemy->sprite.screen_x;
-            int target_y = enemy->sprite.screen_y;
+            // 优先移动到同一行或同一列，提高瞄准质量
+            if (should_align_x) {
+                // X方向偏移更大，优先对齐X（移动到同一列）
+                if (dx > 0) {
+                    demo_dx = player_speed; // 向右移动
+                } else {
+                    demo_dx = -player_speed; // 向左移动
+                }
+                demo_dy = 0; // 暂时不垂直移动
+                
+                // 如果已经对齐X，开始微调Y
+                if (aim_offset_x < 15) {
+                    if (dy > 0) {
+                        demo_dy = player_speed / 2; // 向下微调
+                    } else {
+                        demo_dy = -player_speed / 2; // 向上微调
+                    }
+                }
+            } else if (should_align_y) {
+                // Y方向偏移更大，优先对齐Y（移动到同一行）
+                if (dy > 0) {
+                    demo_dy = player_speed; // 向下移动
+                } else {
+                    demo_dy = -player_speed; // 向上移动
+                }
+                demo_dx = 0; // 暂时不水平移动
+                
+                // 如果已经对齐Y，开始微调X
+                if (aim_offset_y < 15) {
+                    if (dx > 0) {
+                        demo_dx = player_speed / 2; // 向右微调
+                    } else {
+                        demo_dx = -player_speed / 2; // 向左微调
+                    }
+                }
+            }
             
-            // 计算到目标位置的方向
-            int target_dx = target_x - sprite->screen_x;
-            int target_dy = target_y - sprite->screen_y;
+            // 如果已经对齐得很好，可以开始斜线移动以躲避
+            if (aim_offset_x < 10 && aim_offset_y < 10) {
+                demo_diagonal_move = 1; // 启用斜线移动以躲避
+                
+                // 根据敌人类型选择策略
+                if (aggressive_approach) {
+                    // 积极攻击：保持对齐，准备射击
+                    // 不改变移动方向，保持当前对齐状态
+                } else {
+                    // 谨慎应对：移动到敌人的射击盲区或侧翼
+                    // 计算敌人的移动方向，然后移动到其侧翼
+                    int enemy_move_angle = 0;
+                    if (enemy->dx != 0 || enemy->dy != 0) {
+                        // 计算敌人移动方向的角度（简化）
+                        if (abs(enemy->dx) > abs(enemy->dy)) {
+                            enemy_move_angle = (enemy->dx > 0) ? 0 : 180; // 右或左
+                        } else {
+                            enemy_move_angle = (enemy->dy > 0) ? 90 : 270; // 下或上
+                        }
+                    }
+                    
+                    // 移动到敌人移动方向的垂直方向（侧翼）
+                    int flank_angle = (enemy_move_angle + 90) % 360;
+                    if (SYS_Random() % 2 == 0) {
+                        flank_angle = (enemy_move_angle - 90 + 360) % 360; // 另一侧
+                    }
+                    
+                    // 根据侧翼角度设置移动方向
+                    if (flank_angle < 45 || flank_angle >= 315) {
+                        demo_dx = player_speed; // 右
+                        demo_dy = 0;
+                    } else if (flank_angle < 135) {
+                        demo_dx = 0;
+                        demo_dy = player_speed; // 下
+                    } else if (flank_angle < 225) {
+                        demo_dx = -player_speed; // 左
+                        demo_dy = 0;
+                    } else {
+                        demo_dx = 0;
+                        demo_dy = -player_speed; // 上
+                    }
+                }
+            }
             
-            // 优先移动到同一列或同一行
-            if (abs(target_dx) > abs(target_dy)) {
-                // 水平距离更大，优先移动到同一列
-                demo_dx = (target_dx > 0) ? player_speed : -player_speed;
-                // 垂直方向微调，避免完全直线移动
-                demo_dy = (target_dy > 0) ? (player_speed / 2) : -(player_speed / 2);
-                if (demo_dy == 0) demo_dy = (SYS_Random() % 2 == 0) ? 1 : -1;
-            } else {
-                // 垂直距离更大，优先移动到同一行
-                demo_dy = (target_dy > 0) ? player_speed : -player_speed;
-                // 水平方向微调，避免完全直线移动
-                demo_dx = (target_dx > 0) ? (player_speed / 2) : -(player_speed / 2);
-                if (demo_dx == 0) demo_dx = (SYS_Random() % 2 == 0) ? 1 : -1;
+            // AI学习：根据瞄准质量给予奖励
+            if (demo_mode && ai_learning_enabled && last_behavior_type >= 0) {
+                if (aim_quality >= 8) {
+                    behavior_scores[last_behavior_type] += good_aim_bonus; // 高质量瞄准奖励
+                } else if (aim_quality >= 4) {
+                    behavior_scores[last_behavior_type] += aim_offset_bonus; // 中等质量瞄准奖励
+                }
+                behavior_attempts[last_behavior_type]++;
             }
             
             // 确保不会后退到角落
@@ -1978,17 +2232,11 @@ static int execute_key_action(Sprite *sprite)
 	static int prev_start_state = 1; // 初始为未按下状态
 	int current_start_state = (buttonState & KEY_START);
 	
-	// 检测Start键的按下（从按下到释放）
-	if (prev_start_state == 0 && current_start_state != 0) {
+	// 检测Start键的按下（从释放到按下）
+	if (prev_start_state != 0 && current_start_state == 0) {
 		// Start键被按下，切换演示模式
 		demo_mode = !demo_mode;
-		if (demo_mode) {
-			// 进入演示模式，初始化相关变量
-			demo_move_timer = 0;
-			demo_shoot_timer = 0;
-			demo_direction = SYS_Random() % 4;
-			demo_target_enemy = -1;
-		}
+		// 移除进入演示模式时的变量重置，实现演示模式持久化
 		need_redraw = 1;
 	}
 	prev_start_state = current_start_state;
@@ -2074,8 +2322,8 @@ static int execute_key_action(Sprite *sprite)
 	
 	// 颜色调整 - 使用KEY_START键，但在演示模式下禁用
 	// 注意：这里使用prev_start_state来检测按键释放，避免与上面的切换演示模式逻辑冲突
-	if(prev_start_state == 0 && current_start_state != 0 && !demo_mode) {
-		// Start键被释放且不在演示模式下，改变颜色
+	if(prev_start_state != 0 && current_start_state == 0 && !demo_mode) {
+		// Start键被按下且不在演示模式下，改变颜色
 		sprite->color = (sprite->color + 1) & 0x3F;
 		need_redraw = 1;
 	}
