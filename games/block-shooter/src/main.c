@@ -10,6 +10,7 @@
 #define WIDTH 160
 #define HEIGHT 120
 #define GRID_SIZE 10  // 网格大小，与背景绘制保持一致
+#define CORNER_SIZE 10 // 角落区域大小
 #define MAX_SCROLL 170  // 最大滚动值，设置为250
 
 /* 按键定义 */
@@ -39,13 +40,14 @@ typedef struct {
     int active;            // 子弹是否活跃
 } Bullet;
 
-#define MAX_BULLETS 50     // 最大子弹数量
+#define MAX_BULLETS 4     // 最大子弹数量
 static Bullet bullets[MAX_BULLETS];  // 子弹数组
 static int active_bullet_count = 0; // 活跃子弹计数
 
 /* 敌人结构体 */
 typedef struct {
     Sprite sprite;          // 敌人精灵
+    int world_x, world_y;  // 敌人在游戏世界中的绝对坐标
     int dx, dy;            // 敌人移动方向和速度
     int active;            // 敌人是否活跃
     int health;            // 敌人血量
@@ -88,6 +90,17 @@ static byte frame_counter = 0; // 添加帧计数器
 static int scrollX = 0; // 水平滚动偏移量
 static int scrollDirection = 0; // 滚动方向：-1向左，0不滚动，1向右
 static byte *ShiftControl = (byte*)0x0101; // ShiftControl 寄存器地址
+
+// 新增滚动相关变量
+static int total_scrolled_distance = 0; // 总滚动距离
+static int enemy_spawn_frequency_divisor = 1; // 敌人生成频率除数，初始为1
+static int enemy_spawn_max_count_increase = 0; // 敌人生成最大数量增加值，初始为0
+
+// 新增自动滚动相关变量
+static int auto_scroll_active = 0; // 自动滚动是否激活
+static int auto_scroll_target_distance = 0; // 自动滚动的目标距离
+static int auto_scroll_current_distance = 0; // 当前自动滚动的距离
+static int auto_scroll_direction = 0; // 自动滚动的方向
 
 void bg()
 {
@@ -333,58 +346,52 @@ static void spawn_enemy()
             
             // 从屏幕边缘随机位置生成，避开四个角落的10x10区域
             int edge = SYS_Random() % 4; // 0=上，1=右，2=下，3=左
+            int spawn_x, spawn_y;
+            int corner_size = 10; // 角落区域大小
+
             switch (edge) {
                 case 0: // 上边缘
-                    // 避开左上角和右上角的10x10区域
-                    if (SYS_Random() % 2) {
-                        // 左半部分，避开左上角
-                        enemies[i].sprite.screen_x = 10 + SYS_Random() % (WIDTH/2 - 16);
-                    } else {
-                        // 右半部分，避开右上角
-                        enemies[i].sprite.screen_x = WIDTH/2 + SYS_Random() % (WIDTH/2 - 16);
-                    }
-                    enemies[i].sprite.screen_y = 1; // 距离上边缘至少1像素
+                    do {
+                        spawn_x = SYS_Random() % (WIDTH - enemies[i].sprite.w);
+                        spawn_y = 1;
+                    } while ((spawn_x < corner_size && spawn_y < corner_size) ||
+                             (spawn_x + enemies[i].sprite.w > WIDTH - corner_size && spawn_y < corner_size));
                     break;
                 case 1: // 右边缘
-                    // 避开右上角和右下角的10x10区域
-                    if (SYS_Random() % 2) {
-                        // 上半部分，避开右上角
-                        enemies[i].sprite.screen_y = 1 + SYS_Random() % (HEIGHT/2 - 16);
-                    } else {
-                        // 下半部分，避开右下角
-                        enemies[i].sprite.screen_y = HEIGHT/2 + SYS_Random() % (HEIGHT/2 - 16);
-                    }
-                    enemies[i].sprite.screen_x = WIDTH - 6 - 1; // 距离右边缘至少1像素
+                    do {
+                        spawn_x = WIDTH - enemies[i].sprite.w - 1;
+                        spawn_y = SYS_Random() % (HEIGHT - enemies[i].sprite.h);
+                    } while ((spawn_x + enemies[i].sprite.w > corner_size && spawn_y < corner_size) ||
+                             (spawn_x + enemies[i].sprite.w > corner_size && spawn_y + enemies[i].sprite.h > HEIGHT - corner_size));
                     break;
                 case 2: // 下边缘
-                    // 避开左下角和右下角的10x10区域
-                    if (SYS_Random() % 2) {
-                        // 左半部分，避开左下角
-                        enemies[i].sprite.screen_x = 1 + SYS_Random() % (WIDTH/2 - 16);
-                    } else {
-                        // 右半部分，避开右下角
-                        enemies[i].sprite.screen_x = WIDTH/2 + SYS_Random() % (WIDTH/2 - 16);
-                    }
-                    enemies[i].sprite.screen_y = HEIGHT - 6 - 1; // 距离下边缘至少1像素
+                    do {
+                        spawn_x = SYS_Random() % (WIDTH - enemies[i].sprite.w);
+                        spawn_y = HEIGHT - enemies[i].sprite.h - 1;
+                    } while ((spawn_x < corner_size && spawn_y + enemies[i].sprite.h > HEIGHT - corner_size) ||
+                             (spawn_x + enemies[i].sprite.w > WIDTH - corner_size && spawn_y + enemies[i].sprite.h > HEIGHT - corner_size));
                     break;
                 case 3: // 左边缘
-                    // 避开左上角和左下角的10x10区域
-                    if (SYS_Random() % 2) {
-                        // 上半部分，避开左上角
-                        enemies[i].sprite.screen_y = 1 + SYS_Random() % (HEIGHT/2 - 16);
-                    } else {
-                        // 下半部分，避开左下角
-                        enemies[i].sprite.screen_y = HEIGHT/2 + SYS_Random() % (HEIGHT/2 - 16);
-                    }
-                    enemies[i].sprite.screen_x = 1; // 距离左边缘至少1像素
+                    do {
+                        spawn_x = 1;
+                        spawn_y = SYS_Random() % (HEIGHT - enemies[i].sprite.h);
+                    } while ((spawn_x < corner_size && spawn_y < corner_size) ||
+                             (spawn_x < corner_size && spawn_y + enemies[i].sprite.h > HEIGHT - corner_size));
                     break;
             }
             
+            enemies[i].world_x = spawn_x;
+            enemies[i].world_y = spawn_y;
+            
+            // 根据滚动偏移量计算屏幕坐标
+            enemies[i].sprite.screen_x = enemies[i].world_x - (scrollX % GRID_SIZE);
+            enemies[i].sprite.screen_y = enemies[i].world_y;
+
             // 设置初始移动方向（朝向屏幕中心或随机方向）
             int center_x = WIDTH / 2;
             int center_y = HEIGHT / 2;
-            int dx = center_x - enemies[i].sprite.screen_x;
-            int dy = center_y - enemies[i].sprite.screen_y;
+            int dx = center_x - enemies[i].world_x;
+            int dy = center_y - enemies[i].world_y;
             
             // 归一化方向向量并应用速度
             int length = abs(dx) + abs(dy); // 简化的距离计算
@@ -401,19 +408,19 @@ static void spawn_enemy()
             int min_inward_speed = 1; // 至少向内移动的速度
             
             // 检查左边界
-            if (enemies[i].sprite.screen_x < 10 && enemies[i].dx <= 0) {
+            if (enemies[i].world_x < 10 && enemies[i].dx <= 0) {
                 enemies[i].dx = min_inward_speed;
             }
             // 检查右边界
-            if (enemies[i].sprite.screen_x + enemies[i].sprite.w > WIDTH - 10 && enemies[i].dx >= 0) {
+            if (enemies[i].world_x + enemies[i].sprite.w > WIDTH - 10 && enemies[i].dx >= 0) {
                 enemies[i].dx = -min_inward_speed;
             }
             // 检查上边界
-            if (enemies[i].sprite.screen_y < 10 && enemies[i].dy <= 0) {
+            if (enemies[i].world_y < 10 && enemies[i].dy <= 0) {
                 enemies[i].dy = min_inward_speed;
             }
             // 检查下边界
-            if (enemies[i].sprite.screen_y + enemies[i].sprite.h > HEIGHT - 10 && enemies[i].dy >= 0) {
+            if (enemies[i].world_y + enemies[i].sprite.h > HEIGHT - 10 && enemies[i].dy >= 0) {
                 enemies[i].dy = -min_inward_speed;
             }
             
@@ -573,11 +580,11 @@ static void update_enemies()
             // 保存旧位置
             Sprite prev_enemy = enemies[i].sprite;
             
-            // 根据移动类型更新位置
+            // 根据移动类型更新世界坐标
             switch (enemies[i].move_type) {
                 case 0: // 直线移动
-                    enemies[i].sprite.screen_x += enemies[i].dx;
-                    enemies[i].sprite.screen_y += enemies[i].dy;
+                    enemies[i].world_x += enemies[i].dx;
+                    enemies[i].world_y += enemies[i].dy;
                     break;
                     
                 case 1: // 随机曲线移动
@@ -587,13 +594,13 @@ static void update_enemies()
                         enemies[i].dx = (SYS_Random() % 3 - 1) * enemies[i].speed;
                         enemies[i].dy = (SYS_Random() % 3 - 1) * enemies[i].speed;
                     }
-                    enemies[i].sprite.screen_x += enemies[i].dx;
-                    enemies[i].sprite.screen_y += enemies[i].dy;
+                    enemies[i].world_x += enemies[i].dx;
+                    enemies[i].world_y += enemies[i].dy;
                     break;
                     
                 case 2: // 追击玩家
                     {
-                        // 计算朝向玩家的方向
+                        // 计算朝向玩家的方向 (基于玩家的屏幕坐标，因为玩家是相对屏幕静止的)
                         int dx = playerSprite.screen_x - enemies[i].sprite.screen_x;
                         int dy = playerSprite.screen_y - enemies[i].sprite.screen_y;
                         
@@ -604,31 +611,71 @@ static void update_enemies()
                             enemies[i].dy = (dy * enemies[i].speed) / length;
                         }
                         
-                        enemies[i].sprite.screen_x += enemies[i].dx;
-                        enemies[i].sprite.screen_y += enemies[i].dy;
+                        enemies[i].world_x += enemies[i].dx;
+                        enemies[i].world_y += enemies[i].dy;
                     }
                     break;
             }
             
             // 更新移动距离
             enemies[i].distance_traveled += abs(enemies[i].dx) + abs(enemies[i].dy);
+
+            // 如果屏幕正在滚动，调整敌人的世界坐标以抵消滚动，使其在屏幕上的相对位置保持不变
+            if (scrollDirection != 0) {
+                enemies[i].world_x -= scrollDirection; // 与scrollDirection方向相反
+            }
             
-            // 转换为真实坐标（不受滚动影响）
-            enemies[i].sprite.x = enemies[i].sprite.screen_x;
-            enemies[i].sprite.y = enemies[i].sprite.screen_y;
+            // 敌人的屏幕相对坐标直接等于其世界坐标
+            enemies[i].sprite.screen_x = enemies[i].world_x;
+            enemies[i].sprite.screen_y = enemies[i].world_y;
+            
+            // 转换为真实坐标
+            screen_to_real_coords(&enemies[i].sprite);
             
             // 检查边界：敌人必须在屏幕内移动至少20像素才会离开屏幕
-            if (enemies[i].distance_traveled >= 20 && (
-                enemies[i].sprite.screen_x < 0 ||
-                enemies[i].sprite.screen_x + enemies[i].sprite.w > WIDTH ||
-                enemies[i].sprite.screen_y < 0 ||
-                enemies[i].sprite.screen_y + enemies[i].sprite.h > HEIGHT)) {
-                enemies[i].active = 0;
-                active_enemy_count--; // 减少活跃敌人计数
-                // 恢复背景
-                restore_sprite_background(&prev_enemy, &enemies[i].sprite, 1);
+            int enemy_left = enemies[i].world_x;
+            int enemy_right = enemies[i].world_x + enemies[i].sprite.w;
+            int enemy_top = enemies[i].world_y;
+            int enemy_bottom = enemies[i].world_y + enemies[i].sprite.h;
+
+            int is_in_top_left_corner_area = (enemy_left < CORNER_SIZE && enemy_top < CORNER_SIZE);
+            int is_in_top_right_corner_area = (enemy_right > WIDTH - CORNER_SIZE && enemy_top < CORNER_SIZE);
+            int is_in_bottom_left_corner_area = (enemy_left < CORNER_SIZE && enemy_bottom > HEIGHT - CORNER_SIZE);
+            int is_in_bottom_right_corner_area = (enemy_right > WIDTH - CORNER_SIZE && enemy_bottom > HEIGHT - CORNER_SIZE);
+
+            int is_leaving_screen = (enemy_left < 0 || enemy_right > WIDTH || enemy_top < 0 || enemy_bottom > HEIGHT);
+
+            // 检查敌人是否试图离开屏幕
+            if (enemy_left < 0 || enemy_right > WIDTH || enemy_top < 0 || enemy_bottom > HEIGHT) {
+                // 如果在角落区域，则强制反弹
+                if (is_in_top_left_corner_area || is_in_top_right_corner_area || is_in_bottom_left_corner_area || is_in_bottom_right_corner_area) {
+                    // 钳制位置以保持在屏幕内
+                    if (enemy_left < 0) enemies[i].world_x = 0;
+                    if (enemy_right > WIDTH) enemies[i].world_x = WIDTH - enemies[i].sprite.w;
+                    if (enemy_top < 0) enemies[i].world_y = 0;
+                    if (enemy_bottom > HEIGHT) enemies[i].world_y = HEIGHT - enemies[i].sprite.h;
+                    // 反转方向
+                    enemies[i].dx = -enemies[i].dx;
+                    enemies[i].dy = -enemies[i].dy;
+                } else {
+                    // 如果不在角落区域，并且已经移动了足够距离，则销毁敌人
+                    if (enemies[i].distance_traveled >= 20) {
+                        enemies[i].active = 0;
+                        active_enemy_count--;
+                        restore_sprite_background(&prev_enemy, &enemies[i].sprite, 1);
+                    } else {
+                        // 如果不在角落区域，但未移动足够距离，则钳制到屏幕边缘并反转方向
+                        // 这可以防止在未移动20像素时过早销毁
+                        if (enemy_left < 0) enemies[i].world_x = 0;
+                        if (enemy_right > WIDTH) enemies[i].world_x = WIDTH - enemies[i].sprite.w;
+                        if (enemy_top < 0) enemies[i].world_y = 0;
+                        if (enemy_bottom > HEIGHT) enemies[i].world_y = HEIGHT - enemies[i].sprite.h;
+                        enemies[i].dx = -enemies[i].dx;
+                        enemies[i].dy = -enemies[i].dy;
+                    }
+                }
             } else {
-                // 恢复旧位置的背景
+                // 如果没有离开屏幕，则恢复背景
                 restore_sprite_background(&prev_enemy, &enemies[i].sprite, 0);
             }
         }
@@ -824,10 +871,17 @@ static void reset_game()
     max_active_enemies = 1;
     player_total_kills = 0;
     
-    // 重置滚动
+    // 重置滚动相关变量
     scrollX = 0;
     scrollDirection = 0;
     *ShiftControl = 0;
+    total_scrolled_distance = 0;
+    enemy_spawn_frequency_divisor = 1;
+    enemy_spawn_max_count_increase = 0;
+    auto_scroll_active = 0;
+    auto_scroll_target_distance = 0;
+    auto_scroll_current_distance = 0;
+    auto_scroll_direction = 0;
     
     // 重绘背景
     bg();
@@ -865,10 +919,7 @@ static int execute_key_action(Sprite *sprite)
 				sprite->screen_x -= player_speed;  // 更新屏幕相对位置，使用player_speed
 				need_redraw = 1;
 			} else {
-				// 如果精灵在左边界，则向左滚动背景
-				scrollDirection = -1;
-				need_redraw = 1;
-				// 屏幕相对位置不变，但真实位置会因滚动而改变
+				// 玩家不再控制滚动
 			}
 		}
 		if(!(buttonState & KEY_RIGHT)) {
@@ -876,10 +927,7 @@ static int execute_key_action(Sprite *sprite)
 				sprite->screen_x += player_speed;  // 更新屏幕相对位置，使用player_speed
 				need_redraw = 1;
 			} else {
-				// 如果精灵在右边界，则向右滚动背景
-				scrollDirection = 1;
-				need_redraw = 1;
-				// 屏幕相对位置不变，但真实位置会因滚动而改变
+				// 玩家不再控制滚动
 			}
 		}
 		if(!(buttonState & KEY_UP)) {
@@ -896,11 +944,11 @@ static int execute_key_action(Sprite *sprite)
 		}
 	}
 
-	// 如果没有水平方向键按下，停止滚动
-	if ((buttonState & KEY_LEFT) && (buttonState & KEY_RIGHT)) {
-		scrollDirection = 0;
-		need_redraw = 1;
-	}
+	// 玩家不再控制滚动，所以这里不需要停止滚动
+	// if ((buttonState & KEY_LEFT) && (buttonState & KEY_RIGHT)) {
+	// 	scrollDirection = 0;
+	// 	need_redraw = 1;
+	// }
 
 	
 	// 颜色调整 - 使用KEY_START键
@@ -981,19 +1029,54 @@ int main()
 		
 		// 生成新敌人
 		enemy_spawn_timer++;
-		if (enemy_spawn_timer >= 30) { // 每30帧（约0.5秒）尝试生成一个敌人
+		if (!auto_scroll_active && enemy_spawn_timer >= (30 / enemy_spawn_frequency_divisor)) { // 根据频率除数调整生成频率，自动滚动时禁止生成敌人
 			enemy_spawn_timer = 0;
-			// 确保屏幕上至少有1个活动敌人，并根据难度指数增加活动敌人数量
-			if (active_enemy_count < max_active_enemies || active_enemy_count < 1) {
+			// 确保屏幕上至少有1个活动敌人，并根据难度指数和滚动增加活动敌人数量
+			if (active_enemy_count < (max_active_enemies + enemy_spawn_max_count_increase) || active_enemy_count < 1) {
 				spawn_enemy();
 			}
 		}
 		
-		// 更新累加滚动量，固定速度为1
-		if (scrollDirection != 0) {
-			scrollX += scrollDirection;
-			if (scrollX < 0) scrollX = MAX_SCROLL; // 循环到255
+		// 自动滚动逻辑
+		if (active_enemy_count == 0 && !auto_scroll_active) {
+			// 所有敌人被击杀，启动自动滚动
+			auto_scroll_active = 1;
+			auto_scroll_target_distance = 10; // 滚动10像素
+			auto_scroll_current_distance = 0;
+			auto_scroll_direction = 1; // 默认向右滚动
+			scrollDirection = auto_scroll_direction; // 设置主滚动方向
+		}
+
+		if (auto_scroll_active) {
+			int prev_scrollX = scrollX;
+			scrollX += auto_scroll_direction; // 自动滚动速度为1像素/帧
+			auto_scroll_current_distance++;
+
+			if (scrollX < 0) scrollX = MAX_SCROLL; // 循环到MAX_SCROLL
 			if (scrollX > MAX_SCROLL) scrollX = 0; // 循环到0
+
+			// 更新总滚动距离
+			total_scrolled_distance += abs(scrollX - prev_scrollX);
+			
+			// 每滚动20像素，敌人生成频率减半
+			if (total_scrolled_distance >= 20 * enemy_spawn_frequency_divisor) {
+				enemy_spawn_frequency_divisor *= 2;
+			}
+			
+			// 每滚动40像素，敌人生成最大数量加1
+			if (total_scrolled_distance >= 40 * (enemy_spawn_max_count_increase + 1)) {
+				enemy_spawn_max_count_increase++;
+			}
+
+			if (auto_scroll_current_distance >= auto_scroll_target_distance) {
+				// 达到目标距离，停止自动滚动
+				auto_scroll_active = 0;
+				auto_scroll_current_distance = 0;
+				scrollDirection = 0; // 停止主滚动方向
+			}
+		} else {
+			// 如果没有自动滚动，确保scrollDirection为0
+			scrollDirection = 0;
 		}
 		
 		// 每帧都更新精灵的真实坐标（即使没有按键操作）
