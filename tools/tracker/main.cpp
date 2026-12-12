@@ -4,39 +4,11 @@
 #include <stdint.h> // For uint8_t, uint16_t, int16_t
 #include <stdbool.h> // For 'true'
 #include <windows.h> // For Windows API functions
-#include "gigatron_emu.h" // 首先包含，确保 GigatronState 完整定义
 #include "winmm.h"
+#include "gigatron_emu.h" // 首先包含，确保 GigatronState 完整定义
 #include "fnum_table.h" // Include the frequency table
-
-// ImGui includes
-#include "imgui.h"
-#include "imgui_impl_sdl2.h"
-#include "imgui_impl_opengl3.h"
-#include "imgui_freetype.h" // Add this include
-#include "imgui_internal.h" // For ImFloor
-
-// OpenGL loader (GLEW) must be included before SDL_opengl.h
-#include <GL/glew.h>
-#include <SDL.h>
-#include <SDL_opengl.h>
-
-// #include "music_data.h" // Include the music data header - REMOVE THIS
-
-#define SAMPLE_RATE 44100
-#define BUFFER_SAMPLES 1024 // Number of stereo samples per update
-#define BUFFER_SIZE (BUFFER_SAMPLES * 2 * sizeof(int16_t)) // Stereo 16-bit samples
-#define GIGATRON_FRAME_RATE_INT 5998 // Approximate Gigatron frame rate * 100
-
-// Global variables for music playback state, mimicking sound.s _midi.q and _midi.p
-static unsigned int g_current_segment_idx = 0; // Index into segment_start_indices
-static unsigned int g_current_byte_offset_in_segment = 0; // Offset within current segment
-static int g_wait_frames_counter = 0; // Counter for D(x) command
-static bool g_log_enabled = false; // Control all debug logging
-static FILE* g_log_file = NULL; // Global file pointer for logging
-
-// SDL and OpenGL variables
-static SDL_GLContext gl_context;
-static SDL_Window* window = NULL;
+#include <string> // For std::string
+#include <vector> // For std::vector
 
 // Dynamic byte array structure
 typedef struct {
@@ -134,6 +106,98 @@ void free_parsed_music_data(ParsedMusicData* data) {
     free_dynamic_size_t_array(&data->segment_start_indices); // Use new free function
 }
 
+// Forward declaration for the GUI mode function
+int run_gui_mode(GigatronState* gt_state, audio_output_t* audio_output, ParsedMusicData* parsed_music_data);
+
+// Helper function to list .c files in a directory (with better filtering)
+std::vector<std::string> get_music_files_in_directory(const std::string& path) {
+    std::vector<std::string> files;
+    WIN32_FIND_DATAA findFileData;
+    HANDLE hFind = INVALID_HANDLE_VALUE;
+    std::string searchPath = path + "\\*.c";
+
+    hFind = FindFirstFileA(searchPath.c_str(), &findFileData);
+
+    if (hFind == INVALID_HANDLE_VALUE) {
+        // Directory might not exist or no files found
+        return files;
+    }
+
+    do {
+        if (!(findFileData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+            std::string filename = findFileData.cFileName;
+            // Filter for .c files, especially .gbas.c files
+            if (filename.length() > 2 && filename.substr(filename.length() - 2) == ".c") {
+                files.push_back(filename);
+            }
+        }
+    } while (FindNextFileA(hFind, &findFileData) != 0);
+
+    FindClose(hFind);
+    return files;
+}
+
+// Helper function to check if a file is a valid music file
+bool is_valid_music_file(const std::string& filename) {
+    // Check for .c extension
+    if (filename.length() < 2 || filename.substr(filename.length() - 2) != ".c") {
+        return false;
+    }
+    
+    // Try to read the file and check if it contains music data markers
+    std::string fullPath = filename;
+    FILE* file = fopen(fullPath.c_str(), "r");
+    if (!file) {
+        return false;
+    }
+    
+    char buffer[1024];
+    bool foundMusicMarker = false;
+    while (fgets(buffer, sizeof(buffer), file)) {
+        std::string line(buffer);
+        if (line.find("nohop static const byte") != std::string::npos) {
+            foundMusicMarker = true;
+            break;
+        }
+    }
+    
+    fclose(file);
+    return foundMusicMarker;
+}
+
+// ImGui includes
+#include "imgui.h"
+#include "imgui_impl_sdl2.h"
+#include "imgui_impl_opengl3.h"
+#include "imgui_freetype.h" // Add this include
+#include "imgui_internal.h" // For ImFloor
+#include <algorithm> // For std::sort
+// #include <filesystem> // For std::filesystem (C++17) - if available, otherwise use Windows API
+
+// OpenGL loader (GLEW) must be included before SDL_opengl.h
+#include "GL/glew.h"
+#include "SDL.h"
+#include "SDL_opengl.h"
+
+// #include "music_data.h" // Include the music data header - REMOVE THIS
+
+#define SAMPLE_RATE 44100
+#define BUFFER_SAMPLES 1024 // Number of stereo samples per update
+#define BUFFER_SIZE (BUFFER_SAMPLES * 2 * sizeof(int16_t)) // Stereo 16-bit samples
+#define GIGATRON_FRAME_RATE_INT 5998 // Approximate Gigatron frame rate * 100
+
+// Global variables for music playback state, mimicking sound.s _midi.q and _midi.p
+static unsigned int g_current_segment_idx = 0; // Index into segment_start_indices
+static unsigned int g_current_byte_offset_in_segment = 0; // Offset within current segment
+static int g_wait_frames_counter = 0; // Counter for D(x) command
+static bool g_log_enabled = false; // Control all debug logging
+static FILE* g_log_file = NULL; // Global file pointer for logging
+
+// Global audio buffer (used by both GUI and command-line modes)
+static int16_t audio_buffer[BUFFER_SAMPLES * 2]; // Stereo samples
+
+// Global variable for tracking Gigatron frames (used by both GUI and command-line modes)
+static unsigned long current_gigatron_frame_count = 0;
 
 // Function to read file content into a dynamically allocated string
 char* read_file_content(const char* filename) {
@@ -232,7 +296,7 @@ ParsedMusicData parse_gbas_c_file(const char* file_content, unsigned int max_seg
             if (*current_command_ptr == '\0') break; // End of string
 
             // Check for the '0' byte indicating end of segment
-            if (current_command_ptr[0] == '0' && (current_command_ptr[1] == '\0' || current_command_ptr[1] == ',' || isspace(current_command_ptr[1]))) {
+            if (current_command_ptr[0] == '0' && (current_command_ptr[1] == '\0' || current_command_ptr[1] == ',' || isspace((unsigned char)current_command_ptr[1]))) {
                 if (g_log_enabled) {
                     add_byte_to_array(&result.all_music_bytes, 0x00);
                     fprintf(g_log_file, "DEBUG: Added segment terminator byte: 0x00\n");
@@ -544,101 +608,51 @@ void BuildFonts(float dpi_scale)           // dpi_scale = 系统返回的 125%/1
 // Helper function for pixel alignment
 inline float PixelAlign(float x) { return ImFloor(x + 0.5f); }
 
-int main(int argc, char* argv[]) {
-    // Disable DPI scaling for the process
-    SetProcessDPIAware();
-
-    GigatronState gt_state;
-    int display_w, display_h; // 声明移到 main 函数开头
-    int16_t audio_buffer[BUFFER_SAMPLES * 2]; // Stereo samples
-    const char* music_file_path = NULL;
-    const char* log_file_path = "emulator_log.txt"; // Default log file
-    unsigned int target_segment_count = 0; // Default to 0, meaning play all segments
-    bool verbose_logging = false; // Flag for verbose debug logging
-    double playback_speed = 1.0; // Default playback speed
-    ParsedMusicData parsed_music_data;
-    init_parsed_music_data(&parsed_music_data);
-
-    unsigned long current_gigatron_frame_count = 0; // Keep this for logging/tracking total frames processed
-
-    // Parse command line arguments
-    for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "-c") == 0) {
-            if (i + 1 < argc) {
-                music_file_path = argv[++i];
-            } else {
-                fprintf(stderr, "Error: -c option requires a filename.\n");
-                return 1;
-            }
-        } else if (strcmp(argv[i], "-t") == 0) {
-            if (i + 1 < argc) {
-                target_segment_count = (unsigned int)strtoul(argv[++i], NULL, 10);
-                if (target_segment_count == 0) {
-                    fprintf(stderr, "Error: Target segment count must be a positive integer.\n");
-                    return 1;
-                }
-            } else {
-                fprintf(stderr, "Error: -t option requires a number of segments.\n");
-                return 1;
-            }
-        } else if (strcmp(argv[i], "-l") == 0) {
-            if (i + 1 < argc) {
-                log_file_path = argv[++i];
-            } else {
-                fprintf(stderr, "Error: -l option requires a log file path.\n");
-                return 1;
-            }
-        } else if (strcmp(argv[i], "-v") == 0) {
-            verbose_logging = true;
-        } else if (strcmp(argv[i], "-speed") == 0) {
-            if (i + 1 < argc) {
-                playback_speed = strtod(argv[++i], NULL);
-                if (playback_speed <= 0) {
-                    fprintf(stderr, "Error: Playback speed must be a positive number.\n");
-                    return 1;
-                }
-            } else {
-                fprintf(stderr, "Error: -speed option requires a numeric value.\n");
-                return 1;
-            }
-        } else if (strcmp(argv[i], "-bit") == 0) {
-            if (i + 1 < argc) {
-                int bit_depth = atoi(argv[++i]);
-                if (bit_depth == 8) {
-                    gt_state.audio_bit_depth = 8;
-                } else if (bit_depth == 4) {
-                    gt_state.audio_bit_depth = 4; // Explicitly set 4-bit if specified
-                } else {
-                    fprintf(stderr, "Error: -bit option only supports 4 or 8.\n");
-                    return 1;
-                }
-            } else {
-                fprintf(stderr, "Error: -bit option requires a bit depth (4 or 8).\n");
-                return 1;
-            }
-        } else if (strcmp(argv[i], "-dc") == 0) {
-            gt_state.dc_offset_removal_enabled = true;
-        }
-    }
-    
-    g_log_enabled = verbose_logging; // Set global logging flag based on argument
-
-    // Open log file AFTER parsing command line arguments
-    g_log_file = fopen(log_file_path, "w");
-    if (g_log_file == NULL) {
-        fprintf(stderr, "Error: Could not open log file %s\n", log_file_path);
-        return 1;
+// Function to load and play music
+void load_and_play_music(const char* file_path, GigatronState* gt_state, audio_output_t* audio_output, ParsedMusicData* music_data_ptr, unsigned int target_segment_count) {
+    (void)audio_output; // Suppress unused parameter warning
+    fprintf(g_log_file, "Loading music from file: %s\n", file_path);
+    char* file_content = read_file_content(file_path);
+    if (!file_content) {
+        fprintf(stderr, "Error: Could not read music file %s\n", file_path);
+        return;
     }
 
-    fprintf(g_log_file, "Initializing Gigatron Sound Emulator...\n");
+    // Free previous music data if any
+    free_parsed_music_data(music_data_ptr);
+    init_parsed_music_data(music_data_ptr); // Re-initialize
 
-    // Initialize Gigatron emulator
-    gigatron_emu_init(&gt_state);
+    *music_data_ptr = parse_gbas_c_file(file_content, target_segment_count);
+    free(file_content);
+
+    // Reset playback state
+    g_current_segment_idx = 0;
+    g_current_byte_offset_in_segment = 0;
+    g_wait_frames_counter = 0;
+
+    // Re-initialize Gigatron emulator state for fresh playback
+    gigatron_emu_init(gt_state);
+}
+
+
+// GUI mode function
+// Global variable for parsed music data (used by both GUI and command-line modes)
+static ParsedMusicData parsed_music_data;
+
+// Forward declaration for the GUI mode function
+int run_gui_mode(GigatronState* gt_state, audio_output_t* audio_output, ParsedMusicData* parsed_music_data);
+
+// GUI mode function
+int run_gui_mode(GigatronState* gt_state, audio_output_t* audio_output, ParsedMusicData* parsed_music_data) {
+    // Local SDL and OpenGL variables for GUI mode
+    SDL_GLContext gl_context;
+    SDL_Window* window = NULL;
+    int display_w, display_h;
 
     // Setup SDL
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER | SDL_INIT_GAMECONTROLLER) != 0)
     {
-        printf("Error: %s\n", SDL_GetError());
+        fprintf(stderr, "Error: %s\n", SDL_GetError());
         return -1;
     }
 
@@ -654,10 +668,11 @@ int main(int argc, char* argv[]) {
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
     SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
     SDL_WindowFlags window_flags = (SDL_WindowFlags)(SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
-    window = SDL_CreateWindow("Gigatron Emulator", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1280, 800, window_flags);
+    window = SDL_CreateWindow("Gigatron Emulator GUI", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1280, 800, window_flags);
     if (window == NULL)
     {
-        printf("Error: %s\n", SDL_GetError());
+        fprintf(stderr, "Error: %s\n", SDL_GetError());
+        SDL_Quit();
         return -1;
     }
     gl_context = SDL_GL_CreateContext(window);
@@ -684,6 +699,9 @@ int main(int argc, char* argv[]) {
     if (glewInit() != GLEW_OK)
     {
         fprintf(stderr, "Failed to initialize OpenGL loader!\n");
+        SDL_GL_DeleteContext(gl_context);
+        SDL_DestroyWindow(window);
+        SDL_Quit();
         return 1;
     }
 
@@ -696,7 +714,6 @@ int main(int argc, char* argv[]) {
 
     // Setup Dear ImGui style
     ImGui::StyleColorsDark();
-    //ImGui::StyleColorsLight();
 
     // Enable software anti-aliased lines and fills
     ImGui::GetStyle().AntiAliasedLines = true;
@@ -706,31 +723,11 @@ int main(int argc, char* argv[]) {
     ImGui_ImplSDL2_InitForOpenGL(window, gl_context);
     ImGui_ImplOpenGL3_Init(glsl_version);
 
-    // Build fonts with DPI scale (moved after renderer backend initialization)
+    // Build fonts with DPI scale
     BuildFonts(dpi_scale);
 
-    // Load Fonts
-    // - If no fonts are loaded, dear imgui will use the default font. You can also load multiple fonts and use ImGui::PushFont()/PopFont() to select them.
-    // - AddFontFromFileTTF() will return the ImFont* object. Fill all parameters to select the size and subset.
-    // - Use e.g. 'misc/fonts/Cousine-Regular.ttf' for a typical sans-serif font.
-    // - If you want to use Japanese, Chinese, Korean or Thai characters, you may need to install the corresponding fonts.
-    // - CJK fonts (simplified Chinese, traditional Chinese, Japanese and Korean) are not included in Dear ImGui itself and you can load them from your system driver or from the misc/fonts/ folder.
-    // - Read 'docs/FONTS.md' for more instructions and details.
-    // - Remember that in C/C++ if you want to include a backslash character in a string literal you need to write a double backslash "\\".
-    //io.Fonts->AddFontDefault();
-    //io.Fonts->AddFontFromFileTTF("../../misc/fonts/Cousine-Regular.ttf", 15.0f);
-    //io.Fonts->AddFontFromFileTTF("../../misc/fonts/DroidSans.ttf", 16.0f);
-    //io.Fonts->AddFontFromFileTTF("../../misc/fonts/ProggyTiny.ttf", 10.0f);
-    //ImFont* font = io.Fonts->AddFontFromFileTTF("c:\\Windows\\Fonts\\ArialUni.ttf", 18.0f, NULL, io.Fonts->GetGlyphRangesJapanese());
-    //IM_ASSERT(font != NULL);
-
-    // Our state
-    bool show_demo_window = true;
-    bool show_another_window = false;
-    ImVec4 clear_color = ImVec4(0.45f, 0.55f, 0.60f, 1.00f);
-
     // Initialize WinMM audio output
-    if (!audio_output_winmm.init(SAMPLE_RATE)) {
+    if (!audio_output->init(SAMPLE_RATE)) {
         fprintf(stderr, "Failed to initialize WinMM audio output.\n");
         ImGui_ImplOpenGL3_Shutdown();
         ImGui_ImplSDL2_Shutdown();
@@ -741,20 +738,331 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
+    fprintf(g_log_file, "Gigatron Sound Emulator GUI running.\n");
+
+    // GUI state variables
+    std::string current_dir = "music_data_c"; // Start in music_data_c directory
+    std::vector<std::string> files_in_dir;
+    int selected_file_idx = -1;
+    char selected_file_path[512] = "";
+    bool music_playing = false;
+    unsigned int target_segment_count = 0; // Default to 0, meaning play all segments
+    double playback_speed = 1.0; // Default playback speed
+
+    // Initial file scan
+    files_in_dir = get_music_files_in_directory(current_dir);
+    std::sort(files_in_dir.begin(), files_in_dir.end()); // Sort alphabetically
+
+    // Main loop
+    bool done = false;
+    while (!done) {
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+            ImGui_ImplSDL2_ProcessEvent(&event);
+            if (event.type == SDL_QUIT)
+                done = true;
+            if (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_CLOSE && event.window.windowID == SDL_GetWindowID(window))
+                done = true;
+        }
+
+        // Start the Dear ImGui frame
+        ImGui_ImplOpenGL3_NewFrame();
+        ImGui_ImplSDL2_NewFrame();
+        ImGui::NewFrame();
+
+        // Set viewport and display size for ImGui
+        SDL_GL_GetDrawableSize(window, &display_w, &display_h);
+        glViewport(0, 0, display_w, display_h);
+        io.DisplaySize = ImVec2((float)display_w, (float)display_h);
+        if (dpi_scale != 1.0f) {
+            io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
+        } else {
+            io.DisplayFramebufferScale = ImVec2(dpi_scale, dpi_scale);
+        }
+
+        // File Browser Window
+        ImGui::Begin("Gigatron Music Player");
+        ImGui::Text("Current Directory: %s", current_dir.c_str());
+
+        if (ImGui::Button("Refresh")) {
+            files_in_dir = get_music_files_in_directory(current_dir);
+            std::sort(files_in_dir.begin(), files_in_dir.end());
+            selected_file_idx = -1; // Deselect file on refresh
+            music_playing = false; // Stop music on refresh
+            audio_output->close();
+            audio_output->init(SAMPLE_RATE); // Re-initialize audio output
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Up Directory")) {
+            size_t last_slash_pos = current_dir.find_last_of("/\\");
+            if (last_slash_pos != std::string::npos && last_slash_pos > 0) { // Ensure not root and not empty
+                current_dir = current_dir.substr(0, last_slash_pos);
+                files_in_dir = get_music_files_in_directory(current_dir);
+                std::sort(files_in_dir.begin(), files_in_dir.end());
+                selected_file_idx = -1;
+                music_playing = false;
+                audio_output->close();
+                audio_output->init(SAMPLE_RATE); // Re-initialize audio output
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Go to music_data_c")) {
+            current_dir = "music_data_c";
+            files_in_dir = get_music_files_in_directory(current_dir);
+            std::sort(files_in_dir.begin(), files_in_dir.end());
+            selected_file_idx = -1;
+            music_playing = false;
+            audio_output->close();
+            audio_output->init(SAMPLE_RATE); // Re-initialize audio output
+        }
+
+        ImGui::Separator();
+        ImGui::Text("Available Music Files (.c):");
+        
+        ImGui::BeginChild("File List", ImVec2(0, -ImGui::GetFrameHeightWithSpacing() * 6), true);
+        for (size_t i = 0; i < files_in_dir.size(); ++i) {
+            // Highlight .gbas.c files
+            bool isGbasFile = files_in_dir[i].find(".gbas.c") != std::string::npos;
+            if (isGbasFile) {
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.0f, 0.8f, 0.0f, 1.0f)); // Green color for .gbas.c files
+            }
+            
+            if (ImGui::Selectable(files_in_dir[i].c_str(), selected_file_idx == (int)i)) {
+                selected_file_idx = i;
+                snprintf(selected_file_path, sizeof(selected_file_path), "%s/%s", current_dir.c_str(), files_in_dir[i].c_str());
+            }
+            
+            if (isGbasFile) {
+                ImGui::PopStyleColor();
+            }
+        }
+        ImGui::EndChild();
+
+        ImGui::Separator();
+        ImGui::Text("Selected File: %s", selected_file_path);
+        
+        // Playback controls
+        ImGui::SliderFloat("Playback Speed", (float*)&playback_speed, 0.1f, 4.0f, "%.1f");
+        ImGui::InputScalar("Target Segments (0 for all)", ImGuiDataType_U32, &target_segment_count);
+        
+        if (ImGui::Button("Play Selected") && selected_file_idx != -1) {
+            audio_output->close(); // Stop any current playback
+            audio_output->init(SAMPLE_RATE); // Re-initialize audio output
+            load_and_play_music(selected_file_path, gt_state, audio_output, parsed_music_data, target_segment_count);
+            music_playing = true;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Stop Playback")) {
+            audio_output->close();
+            music_playing = false;
+            free_parsed_music_data(parsed_music_data); // Clear music data
+            init_parsed_music_data(parsed_music_data);
+        }
+        
+        // Status display
+        ImGui::Separator();
+        if (music_playing) {
+            ImGui::TextColored(ImVec4(0.0f, 1.0f, 0.0f, 1.0f), "Status: Playing");
+            ImGui::Text("Current Segment: %u / %u", g_current_segment_idx, parsed_music_data->actual_segment_count);
+        } else {
+            ImGui::TextColored(ImVec4(0.8f, 0.8f, 0.8f, 1.0f), "Status: Stopped");
+        }
+        
+        ImGui::End();
+
+        // Music playback loop (if music is playing)
+        if (music_playing) {
+            // Initialize high-resolution timer
+            LARGE_INTEGER frequency;
+            QueryPerformanceFrequency(&frequency);
+            LARGE_INTEGER last_perf_counter;
+            QueryPerformanceCounter(&last_perf_counter);
+
+            double target_seconds_per_buffer = (double)BUFFER_SAMPLES / SAMPLE_RATE / playback_speed;
+            (void)target_seconds_per_buffer; // Suppress unused variable warning
+
+            RATIO_CNTR music_event_rc;
+            RC_SET_RATIO(&music_event_rc, (unsigned int)(GIGATRON_FRAME_RATE_INT * playback_speed), SAMPLE_RATE * 100);
+            RC_RESET(&music_event_rc);
+
+            // Loop until all segments are processed OR target segment count is reached
+            // This loop runs within the GUI's main loop, so it should not block.
+            // Instead, it should process one buffer and then return control to the GUI.
+            // This means the music playback logic needs to be adapted to be non-blocking.
+            // For now, I'll keep the existing blocking structure, but this needs to be addressed.
+            // A better approach would be to have a separate audio thread or a timer-based update.
+
+            // For the current implementation, I'll just process one buffer per GUI frame
+            // and let the GUI loop handle the timing. This might lead to audio glitches
+            // if the GUI frame rate is not consistent or fast enough.
+            // A more robust solution would involve a separate audio callback or thread.
+
+            // Generate audio samples
+            gigatron_emu_update(gt_state, audio_buffer, BUFFER_SAMPLES);
+            audio_output->play((char*)audio_buffer, BUFFER_SIZE);
+            
+            RC_STEPS(&music_event_rc, BUFFER_SAMPLES);
+
+            while (RC_GET_VAL(&music_event_rc) >= 1) {
+                if (g_current_segment_idx < parsed_music_data->actual_segment_count || g_wait_frames_counter > 0) {
+                    handle_music_event_segmented(gt_state, parsed_music_data);
+                } else {
+                    // Music finished
+                    music_playing = false;
+                    audio_output->close();
+                    free_parsed_music_data(parsed_music_data);
+                    init_parsed_music_data(parsed_music_data);
+                    break;
+                }
+                RC_VAL_SUB(&music_event_rc, 1);
+                current_gigatron_frame_count++;
+            }
+        }
+
+
+        // Rendering
+        ImGui::Render();
+        const float clear_color_with_alpha[4] = { 0.45f, 0.55f, 0.60f, 1.00f }; // Default clear color
+        glClearColor(clear_color_with_alpha[0], clear_color_with_alpha[1], clear_color_with_alpha[2], clear_color_with_alpha[3]);
+        glClear(GL_COLOR_BUFFER_BIT);
+        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+        SDL_GL_SwapWindow(window);
+    }
+
+    fprintf(g_log_file, "Gigatron Sound Emulator GUI stopped.\n");
+
+    // Cleanup
+    audio_output->close();
+    ImGui_ImplOpenGL3_Shutdown();
+    ImGui_ImplSDL2_Shutdown();
+    ImGui::DestroyContext();
+    SDL_GL_DeleteContext(gl_context);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+
+    return 0;
+}
+
+
+int main(int argc, char* argv[]) {
+    // Disable DPI scaling for the process
+    SetProcessDPIAware();
+
+    GigatronState gt_state;
+    const char* music_file_path = NULL;
+    const char* log_file_path = "emulator_log.txt"; // Default log file
+    unsigned int target_segment_count = 0; // Default to 0, meaning play all segments
+    bool verbose_logging = false; // Flag for verbose debug logging
+    double playback_speed = 1.0; // Default playback speed
+
+    init_parsed_music_data(&parsed_music_data); // Initialize global parsed_music_data
+
+    // Parse command line arguments
+    if (argc > 1) { // If there are command line arguments, parse them
+        for (int i = 1; i < argc; i++) {
+            if (strcmp(argv[i], "-c") == 0) {
+                if (i + 1 < argc) {
+                    music_file_path = argv[++i];
+                } else {
+                    fprintf(stderr, "Error: -c option requires a filename.\n");
+                    return 1;
+                }
+            } else if (strcmp(argv[i], "-t") == 0) {
+                if (i + 1 < argc) {
+                    target_segment_count = (unsigned int)strtoul(argv[++i], NULL, 10);
+                    if (target_segment_count == 0) {
+                        fprintf(stderr, "Error: Target segment count must be a positive integer.\n");
+                        return 1;
+                    }
+                } else {
+                    fprintf(stderr, "Error: -t option requires a number of segments.\n");
+                    return 1;
+                }
+            } else if (strcmp(argv[i], "-l") == 0) {
+                if (i + 1 < argc) {
+                    log_file_path = argv[++i];
+                } else {
+                    fprintf(stderr, "Error: -l option requires a log file path.\n");
+                    return 1;
+                }
+            } else if (strcmp(argv[i], "-v") == 0) {
+                verbose_logging = true;
+            } else if (strcmp(argv[i], "-speed") == 0) {
+                if (i + 1 < argc) {
+                    playback_speed = strtod(argv[++i], NULL);
+                    if (playback_speed <= 0) {
+                        fprintf(stderr, "Error: Playback speed must be a positive number.\n");
+                        return 1;
+                    }
+                } else {
+                    fprintf(stderr, "Error: -speed option requires a numeric value.\n");
+                    return 1;
+                }
+            } else if (strcmp(argv[i], "-bit") == 0) {
+                if (i + 1 < argc) {
+                    int bit_depth = atoi(argv[++i]);
+                    if (bit_depth == 8) {
+                        gt_state.audio_bit_depth = 8;
+                    } else if (bit_depth == 4) {
+                        gt_state.audio_bit_depth = 4; // Explicitly set 4-bit if specified
+                    } else {
+                        fprintf(stderr, "Error: -bit option only supports 4 or 8.\n");
+                        return 1;
+                    }
+                } else {
+                    fprintf(stderr, "Error: -bit option requires a bit depth (4 or 8).\n");
+                    return 1;
+                }
+            } else if (strcmp(argv[i], "-dc") == 0) {
+                gt_state.dc_offset_removal_enabled = true;
+            }
+        }
+    } else { // No command line arguments, run in GUI mode
+        g_log_enabled = true; // Enable logging for GUI mode by default
+        // Open log file BEFORE calling run_gui_mode
+        g_log_file = fopen(log_file_path, "w");
+        if (g_log_file == NULL) {
+            fprintf(stderr, "Error: Could not open log file %s\n", log_file_path);
+            return 1;
+        }
+        fprintf(g_log_file, "Starting Gigatron Emulator in GUI mode (no arguments).\n");
+        fprintf(stdout, "Starting Gigatron Emulator in GUI mode...\n");
+        fprintf(stdout, "Use the file browser to select .c music files for playback.\n");
+        int result = run_gui_mode(&gt_state, const_cast<audio_output_t*>(&audio_output_winmm), &parsed_music_data);
+        
+        // Close log file after GUI mode exits
+        if (g_log_file != NULL) {
+            fclose(g_log_file);
+            g_log_file = NULL;
+        }
+        return result;
+    }
+    
+    g_log_enabled = verbose_logging; // Set global logging flag based on argument (only if not in GUI mode)
+
+    // Open log file AFTER parsing command line arguments
+    g_log_file = fopen(log_file_path, "w");
+    if (g_log_file == NULL) {
+        fprintf(stderr, "Error: Could not open log file %s\n", log_file_path);
+        return 1;
+    }
+
+    fprintf(g_log_file, "Initializing Gigatron Sound Emulator...\n");
+
+    // Initialize Gigatron emulator
+    gigatron_emu_init(&gt_state);
+
+    // Initialize WinMM audio output
+    if (!audio_output_winmm.init(SAMPLE_RATE)) {
+        fprintf(stderr, "Failed to initialize WinMM audio output.\n");
+        return 1;
+    }
+
     fprintf(g_log_file, "Gigatron Sound Emulator running.\n");
 
     // Music data handling
     if (music_file_path) {
-        fprintf(g_log_file, "Loading music from file: %s\n", music_file_path);
-        char* file_content = read_file_content(music_file_path);
-        if (!file_content) {
-            audio_output_winmm.close();
-            return 1;
-        }
-        
-        parsed_music_data = parse_gbas_c_file(file_content, target_segment_count); // Pass target_segment_count
-        free(file_content); // Free the file content after parsing
-
+        load_and_play_music(music_file_path, &gt_state, const_cast<audio_output_t*>(&audio_output_winmm), &parsed_music_data, target_segment_count);
  
         // Initialize high-resolution timer
         LARGE_INTEGER frequency;
@@ -763,21 +1071,14 @@ int main(int argc, char* argv[]) {
         QueryPerformanceCounter(&last_perf_counter);
 
         // Calculate target time per buffer based on desired playback speed
-        // Each buffer contains BUFFER_SAMPLES, so time per buffer = BUFFER_SAMPLES / SAMPLE_RATE
-        // With playback_speed, actual time per buffer = (BUFFER_SAMPLES / SAMPLE_RATE) / playback_speed
         double target_seconds_per_buffer = (double)BUFFER_SAMPLES / SAMPLE_RATE / playback_speed;
         LONGLONG target_ticks_per_buffer = (LONGLONG)(target_seconds_per_buffer * frequency.QuadPart);
 
         // Playback loop for parsed music data
         RATIO_CNTR music_event_rc;
-        // Apply playback speed to the Gigatron frame rate
         RC_SET_RATIO(&music_event_rc, (unsigned int)(GIGATRON_FRAME_RATE_INT * playback_speed), SAMPLE_RATE * 100);
         RC_RESET(&music_event_rc);
 
-        g_current_segment_idx = 0; // Reset segment index for playback
-        g_current_byte_offset_in_segment = 0; // Reset byte offset for playback
-        g_wait_frames_counter = 0; // Reset wait counter
-  
         // Loop until all segments are processed OR target segment count is reached
         while ((g_current_segment_idx < parsed_music_data.actual_segment_count || g_wait_frames_counter > 0) &&
                (target_segment_count == 0 || g_current_segment_idx < target_segment_count)) {
@@ -786,94 +1087,6 @@ int main(int argc, char* argv[]) {
             gigatron_emu_update(&gt_state, audio_buffer, BUFFER_SAMPLES);
             audio_output_winmm.play((char*)audio_buffer, BUFFER_SIZE);
             
-            // Poll and handle events (inputs, window resize, etc.)
-            // You can read the io.WantCaptureMouse, io.WantCaptureKeyboard flags to tell if dear imgui wants to use your inputs.
-            // - When io.WantCaptureMouse is true, do not dispatch mouse input data to your main application, or clear/overwrite your copy of the mouse data.
-            // - When io.WantCaptureKeyboard is true, do not dispatch keyboard input data to your main application, or clear/overwrite your copy of the keyboard data.
-            // Generally you may always pass all inputs to dear imgui, and hide them from your application based on those two flags.
-            SDL_Event event;
-            while (SDL_PollEvent(&event))
-            {
-                ImGui_ImplSDL2_ProcessEvent(&event);
-                if (event.type == SDL_QUIT)
-                    goto end_loop; // Exit point for the main loop
-                if (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_CLOSE && event.window.windowID == SDL_GetWindowID(window))
-                    goto end_loop;
-            }
-
-            // Start the Dear ImGui frame
-            ImGui_ImplOpenGL3_NewFrame();
-            ImGui_ImplSDL2_NewFrame();
-            ImGui::NewFrame();
-
-            // 1. 在平台层把视口设为「物理像素」尺寸
-            SDL_GL_GetDrawableSize(window, &display_w, &display_h);
-            glViewport(0, 0, display_w, display_h);
-
-            // 2. 投影矩阵用 wx, wy 而不是窗口逻辑大小
-            io.DisplaySize = ImVec2((float)display_w, (float)display_h);
-
-            // 3. 如果系统 DPI 缩放不是 100%，把 io.DisplayFramebufferScale 设成 (1,1)，ImGui 就不会再做二次缩放，从而避免模糊。
-            if (dpi_scale != 1.0f) {
-                io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
-            } else {
-                io.DisplayFramebufferScale = ImVec2(dpi_scale, dpi_scale); // 恢复默认行为
-            }
-
-            // 1. Show the big demo window (Most of the sample code is in ImGui::ShowDemoWindow()! You can browse its code to learn more about Dear ImGui!).
-            if (show_demo_window)
-                ImGui::ShowDemoWindow(&show_demo_window);
-
-            // 2. Show a simple window that we create ourselves. We use a Begin/End pair to create a window.
-            {
-                static float f = 0.0f;
-                static int counter = 0;
-
-                ImGui::Begin("Hello, world!");                          // Create a window called "Hello, world!" and append into it.
-
-                ImGui::Text("This is some useful text.");               // Display some text (you can use a format strings too)
-                ImGui::Checkbox("Demo Window", &show_demo_window);      // Edit bools storing our window open/close state
-                ImGui::Checkbox("Another Window", &show_another_window);
-
-                ImGui::SliderFloat("float", &f, 0.0f, 1.0f);            // Edit 1 float using a slider from 0.0f to 1.0f
-                ImGui::ColorEdit3("clear color", (float*)&clear_color); // Edit 3 floats representing a color
-
-                if (ImGui::Button("Button"))                            // Buttons return true when clicked (most widgets return true when edited/activated)
-                    counter++;
-                ImGui::SameLine();
-                ImGui::Text("counter = %d", counter);
-
-                ImGui::Text("Application average %.3f ms/frame (%.1f FPS)", 1000.0f / io.Framerate, io.Framerate);
-                ImGui::End();
-            }
-
-            // 3. Show another simple window.
-            if (show_another_window)
-            {
-                ImGui::Begin("Another Window", &show_another_window);   // Pass a pointer to our bool variable (the first argument) to enable the p_open popup feature.
-                ImGui::Text("Hello from another window!");
-                if (ImGui::Button("Close Me"))
-                    show_another_window = false;
-                ImGui::End();
-            }
-
-            // Rendering
-            ImGui::Render();
-            const float clear_color_with_alpha[4] = { clear_color.x * clear_color.w, clear_color.y * clear_color.w, clear_color.z * clear_color.w, clear_color.w };
-            
-            // int display_w, display_h; // 声明已移到 main 函数开头
-            SDL_GL_GetDrawableSize(window, &display_w, &display_h);
-            glViewport(0, 0, display_w, display_h); // Use physical pixel dimensions
-            glClearColor(clear_color_with_alpha[0], clear_color_with_alpha[1], clear_color_with_alpha[2], clear_color_with_alpha[3]);
-            glClear(GL_COLOR_BUFFER_BIT);
-            ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-
-            // Update ImGui DisplaySize and DisplayFramebufferScale
-            io.DisplaySize = ImVec2((float)display_w, (float)display_h); // Use physical pixel dimensions
-            io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f); // Prevent ImGui from scaling again
-
-            SDL_GL_SwapWindow(window);
-
             RC_STEPS(&music_event_rc, BUFFER_SAMPLES); // Advance music event counter by BUFFER_SAMPLES
 
             // Process music events if a Gigatron frame has passed
@@ -894,14 +1107,10 @@ int main(int argc, char* argv[]) {
             LONGLONG remaining_ticks = target_ticks_per_buffer - elapsed_ticks;
 
             if (remaining_ticks > 0) {
-                // Convert remaining ticks to milliseconds for Sleep
-                // Note: Sleep is not high-precision, but it's better than busy-waiting for long durations.
-                // For very small remaining_ticks, busy-waiting might be more accurate.
                 LONGLONG remaining_ms = remaining_ticks * 1000 / frequency.QuadPart;
                 if (remaining_ms > 0) {
                     Sleep((DWORD)remaining_ms);
                 } else {
-                    // Busy-wait for very small remaining times
                     while (current_perf_counter.QuadPart - last_perf_counter.QuadPart < target_ticks_per_buffer) {
                         QueryPerformanceCounter(&current_perf_counter);
                     }
@@ -909,25 +1118,15 @@ int main(int argc, char* argv[]) {
             }
             last_perf_counter.QuadPart += target_ticks_per_buffer; // Advance target time
         }
-
-
     } else {
-        fprintf(g_log_file, "No music file specified. Exiting.\n");
-        // Original music playback logic (commented out for now)
+        fprintf(g_log_file, "No music file specified via command line. GUI mode handles this.\n");
     }
 
-end_loop:
     fprintf(g_log_file, "Music finished. Stopping emulator.\n");
     
     // Cleanup
     free_parsed_music_data(&parsed_music_data); // Free parsed music data
     audio_output_winmm.close();
-    ImGui_ImplOpenGL3_Shutdown();
-    ImGui_ImplSDL2_Shutdown();
-    ImGui::DestroyContext();
-    SDL_GL_DeleteContext(gl_context);
-    SDL_DestroyWindow(window);
-    SDL_Quit();
     fprintf(g_log_file, "Gigatron Sound Emulator stopped.\n");
 
     // Close log file
