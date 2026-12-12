@@ -5,6 +5,7 @@
 #include <gigatron/sys.h>
 #include <gigatron/console.h>
 #include <gigatron/kbget.h>
+#include <gigatron/sound.h>
 
 #define WIDTH 160
 #define HEIGHT 120
@@ -33,47 +34,24 @@ typedef struct {
 
 /* 子弹结构体 */
 typedef struct {
-    int screen_x, screen_y; // 子弹在屏幕上的相对位置
-    int x, y;       // 子弹在显存中的真实位置
-    int w, h;       // 子弹的宽度和高度
-    int color;      // 子弹的颜色
-    int active;     // 子弹是否活跃
-    int direction;  // 子弹方向：0=横向，1=纵向
-    int speed;      // 子弹移动速度
+    Sprite sprite;          // 子弹精灵
+    int dx, dy;            // 子弹移动方向和速度
+    int active;            // 子弹是否活跃
 } Bullet;
+
+#define MAX_BULLETS 50     // 最大子弹数量
+static Bullet bullets[MAX_BULLETS];  // 子弹数组
+static byte last_shot_time_A = 0;    // A键上次发射时间
+static byte last_shot_time_B = 0;    // B键上次发射时间
+static byte shot_cooldown_A = 30;    // A键发射冷却时间
+static byte shot_cooldown_B = 30;    // B键发射冷却时间
+static byte rapid_fire_cooldown = 15; // 连发冷却时间（半秒减半）
 
 /* 精灵位置变量 */
 static Sprite playerSprite;
 static Sprite prevPlayerSprite;
 
-/* 子弹相关变量 */
-#define MAX_BULLETS 20  // 最大子弹数量
-static Bullet bullets[MAX_BULLETS];  // 子弹数组
-static int bullet_direction = 0;  // 子弹发射方向：0=横向，1=纵向
-static byte last_shot_time = 0;  // 上次发射时间
 static byte frame_counter = 0; // 添加帧计数器
-
-/* 子弹精灵数据 - 横向子弹（长2宽1） */
-static char horizontal_bullet_data[37] = {
-    0, 0, 0, 0, 0, 0,  // 第一行：前2个像素为白色
-    0, 0, 0, 0, 0, 0,        // 第二行
-    0x3F, 0x3F, 0, 0, 0, 0,       // 第三行
-    0x3F, 0x3F, 0, 0, 0, 0,        // 第四行
-    0, 0, 0, 0, 0, 0,        // 第五行
-    0, 0, 0, 0, 0, 0,        // 第六行
-    250                       // 结束标记
-};
-
-/* 子弹精灵数据 - 纵向子弹（宽2长1） */
-static char vertical_bullet_data[37] = {
-    0, 0, 0x3F, 0x3F, 0, 0,     // 第一行：第一个像素为白色
-    0, 0, 0x3F, 0x3F, 0, 0,     // 第二行：第一个像素为白色
-    0, 0, 0, 0, 0, 0,        // 第三行
-    0, 0, 0, 0, 0, 0,        // 第四行
-    0, 0, 0, 0, 0, 0,        // 第五行
-    0, 0, 0, 0, 0, 0,        // 第六行
-    250                       // 结束标记
-};
 static int scrollX = 0; // 水平滚动偏移量
 static int scrollDirection = 0; // 滚动方向：-1向左，0不滚动，1向右
 static byte *ShiftControl = (byte*)0x0101; // ShiftControl 寄存器地址
@@ -118,143 +96,6 @@ static void init_sprite(Sprite *sprite, int x, int y, int w, int h, int color)
 	sprite->color = color;
 	sprite->width_units = 1;  // 默认宽度单位数为1
 	sprite->height_units = 1; // 默认高度单位数为1
-}
-
-/* 初始化子弹系统 */
-static void init_bullets()
-{
-    int i;
-    for (i = 0; i < MAX_BULLETS; i++) {
-        bullets[i].active = 0;
-        bullets[i].direction = bullet_direction;
-        bullets[i].speed = 30;  // 每帧30像素
-    }
-}
-
-/* 发射子弹 */
-static void shoot_bullet(Sprite *player)
-{
-    int i;
-    byte current_time = frame_counter;
-    
-    // 检查发射间隔（半秒，假设60fps，半秒就是30帧）
-    if (current_time - last_shot_time < 30) {
-        return;
-    }
-    
-    // 寻找未使用的子弹
-    for (i = 0; i < MAX_BULLETS; i++) {
-        if (!bullets[i].active) {
-            // 初始化子弹
-            bullets[i].active = 1;
-            bullets[i].direction = bullet_direction;
-            bullets[i].color = 0x3F;  // 固定为白色子弹
-            
-            // 从玩家中心点发射
-            bullets[i].screen_x = player->screen_x + player->w / 2;
-            bullets[i].screen_y = player->screen_y + player->h / 2;
-            
-            // 根据方向设置子弹尺寸
-            if (bullet_direction == 0) {
-                // 横向子弹：长2宽1
-                bullets[i].w = 2;
-                bullets[i].h = 1;
-            } else {
-                // 纵向子弹：宽2长1
-                bullets[i].w = 1;
-                bullets[i].h = 2;
-            }
-            
-            // 转换为真实坐标
-            bullets[i].x = bullets[i].screen_x + (scrollX % GRID_SIZE);
-            if (bullets[i].x < 0) bullets[i].x += MAX_SCROLL + 1;
-            if (bullets[i].x > MAX_SCROLL) bullets[i].x -= MAX_SCROLL + 1;
-            bullets[i].y = bullets[i].screen_y;
-            
-            last_shot_time = current_time;
-            break;
-        }
-    }
-}
-
-/* 更新子弹位置 */
-static void update_bullets()
-{
-    int i;
-    
-    for (i = 0; i < MAX_BULLETS; i++) {
-        if (bullets[i].active) {
-            // 根据方向移动子弹
-            if (bullets[i].direction == 0) {
-                // 横向移动：左右两侧发射
-                if (i % 2 == 0) {
-                    // 向左移动
-                    bullets[i].screen_x -= bullets[i].speed;
-                } else {
-                    // 向右移动
-                    bullets[i].screen_x += bullets[i].speed;
-                }
-            } else {
-                // 纵向移动：上下两侧发射
-                if (i % 2 == 0) {
-                    // 向上移动
-                    bullets[i].screen_y -= bullets[i].speed;
-                } else {
-                    // 向下移动
-                    bullets[i].screen_y += bullets[i].speed;
-                }
-            }
-            
-            // 转换为真实坐标
-            bullets[i].x = bullets[i].screen_x + (scrollX % GRID_SIZE);
-            if (bullets[i].x < 0) bullets[i].x += MAX_SCROLL + 1;
-            if (bullets[i].x > MAX_SCROLL) bullets[i].x -= MAX_SCROLL + 1;
-            bullets[i].y = bullets[i].screen_y;
-            
-            // 检查边界：允许飞出屏幕10像素，但接触边缘时消失
-            if (bullets[i].screen_x < -10 || bullets[i].screen_x > WIDTH + 10 ||
-                bullets[i].screen_y < -10 || bullets[i].screen_y > HEIGHT + 10) {
-                bullets[i].active = 0;
-            }
-        }
-    }
-}
-
-/* 绘制子弹 */
-static void draw_bullets()
-{
-    int i;
-    
-    for (i = 0; i < MAX_BULLETS; i++) {
-        if (bullets[i].active) {
-            // 根据子弹方向选择预定义的精灵数据
-            char *bullet_data;
-            if (bullets[i].direction == 0) {
-                // 横向子弹
-                bullet_data = horizontal_bullet_data;
-            } else {
-                // 纵向子弹
-                bullet_data = vertical_bullet_data;
-            }
-            
-            // 绘制子弹精灵
-            unsigned int addr = makew(8+bullets[i].y, bullets[i].x);
-            SYS_Sprite6(bullet_data, (void*)addr);
-        }
-    }
-}
-
-/* 恢复子弹背景 */
-static void restore_bullet_background()
-{
-    int i;
-    
-    for (i = 0; i < MAX_BULLETS; i++) {
-        if (bullets[i].active) {
-            // 恢复子弹位置的背景
-            SYS_Blit(makew(8+bullets[i].y, bullets[i].x), makew(8+(bullets[i].y%10), bullets[i].x%10), makew(bullets[i].h, bullets[i].w));
-        }
-    }
 }
 
 /* 将屏幕相对坐标转换为显存真实坐标 */
@@ -355,6 +196,139 @@ static void draw_sprite(Sprite *sprite)
 	}
 }
 
+/* 初始化子弹系统 */
+static void init_bullets()
+{
+    int i;
+    for (i = 0; i < MAX_BULLETS; i++) {
+        bullets[i].active = 0;
+        bullets[i].sprite.w = 6;  // 子弹大小与方块相同
+        bullets[i].sprite.h = 6;
+        bullets[i].sprite.width_units = 1;
+        bullets[i].sprite.height_units = 1;
+        bullets[i].sprite.color = 0x3F;  // 默认颜色，发射时会更新为方块颜色
+    }
+}
+
+/* 发射子弹 */
+static void shoot_bullets(int direction)
+{
+    int i;
+    
+    // 根据方向发射子弹
+    if (direction == 0) {  // A键：左右发射
+		sound_set_timer(1);
+		sound_on(1, 2000, 63, 1);
+        // 左侧子弹
+        for (i = 0; i < MAX_BULLETS; i++) {
+            if (!bullets[i].active) {
+                bullets[i].active = 1;
+                bullets[i].sprite.screen_x = playerSprite.screen_x - 6;
+                bullets[i].sprite.screen_y = playerSprite.screen_y;
+                bullets[i].dx = -10;  // 每帧10像素
+                bullets[i].dy = 0;
+                bullets[i].sprite.color = playerSprite.color;
+                screen_to_real_coords(&bullets[i].sprite);
+                break;
+            }
+        }
+        
+        // 右侧子弹
+        for (i = 0; i < MAX_BULLETS; i++) {
+            if (!bullets[i].active) {
+                bullets[i].active = 1;
+                bullets[i].sprite.screen_x = playerSprite.screen_x + playerSprite.w;
+                bullets[i].sprite.screen_y = playerSprite.screen_y;
+                bullets[i].dx = 10;   // 每帧10像素
+                bullets[i].dy = 0;
+                bullets[i].sprite.color = playerSprite.color;
+                screen_to_real_coords(&bullets[i].sprite);
+                break;
+            }
+        }
+    } else if (direction == 1) {  // B键：上下发射
+		sound_set_timer(1);
+		sound_on(1, 2000, 63, 3);
+        // 上侧子弹
+        for (i = 0; i < MAX_BULLETS; i++) {
+            if (!bullets[i].active) {
+                bullets[i].active = 1;
+                bullets[i].sprite.screen_x = playerSprite.screen_x;
+                bullets[i].sprite.screen_y = playerSprite.screen_y - 6;
+                bullets[i].dx = 0;
+                bullets[i].dy = -10;  // 每帧10像素
+                bullets[i].sprite.color = playerSprite.color;
+                screen_to_real_coords(&bullets[i].sprite);
+                break;
+            }
+        }
+        
+        // 下侧子弹
+        for (i = 0; i < MAX_BULLETS; i++) {
+            if (!bullets[i].active) {
+                bullets[i].active = 1;
+                bullets[i].sprite.screen_x = playerSprite.screen_x;
+                bullets[i].sprite.screen_y = playerSprite.screen_y + playerSprite.h;
+                bullets[i].dx = 0;
+                bullets[i].dy = 10;   // 每帧10像素
+                bullets[i].sprite.color = playerSprite.color;
+                screen_to_real_coords(&bullets[i].sprite);
+                break;
+            }
+        }
+    }
+}
+
+/* 更新子弹位置 */
+static void update_bullets()
+{
+    int i;
+    for (i = 0; i < MAX_BULLETS; i++) {
+        if (bullets[i].active) {
+            // 保存旧位置
+            Sprite prev_bullet = bullets[i].sprite;
+            
+            // 更新屏幕相对位置
+            bullets[i].sprite.screen_x += bullets[i].dx;
+            bullets[i].sprite.screen_y += bullets[i].dy;
+            
+            // 转换为真实坐标
+            screen_to_real_coords(&bullets[i].sprite);
+            
+            // 检查边界：子弹接触到屏幕边缘时自动消失
+            // 屏幕坐标x=0到159，y=0到119
+            if (bullets[i].sprite.screen_x < 0 ||
+                bullets[i].sprite.screen_x + bullets[i].sprite.w > WIDTH ||
+                bullets[i].sprite.screen_y < 0 ||
+                bullets[i].sprite.screen_y + bullets[i].sprite.h > HEIGHT) {
+                bullets[i].active = 0;
+                // 恢复背景
+                restore_sprite_background(&prev_bullet, &bullets[i].sprite, 1);
+            } else {
+                // 恢复旧位置的背景
+                restore_sprite_background(&prev_bullet, &bullets[i].sprite, 0);
+            }
+        }
+    }
+}
+
+/* 绘制所有活跃的子弹 */
+static void draw_bullets()
+{
+    int i;
+    for (i = 0; i < MAX_BULLETS; i++) {
+        if (bullets[i].active) {
+            // 检查子弹是否在可见屏幕范围内
+            if (bullets[i].sprite.screen_x >= 0 &&
+                bullets[i].sprite.screen_x <= WIDTH - bullets[i].sprite.w &&
+                bullets[i].sprite.screen_y >= 0 &&
+                bullets[i].sprite.screen_y <= HEIGHT - bullets[i].sprite.h) {
+                draw_sprite(&bullets[i].sprite);
+            }
+        }
+    }
+}
+
 /* 执行按键动作 - 恢复大小调整功能，使用相对屏幕坐标 */
 static int execute_key_action(Sprite *sprite)
 {
@@ -410,37 +384,34 @@ static int execute_key_action(Sprite *sprite)
 		need_redraw = 1;
 	}
 	
-	// 发射子弹 - 使用KEY_A键
+	// A键发射左右子弹
 	if(!(buttonState & KEY_A)) {
-		shoot_bullet(sprite);
-	}
-	
-	// 切换子弹方向 - 使用KEY_B键
-	if(!(buttonState & KEY_B)) {
-		bullet_direction = 1 - bullet_direction;  // 在0和1之间切换
-	}
-	
-	// 切换精灵大小 - 使用KEY_SELECT键，在1x1，2x2，4x4之间循环
-	if(!(buttonState & KEY_SELECT)) {
-		// 根据当前大小切换到下一个大小
-		if (sprite->width_units == 1 && sprite->height_units == 1) {
-			// 从1x1切换到2x2
-			sprite->width_units = 2;
-			sprite->height_units = 2;
-		} else if (sprite->width_units == 2 && sprite->height_units == 2) {
-			// 从2x2切换到4x4
-			sprite->width_units = 4;
-			sprite->height_units = 4;
-		} else {
-			// 从4x4切换回1x1
-			sprite->width_units = 1;
-			sprite->height_units = 1;
+		if (frame_counter - last_shot_time_A >= shot_cooldown_A) {
+			shoot_bullets(0);  // 0表示左右发射
+			last_shot_time_A = frame_counter;
 		}
-		
-		// 更新实际的宽度和高度
-		sprite->w = sprite->width_units * 6;
-		sprite->h = sprite->height_units * 6;
-		need_redraw = 1;
+	}
+	
+	// B键发射上下子弹
+	if(!(buttonState & KEY_B)) {
+		if (frame_counter - last_shot_time_B >= shot_cooldown_B) {
+			shoot_bullets(1);  // 1表示上下发射
+			last_shot_time_B = frame_counter;
+		}
+	}
+
+	// 如果A键被按下，则使用连发冷却时间，否则恢复默认冷却时间
+	if (!(buttonState & KEY_A)) {
+		shot_cooldown_A = rapid_fire_cooldown;
+	} else {
+		shot_cooldown_A = 30; // 恢复默认冷却时间
+	}
+
+	// 如果B键被按下，则使用连发冷却时间，否则恢复默认冷却时间
+	if (!(buttonState & KEY_B)) {
+		shot_cooldown_B = rapid_fire_cooldown;
+	} else {
+		shot_cooldown_B = 30; // 恢复默认冷却时间
 	}
 	
 	// 颜色调整 - 使用KEY_START键
@@ -450,6 +421,10 @@ static int execute_key_action(Sprite *sprite)
 		need_redraw = 1;
 	}
 	
+	// SELECT键不做任何事
+	// if(!(buttonState & KEY_SELECT)) {
+	// 	// 不执行任何操作
+	// }
 	
 	// 如果需要重绘，将屏幕相对坐标转换为真实坐标
 	if (need_redraw) {
@@ -474,8 +449,8 @@ int main()
 	
 	// 初始化子弹系统
 	init_bullets();
-	
-	SYS_SetMode(1);
+	sound_reset(0);
+	SYS_SetMode(2);
 	bg();
 	// 初始绘制精灵 - 使用精灵指令
 	draw_sprite(&playerSprite);
@@ -486,6 +461,8 @@ int main()
 	while(1) {
 		byte nextFrame = frameCount + 1;
 		while (frameCount != nextFrame) /**/ ;
+		
+		frame_counter++; // 更新帧计数器
 		
 		prevPlayerSprite = playerSprite;
 		// 处理按键
@@ -505,49 +482,46 @@ int main()
 		// 这样可以确保精灵在滚动时保持正确的屏幕相对位置
 		screen_to_real_coords(&playerSprite);
 		
-		if (need_redraw) {
-			// 检测是否同时按下了多个方向键
-			int multi_keys_pressed = 0;
-			if (!(buttonState & KEY_LEFT) && !(buttonState & KEY_UP)) multi_keys_pressed = 1;
-			if (!(buttonState & KEY_LEFT) && !(buttonState & KEY_DOWN)) multi_keys_pressed = 1;
-			if (!(buttonState & KEY_RIGHT) && !(buttonState & KEY_UP)) multi_keys_pressed = 1;
-			if (!(buttonState & KEY_RIGHT) && !(buttonState & KEY_DOWN)) multi_keys_pressed = 1;
+		// 总是需要重绘，因为子弹可能会移动
+		// 即使need_redraw为0，也需要更新屏幕
+		// 检测是否同时按下了多个方向键
+		int multi_keys_pressed = 0;
+		if (!(buttonState & KEY_LEFT) && !(buttonState & KEY_UP)) multi_keys_pressed = 1;
+		if (!(buttonState & KEY_LEFT) && !(buttonState & KEY_DOWN)) multi_keys_pressed = 1;
+		if (!(buttonState & KEY_RIGHT) && !(buttonState & KEY_UP)) multi_keys_pressed = 1;
+		if (!(buttonState & KEY_RIGHT) && !(buttonState & KEY_DOWN)) multi_keys_pressed = 1;
+		
+		// 根据情况选择不同的绘制策略
+		if (scrollDirection != 0 && multi_keys_pressed) {
+			// 滚动并且按下2键：采用blit_test165.c方案，直接完全擦除，跳过复杂计算
+			// 1. 先恢复背景，确保旧位置被正确清除，使用简单恢复方法
+			restore_sprite_background(&prevPlayerSprite, &playerSprite, 1);
 			
-			// 根据情况选择不同的绘制策略
-			if (scrollDirection != 0 && multi_keys_pressed) {
-				// 滚动并且按下2键：采用blit_test165.c方案，直接完全擦除，跳过复杂计算
-				// 1. 先恢复背景，确保旧位置被正确清除，使用简单恢复方法
-				restore_sprite_background(&prevPlayerSprite, &playerSprite, 1);
-				
-				// 2. 恢复子弹背景
-				restore_bullet_background();
-				
-				// 3. 更新ShiftControl寄存器，实现硬件加速水平滚动
-				// 参考h_scroll121.c，使用模运算实现循环滚动
-				// 这里的(GRID_SIZE*1)是为了匹配扩展背景的宽度
-				*ShiftControl = scrollX % (GRID_SIZE * 1);
-				
-				// 4. 然后绘制精灵到新位置
-				draw_sprite(&playerSprite);
-				
-				// 5. 绘制子弹
-				draw_bullets();
-			} else {
-				// 不滚动或滚动时单向运动：采用blit_test164.c方案，使用精细恢复
-				// 1. 更新ShiftControl寄存器，实现硬件加速水平滚动
-				// 参考h_scroll121.c，使用模运算实现循环滚动
-				// 这里的(GRID_SIZE*1)是为了匹配扩展背景的宽度
-				*ShiftControl = scrollX % (GRID_SIZE * 1);
-				
-				// 2. 先绘制精灵到新位置
-				draw_sprite(&playerSprite);
-				
-				// 3. 绘制子弹
-				draw_bullets();
-				
-				// 4. 然后进行恢复背景，使用精细恢复方法
-				restore_sprite_background(&prevPlayerSprite, &playerSprite, 0);
-			}
+			// 2. 更新ShiftControl寄存器，实现硬件加速水平滚动
+			// 参考h_scroll121.c，使用模运算实现循环滚动
+			// 这里的(GRID_SIZE*1)是为了匹配扩展背景的宽度
+			*ShiftControl = scrollX % (GRID_SIZE * 1);
+			
+			// 3. 然后绘制精灵到新位置
+			draw_sprite(&playerSprite);
+			
+			// 4. 绘制所有子弹
+			draw_bullets();
+		} else {
+			// 不滚动或滚动时单向运动：采用blit_test164.c方案，使用精细恢复
+			// 1. 更新ShiftControl寄存器，实现硬件加速水平滚动
+			// 参考h_scroll121.c，使用模运算实现循环滚动
+			// 这里的(GRID_SIZE*1)是为了匹配扩展背景的宽度
+			*ShiftControl = scrollX % (GRID_SIZE * 1);
+			
+			// 2. 先绘制精灵到新位置
+			draw_sprite(&playerSprite);
+			
+			// 3. 然后进行恢复背景，使用精细恢复方法
+			restore_sprite_background(&prevPlayerSprite, &playerSprite, 0);
+			
+			// 4. 绘制所有子弹
+			draw_bullets();
 		}
 	}
 	
