@@ -67,7 +67,7 @@ def prepare_music(work, song, seconds, piano_accuracy):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('target', choices=['game', 'music', 'scrolling'])
+    parser.add_argument('target', choices=['game', 'music', 'scrolling', 'harbor'])
     parser.add_argument('--song', type=Path, help='trusted local .mid, .gbas or generated .gbas.c')
     parser.add_argument('--time', type=float, help='pass a positive time limit to the MIDI converter')
     parser.add_argument('--piano-accuracy', type=int, metavar='HZ', help='override Instrument_0 macro rate')
@@ -87,6 +87,13 @@ def main():
         if args.target == 'music':
             song = args.song.resolve() if args.song else PLAYER / 'chord.gbas'
             name, overlay, sources = prepare_music(work, song, args.time, args.piano_accuracy)
+        elif args.target == 'harbor':
+            demo = ROOT / 'examples/tide-harbor'
+            run([sys.executable, '-I', demo / 'panorama.py', 'panorama.h'], work)
+            shutil.copyfile(demo / 'harbor.c', work / 'harbor.c')
+            # All 256 columns are pixels, just like the scrolling game's reserved pages.
+            shutil.copyfile(ROOT / 'games/block-shooter/game.ovl', work / 'game.ovl')
+            name, overlay, sources = 'tide-harbor', 'game.ovl', ['harbor.c']
         elif args.target == 'game':
             game = ROOT / 'games/block-shooter'
             shutil.copyfile(game / 'src/main.c', work / 'main.c')

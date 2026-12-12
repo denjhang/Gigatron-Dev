@@ -1,5 +1,7 @@
 # 运行边界与数据流
 
+初读建议先做[同一份汇编、两种内存布局的实验](hardware/glcc-from-c.md)，再看[128K7 与 ROMvX0 的图形分工和旧实验复盘](graphics/128k7-vs-vx0.md)。
+
 ```text
 PC: MIDI + midi_config.ini → midi_converter → GBAS music_data
     → gbas_to_c.py → .gbas.c ┬→ Tracker（PC 音源仿真）

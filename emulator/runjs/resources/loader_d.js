@@ -75,7 +75,12 @@ export class Loader {
      */
     loadUrl(url) {
         return this.loadSub(fromFetch(url, {
-            selector: response => response.arrayBuffer()
+            cache: 'no-store',
+            selector: response => {
+                if (!response.ok) throw new Error(`GT1: HTTP ${response.status}`);
+                this.gt1Tag = response.headers.get('ETag');
+                return response.arrayBuffer();
+            },
         }));
     }
 
@@ -178,9 +183,7 @@ export class Loader {
     /** wait for call to SYS_Exec or sys_Exec */
     atSysExec() {
         return Observable.create((observer) => {
-            let subscription = this.sysexec.subscribe((curr) => {
-                observer.complete();
-            })
+            return this.sysexec.subscribe(() => observer.complete());
         });
     }
 

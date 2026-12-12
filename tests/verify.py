@@ -19,6 +19,20 @@ def check(name, expected, *args):
     if actual != expected:
         raise SystemExit(f'{name}: expected {expected}, got {actual}')
     print(f'OK: {name} ({len(data)} bytes; {args[-1]})')
+    return data
+
+
+def check_harbor(data):
+    # Unlike the standard 160-column display, this panorama uses every page tail.
+    offset = 0
+    while offset == 0 or data[offset]:
+        address = int.from_bytes(data[offset:offset + 2], 'big')
+        size = data[offset + 2] or 256
+        if address < 0x8000 and address + size > 0x0800:
+            raise SystemExit(f'Harbor segment overlaps VRAM: {address:#06x} + {size}')
+        offset += size + 3
+    if data[offset:] != b'\x00\x02\x00':
+        raise SystemExit('Unexpected harbor GT1 entry')
 
 
 def main():
@@ -27,6 +41,8 @@ def main():
     args = parser.parse_args()
     check('Block-Shooter.gt1', '3d9c809c6ce6155ed918936ac1d1f256a90de54086c0b147178c22ca02906715', 'game')
     check('scrolling.gt1', '3631e755945afe0bbed038a7df6736a89d0df6b2f514c76f4789386fec28c0eb', 'scrolling')
+    harbor = check('tide-harbor.gt1', '1e0aeac05248c94f093a20e5ab6e6313a60006255f647a091382419044a7e627', 'harbor')
+    check_harbor(harbor)
     check('music-chord.gt1', '6d1129e9bf622e4e8dea03bf5fdaee3b4466af5b270617ae7aa482a60cd118e2', 'music')
     events = (ROOT / 'build/music_data_c/chord.gbas.c').read_text(encoding='utf-8').replace('\n', '').replace(' ', '')
     for event in ['W(4,72,109,3)', 'X(4)', 'D(126),D(24)']:

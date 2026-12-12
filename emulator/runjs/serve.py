@@ -1,0 +1,68 @@
+"""Serve the editable 128K frontend and local build/*.gt1 on loopback only."""
+import argparse
+import os
+import shutil
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import re
+from urllib.parse import urlsplit
+
+HERE = Path(__file__).resolve().parent
+BUILD = HERE.parents[1] / 'build'
+ASSETS = BUILD / 'emulator/resources'
+GT1 = re.compile(r'[a-zA-Z0-9_][a-zA-Z0-9_.-]*\.[gG][tT]1')
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_HEAD(self):
+        self.do_GET()
+
+    def log_request(self, code='-', size='-'):
+        if self.command != 'HEAD' or code != 200:
+            super().log_request(code, size)
+
+    def do_GET(self):
+        name = urlsplit(self.path).path[1:] or 'index_128k.html'
+        mime = 'application/octet-stream'
+        if GT1.fullmatch(name):
+            path = BUILD / name
+        elif name in ('gigatron.rom', 'sd.vhd', 'favicon.ico', 'neutralino.js'):
+            path = ASSETS / name
+        elif name == 'index_128k.html' or re.fullmatch(r'[a-z0-9_]+\.js', name):
+            path = HERE / 'resources' / name
+            mime = 'text/html; charset=utf-8'
+        else:
+            return self.send_error(404)
+        if not path.is_file() or path.is_symlink():
+            return self.send_error(404)
+        if name.endswith('.js'):
+            mime = 'text/javascript'
+        with path.open('rb') as stream:
+            self.send_response(200)
+            self.send_header('Content-Type', mime)
+            stat = os.fstat(stream.fileno())
+            self.send_header('Content-Length', str(stat.st_size))
+            if GT1.fullmatch(name):
+                self.send_header('ETag', f'"{stat.st_mtime_ns}-{stat.st_size}"')
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            if self.command != 'HEAD':
+                shutil.copyfileobj(stream, self.wfile)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('name', nargs='?', help='GT1 filename in build/')
+    parser.add_argument('--port', type=int, default=8765)
+    args = parser.parse_args()
+    if args.name and not (GT1.fullmatch(args.name) and (BUILD / args.name).is_file()):
+        parser.error('expected an existing .gt1 filename in build/')
+    if not (ASSETS / 'gigatron.rom').is_file():
+        parser.error('run python -I emulator/runjs/assemble.py --web-only first')
+    with ThreadingHTTPServer(('127.0.0.1', args.port), Handler) as server:
+        query = '?gt1=' + args.name + '&watch=1' if args.name else ''
+        print(f'http://127.0.0.1:{server.server_port}/{query}', flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
