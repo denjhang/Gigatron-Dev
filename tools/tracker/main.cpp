@@ -12,6 +12,7 @@
 #include "imgui.h"
 #include "imgui_impl_sdl2.h"
 #include "imgui_impl_opengl3.h"
+#include "imgui_freetype.h" // Add this include
 
 // OpenGL loader (GLEW) must be included before SDL_opengl.h
 #include <GL/glew.h>
@@ -504,9 +505,39 @@ void handle_music_event_segmented(GigatronState* gt_state, const ParsedMusicData
     }
 }
 
+void BuildFonts(float dpi_scale)           // dpi_scale = 系统返回的 125%/150%/200%…
+{
+    ImGuiIO& io = ImGui::GetIO();
+    io.Fonts->Clear();
+
+    ImFontConfig cfg;
+    cfg.SizePixels = 16.0f * dpi_scale;    // 基础字号随 DPI 线性放大
+    cfg.OversampleH = 4;                   // 水平 4× oversample，让笔画更细滑
+    cfg.OversampleV = 2;
+    cfg.PixelSnapH  = false;               // 允许子像素偏移，更平滑
+    cfg.FontLoaderFlags = ImGuiFreeTypeBuilderFlags_LightHinting |
+                          ImGuiFreeTypeBuilderFlags_LoadColor;  // 彩色 emoji
+
+    // 尝试加载 Roboto-Medium.ttf，如果不存在则尝试 Cousine-Regular.ttf
+    // 确保字体文件路径正确，这里假设它们在 imgui-master-20251217/misc/fonts/ 目录下
+    if (!io.Fonts->AddFontFromFileTTF("imgui-master-20251217/misc/fonts/Roboto-Medium.ttf", cfg.SizePixels, &cfg, io.Fonts->GetGlyphRangesChineseSimplifiedCommon()))
+    {
+        // 如果 Roboto-Medium.ttf 加载失败，尝试加载 Cousine-Regular.ttf
+        if (!io.Fonts->AddFontFromFileTTF("imgui-master-20251217/misc/fonts/Cousine-Regular.ttf", cfg.SizePixels, &cfg, io.Fonts->GetGlyphRangesChineseSimplifiedCommon()))
+        {
+            // 如果两者都失败，则回退到默认字体
+            io.Fonts->AddFontDefault();
+            fprintf(stderr, "WARNING: Could not load Roboto-Medium.ttf or Cousine-Regular.ttf. Using default ImGui font.\n");
+        }
+    }
+    
+    io.Fonts->Build();                     // 真正生成位图
+}
+
 
 int main(int argc, char* argv[]) {
     GigatronState gt_state;
+    int display_w, display_h; // 声明移到 main 函数开头
     int16_t audio_buffer[BUFFER_SAMPLES * 2]; // Stereo samples
     const char* music_file_path = NULL;
     const char* log_file_path = "emulator_log.txt"; // Default log file
@@ -621,6 +652,22 @@ int main(int argc, char* argv[]) {
     SDL_GL_MakeCurrent(window, gl_context);
     SDL_GL_SetSwapInterval(1); // Enable vsync
 
+    // Get DPI scale
+    float dpi_scale = 1.0f;
+    float ddpi, hdpi, vdpi;
+    if (SDL_GetDisplayDPI(0, &ddpi, &hdpi, &vdpi) == 0) {
+        int window_w, window_h;
+        SDL_GetWindowSize(window, &window_w, &window_h);
+        int drawable_w, drawable_h;
+        SDL_GL_GetDrawableSize(window, &drawable_w, &drawable_h);
+        if (window_w > 0) {
+            dpi_scale = (float)drawable_w / (float)window_w;
+        }
+        fprintf(g_log_file, "DEBUG: Detected DPI scale: %.2f (window: %dx%d, drawable: %dx%d)\n", dpi_scale, window_w, window_h, drawable_w, drawable_h);
+    } else {
+        fprintf(g_log_file, "WARNING: Could not get display DPI. Using default scale 1.0.\n");
+    }
+
     // Initialize OpenGL loader (GLEW)
     if (glewInit() != GLEW_OK)
     {
@@ -642,6 +689,9 @@ int main(int argc, char* argv[]) {
     // Setup Platform/Renderer backends
     ImGui_ImplSDL2_InitForOpenGL(window, gl_context);
     ImGui_ImplOpenGL3_Init(glsl_version);
+
+    // Build fonts with DPI scale (moved after renderer backend initialization)
+    BuildFonts(dpi_scale);
 
     // Load Fonts
     // - If no fonts are loaded, dear imgui will use the default font. You can also load multiple fonts and use ImGui::PushFont()/PopFont() to select them.
@@ -740,6 +790,20 @@ int main(int argc, char* argv[]) {
             ImGui_ImplSDL2_NewFrame();
             ImGui::NewFrame();
 
+            // 1. 在平台层把视口设为「物理像素」尺寸
+            SDL_GL_GetDrawableSize(window, &display_w, &display_h);
+            glViewport(0, 0, display_w, display_h);
+
+            // 2. 投影矩阵用 wx, wy 而不是窗口逻辑大小
+            io.DisplaySize = ImVec2((float)display_w, (float)display_h);
+
+            // 3. 如果系统 DPI 缩放不是 100%，把 io.DisplayFramebufferScale 设成 (1,1)，ImGui 就不会再做二次缩放，从而避免模糊。
+            if (dpi_scale != 1.0f) {
+                io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
+            } else {
+                io.DisplayFramebufferScale = ImVec2(dpi_scale, dpi_scale); // 恢复默认行为
+            }
+
             // 1. Show the big demo window (Most of the sample code is in ImGui::ShowDemoWindow()! You can browse its code to learn more about Dear ImGui!).
             if (show_demo_window)
                 ImGui::ShowDemoWindow(&show_demo_window);
@@ -780,10 +844,17 @@ int main(int argc, char* argv[]) {
             // Rendering
             ImGui::Render();
             const float clear_color_with_alpha[4] = { clear_color.x * clear_color.w, clear_color.y * clear_color.w, clear_color.z * clear_color.w, clear_color.w };
-            glViewport(0, 0, (int)io.DisplaySize.x, (int)io.DisplaySize.y);
+            
+            // int display_w, display_h; // 声明已移到 main 函数开头
+            SDL_GL_GetDrawableSize(window, &display_w, &display_h);
+            glViewport(0, 0, display_w, display_h); // Use physical pixel dimensions
             glClearColor(clear_color_with_alpha[0], clear_color_with_alpha[1], clear_color_with_alpha[2], clear_color_with_alpha[3]);
             glClear(GL_COLOR_BUFFER_BIT);
             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+
+            // Update ImGui DisplaySize and DisplayFramebufferScale
+            io.DisplaySize = ImVec2((float)display_w, (float)display_h); // Use physical pixel dimensions
+            io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f); // Prevent ImGui from scaling again
 
             SDL_GL_SwapWindow(window);
 
