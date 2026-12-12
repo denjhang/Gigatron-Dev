@@ -232,6 +232,15 @@ def scope():
             SUBI(0x24) # Adjusted to include W(c,n,v,w) 
             if args.cpu >= 6:
                 JLT('.midi_note')
+                if 'MIDI_WV' in args.opts:
+                    # B4..B7: wavA, wavX, keyL, keyH. The compiler packs the
+                    # 7+8 bit pitch; never write oscL/oscH (preserve phase).
+                    SUBI(4);_BGE('.fin')
+                    for dest in (0xfa, 0xfc):
+                        LDI(dest);ST('_midi.tmp')
+                        LDW('_midi.p');DEEK();DOKE('_midi.tmp')
+                        INC('_midi.p');INC('_midi.p')
+                    _CALLJ('.getcmd')
             else:
                 _BGE('.fin');CALLI('.midi_note')
             # end

@@ -41,7 +41,7 @@ def main():
     args = parser.parse_args()
     check('Block-Shooter.gt1', '3d9c809c6ce6155ed918936ac1d1f256a90de54086c0b147178c22ca02906715', 'game')
     check('scrolling.gt1', '3631e755945afe0bbed038a7df6736a89d0df6b2f514c76f4789386fec28c0eb', 'scrolling')
-    harbor = check('tide-harbor.gt1', '0cb97c47a4fa68730300747ab82927ed2ae1b062753c2e8790452c33e9c24b02', 'harbor')
+    harbor = check('tide-harbor.gt1', 'fc9921cabba9a2239f84ec0793e795bfe90e16d144b9cbc9fbf43b22b2758a6a', 'harbor')
     check_harbor(harbor)
     check('music-chord.gt1', '6d1129e9bf622e4e8dea03bf5fdaee3b4466af5b270617ae7aa482a60cd118e2', 'music')
     events = (ROOT / 'build/music_data_c/chord.gbas.c').read_text(encoding='utf-8').replace('\n', '').replace(' ', '')

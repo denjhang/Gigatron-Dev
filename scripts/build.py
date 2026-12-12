@@ -123,6 +123,7 @@ def main():
                     if src.suffix != '.h':
                         sources.append(src.name)
             run([sys.executable, '-I', demo / 'panorama.py', 'panorama.h'], work)
+            run([sys.executable, '-I', demo / 'ornaments.py', 'ornaments.h'], work)
             sources.extend(copy_audio(work))
             # All 256 columns are pixels, just like the scrolling game's reserved pages.
             shutil.copyfile(ROOT / 'games/block-shooter/game.ovl', work / 'game.ovl')

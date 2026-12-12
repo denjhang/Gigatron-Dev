@@ -22,7 +22,9 @@ python -I emulator/runjs/serve.py tide-harbor.gt1
 
 `score.c` 用 `W` 起音或改变音色、`X` 收音、`D` 等待。每小节六个八分音符，每个 16 帧，按 3+3 摇摆。24 小节分成 A、B、变奏再现三段，约 38.4 秒一轮。正弦主旋律先从 A 跳到升 F，三角波分解和弦在空隙里应答；低音托住两拍，第四路用下滑的低鼓和短促的噪声刷奏交替点拍。
 
-`midi_play` 启动 [SDK 音频驱动](../../sdk/audio/sound.s)，[时钟](../../sdk/audio/clock.s) 通过 vIRQ 推进事件。每两小节一个 `nohop` 段，段和指针表各自不跨页。画面暂停时仍调用 `midi_chain`，让最后一段接回开头。静音时停止播放并冻结音乐计数，避免重开时补播停掉的节拍。
+`midi_play` 启动 [SDK 音频驱动](../../sdk/audio/sound.s)，[时钟](../../sdk/audio/clock.s) 通过 vIRQ 推进事件。每小节一个 `nohop` 段，段和指针表各自不跨页。画面暂停时仍调用 `midi_chain`，让最后一段接回开头。静音时停止播放并冻结音乐计数，避免重开时补播停掉的节拍。
+
+主旋律的 `LIFT` 从目标音下方 85 音分滑入，`LONG` 和 `FALL` 的末尾加入 ±21 音分的颤音，逐步回到原音。开头约 0.5 秒、2.1 秒分别能听见第一处滑音和颤音。曲线在 [ornaments.py](ornaments.py) 中定义，构建期转换成 [WV 事件](../../docs/audio/music-format.md)。用 `node tests/harbor-replay.mjs --full` 核对两个循环的主旋律音高和首句曲线。
 
 ## 为什么这样画
 

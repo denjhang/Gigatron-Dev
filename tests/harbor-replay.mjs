@@ -97,7 +97,8 @@ function picture() {
     return frame;
 }
 
-const video = [], audio = [];
+const video = [], audio = [], lead = [];
+const leadKey = () => ram[0x1fc] + 128 * ram[0x1fd];
 let previous = picture();
 function run(count, buttons = 0, capture = false) {
     cpu.inReg = 255 ^ buttons;
@@ -106,6 +107,7 @@ function run(count, buttons = 0, capture = false) {
     for (let n = 0; n < count; n++) {
         const x = pier();
         scan(s);
+        if (lead.length < cruise) lead.push(leadKey());
         s.dx += ((pier() - x + 128) & 255) - 128;
         const frame = picture();
         if (!previous.equals(frame)) s.changed++;
@@ -142,6 +144,23 @@ const auto = run(cruise, 0, !!values.dump);
 console.log('GT1 SHA256', sha256(gt1), 'warmup frames', warmup);
 console.log('Cruise', auto, 'px/frame', auto.dx / cruise);
 if (values.dump) dump(values.dump);
+
+// The first F# scoops up to pitch; the following D oscillates on both sides.
+function checkGesture(note, cents) {
+    const keys = cents.map(c => Math.round(440 * 32768 / 7812.5 * 2 ** ((note - 69 + c / 100) / 12)));
+    const start = lead.indexOf(keys[1]);
+    assert(start >= 2, `Missing WV gesture on note ${note}`);
+    assert.deepEqual(keys.map((_, i) => lead[start - 2 + 2 * i]), keys);
+}
+checkGesture(78, [-85, -58, -34, -16, -6, 0]);
+checkGesture(74, [0, 12, 21, 10, -10, -21, -12, 0]);
+if (values.full) {
+    for (let i = 0; i < cruise; i++) {
+        scan();
+        assert.equal(leadKey(), lead[i], `Lead pitch changed on loop at frame ${i}`);
+    }
+    previous = picture();
+}
 
 // Measure after release to distinguish persistent direction and edge-triggered toggles.
 function tap(button, count = 48) {
