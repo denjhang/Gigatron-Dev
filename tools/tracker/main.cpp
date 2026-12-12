@@ -186,10 +186,54 @@ bool is_valid_music_file(const std::string& filename) {
 #define BUFFER_SIZE (BUFFER_SAMPLES * 2 * sizeof(int16_t)) // Stereo 16-bit samples
 #define GIGATRON_FRAME_RATE_INT 5998 // Approximate Gigatron frame rate * 100
 
-// Global variables for music playback state, mimicking sound.s _midi.q and _midi.p
-static unsigned int g_current_segment_idx = 0; // Index into segment_start_indices
-static unsigned int g_current_byte_offset_in_segment = 0; // Offset within current segment
-static int g_wait_frames_counter = 0; // Counter for D(x) command
+// ── 绝对帧事件时间轴 ────────────────────────────────────────────
+typedef struct {
+    unsigned long frame; // 触发的绝对 Gigatron 帧号
+    uint16_t      reg;   // 寄存器地址
+    uint8_t       val;   // 写入值
+} FrameEvent;
+
+typedef struct {
+    FrameEvent* events;
+    size_t      size;
+    size_t      capacity;
+    size_t      play_pos; // 下一个待触发事件的索引
+} EventTimeline;
+
+static void init_event_timeline(EventTimeline* tl) {
+    tl->events   = NULL;
+    tl->size     = 0;
+    tl->capacity = 0;
+    tl->play_pos = 0;
+}
+
+static void free_event_timeline(EventTimeline* tl) {
+    free(tl->events);
+    tl->events   = NULL;
+    tl->size     = 0;
+    tl->capacity = 0;
+    tl->play_pos = 0;
+}
+
+static void tl_add(EventTimeline* tl, unsigned long frame, uint16_t reg, uint8_t val) {
+    if (tl->size >= tl->capacity) {
+        size_t nc = (tl->capacity == 0) ? 4096 : tl->capacity * 2;
+        FrameEvent* nd = (FrameEvent*)realloc(tl->events, nc * sizeof(FrameEvent));
+        if (!nd) { fprintf(stderr, "OOM: EventTimeline\n"); exit(1); }
+        tl->events   = nd;
+        tl->capacity = nc;
+    }
+    tl->events[tl->size++] = (FrameEvent){frame, reg, val};
+}
+
+static EventTimeline g_timeline;
+// ─────────────────────────────────────────────────────────────────
+
+// 旧段式播放器状态（handle_music_event_segmented 仍在使用）
+static unsigned int g_current_segment_idx = 0;
+static unsigned int g_current_byte_offset_in_segment = 0;
+static int g_wait_frames_counter = 0;
+
 static bool g_log_enabled = false; // Control all debug logging
 static FILE* g_log_file = NULL; // Global file pointer for logging
 
@@ -570,6 +614,96 @@ void handle_music_event_segmented(GigatronState* gt_state, const ParsedMusicData
     }
 }
 
+// 从已解析的 ParsedMusicData 构建绝对帧事件时间轴
+// 调用方须先 free_event_timeline(&g_timeline) 再调用本函数
+static void build_event_timeline(const ParsedMusicData* music_data, EventTimeline* tl, uint8_t* out_channel_mask) {
+    init_event_timeline(tl);
+    uint8_t channelMask = 0;
+    unsigned long abs_frame = 0;
+
+    // 用局部游标遍历，不破坏原始解析数据
+    unsigned int seg_idx    = 0;
+    unsigned int byte_off   = 0;
+
+    auto next_byte = [&]() -> uint8_t {
+        if (seg_idx >= music_data->actual_segment_count) return 0;
+        size_t abs_idx = music_data->segment_start_indices.data[seg_idx] + byte_off;
+        if (abs_idx >= music_data->all_music_bytes.size) return 0;
+        uint8_t b = music_data->all_music_bytes.data[abs_idx];
+        byte_off++;
+        return b;
+    };
+
+    while (seg_idx < music_data->actual_segment_count) {
+        uint8_t cmd = next_byte();
+
+        if (cmd == 0) {
+            // 段结束，移动到下一段
+            seg_idx++;
+            byte_off = 0;
+            continue;
+        }
+
+        if (cmd < 0x80) {
+            // D(x): 等待 x 帧
+            abs_frame += cmd;
+        } else if (cmd >= 0x80 && cmd < 0x90) {
+            // X(c): 关闭通道
+            uint8_t ch = (cmd - 127) - 1;
+            uint16_t base = (uint16_t)(ch + 1) << 8;
+            tl_add(tl, abs_frame, base | adrFnumL, 0);
+            tl_add(tl, abs_frame, base | adrFnumH, 0);
+        } else if (cmd >= 0x90 && cmd < 0xA0) {
+            // N(c,n): 音符开
+            uint8_t ch   = (cmd - 143) - 1;
+            uint8_t note = next_byte();
+            uint16_t fnum = FNUM_TABLE[note] / 8;
+            uint16_t base = (uint16_t)(ch + 1) << 8;
+            tl_add(tl, abs_frame, base | adrFnumL, fnum & 0x7F);
+            tl_add(tl, abs_frame, base | adrFnumH, (fnum >> 7) & 0x7F);
+            channelMask |= (1 << ch);
+            tl_add(tl, abs_frame, 0x21, channelMask);
+        } else if (cmd >= 0xA0 && cmd < 0xB0) {
+            // M(c,n,v): 音符开 + wavA
+            uint8_t ch   = (cmd - 159) - 1;
+            uint8_t note = next_byte();
+            uint8_t wavA = next_byte();
+            uint16_t fnum = FNUM_TABLE[note] / 8;
+            uint16_t base = (uint16_t)(ch + 1) << 8;
+            tl_add(tl, abs_frame, base | adrFnumL, fnum & 0x7F);
+            tl_add(tl, abs_frame, base | adrFnumH, (fnum >> 7) & 0x7F);
+            tl_add(tl, abs_frame, base | adrWavA,  wavA);
+            channelMask |= (1 << ch);
+            tl_add(tl, abs_frame, 0x21, channelMask);
+        } else if (cmd >= 0xB0) {
+            // W(c,n,v,w): 音符开 + wavA + wavX
+            uint8_t ch   = (cmd - 175) - 1;
+            uint8_t note = next_byte();
+            uint8_t wavA = next_byte();
+            uint8_t wavX = next_byte();
+            uint16_t fnum = FNUM_TABLE[note] / 8;
+            uint16_t base = (uint16_t)(ch + 1) << 8;
+            tl_add(tl, abs_frame, base | adrFnumL, fnum & 0x7F);
+            tl_add(tl, abs_frame, base | adrFnumH, (fnum >> 7) & 0x7F);
+            tl_add(tl, abs_frame, base | adrWavA,  wavA);
+            tl_add(tl, abs_frame, base | adrWavX,  wavX);
+            channelMask |= (1 << ch);
+            tl_add(tl, abs_frame, 0x21, channelMask);
+        }
+    }
+
+    if (out_channel_mask) *out_channel_mask = channelMask;
+}
+
+// 将时间轴推进到 current_frame，触发所有到期事件
+static void advance_timeline(GigatronState* gt_state, EventTimeline* tl, unsigned long current_frame) {
+    while (tl->play_pos < tl->size && tl->events[tl->play_pos].frame <= current_frame) {
+        const FrameEvent* e = &tl->events[tl->play_pos];
+        gigatron_emu_write_register(gt_state, e->reg, e->val);
+        tl->play_pos++;
+    }
+}
+
 void BuildFonts(float dpi_scale)           // dpi_scale = 系统返回的 125%/150%/200%…
 {
     ImGuiIO& io = ImGui::GetIO();
@@ -747,7 +881,16 @@ int run_gui_mode(GigatronState* gt_state, audio_output_t* audio_output, ParsedMu
     char selected_file_path[512] = "";
     bool music_playing = false;
     unsigned int target_segment_count = 0; // Default to 0, meaning play all segments
-    double playback_speed = 1.0; // Default playback speed
+    float playback_speed = 1.0f; // Default playback speed
+    RATIO_CNTR music_event_rc; // Declare here, outside the main loop
+    bool rc_ratio_needs_update = true; // Flag to indicate if ratio needs update
+
+    // High-resolution timer state for audio pacing (persistent across frames)
+    LARGE_INTEGER perf_frequency;
+    QueryPerformanceFrequency(&perf_frequency);
+    LARGE_INTEGER last_perf_counter;
+    QueryPerformanceCounter(&last_perf_counter);
+    double samples_due = 0.0; // Accumulated fractional samples owed to the audio output
 
     // Initial file scan
     files_in_dir = get_music_files_in_directory(current_dir);
@@ -842,14 +985,23 @@ int run_gui_mode(GigatronState* gt_state, audio_output_t* audio_output, ParsedMu
         ImGui::Text("Selected File: %s", selected_file_path);
         
         // Playback controls
-        ImGui::SliderFloat("Playback Speed", (float*)&playback_speed, 0.1f, 4.0f, "%.1f");
+        if (ImGui::SliderFloat("Playback Speed", (float*)&playback_speed, 0.1f, 4.0f, "%.1f")) {
+            rc_ratio_needs_update = true; // Mark for update if slider value changes
+        }
         ImGui::InputScalar("Target Segments (0 for all)", ImGuiDataType_U32, &target_segment_count);
         
         if (ImGui::Button("Play Selected") && selected_file_idx != -1) {
             audio_output->close(); // Stop any current playback
             audio_output->init(SAMPLE_RATE); // Re-initialize audio output
+            free_event_timeline(&g_timeline);
+            free_parsed_music_data(parsed_music_data);
+            init_parsed_music_data(parsed_music_data);
             load_and_play_music(selected_file_path, gt_state, audio_output, parsed_music_data, target_segment_count);
+            build_event_timeline(parsed_music_data, &g_timeline, NULL);
+            current_gigatron_frame_count = 0;
             music_playing = true;
+            RC_RESET(&music_event_rc); // Reset counter value when new music starts
+            rc_ratio_needs_update = true; // Ensure ratio is set when music starts
         }
         ImGui::SameLine();
         if (ImGui::Button("Stop Playback")) {
@@ -857,6 +1009,7 @@ int run_gui_mode(GigatronState* gt_state, audio_output_t* audio_output, ParsedMu
             music_playing = false;
             free_parsed_music_data(parsed_music_data); // Clear music data
             init_parsed_music_data(parsed_music_data);
+            free_event_timeline(&g_timeline);
         }
         
         // Status display
@@ -870,53 +1023,67 @@ int run_gui_mode(GigatronState* gt_state, audio_output_t* audio_output, ParsedMu
         
         ImGui::End();
 
+        // Gigatron Registers Window
+        ImGui::Begin("Gigatron Registers");
+        ImGui::Text("Channel Registers:");
+        ImGui::Separator();
+
+        for (int i = 0; i < 4; ++i) {
+            ImGui::PushID(i); // Unique ID for each channel's widgets
+            ImGui::Text("Channel %d:", i);
+            ImGui::Text("  OSC: %u", gt_state->ch[i].osc);
+            ImGui::Text("  KEY: %u", gt_state->ch[i].key);
+            ImGui::Text("  WAVX: %u", gt_state->ch[i].wavX);
+            ImGui::Text("  WAVA: %u", gt_state->ch[i].wavA);
+            ImGui::Separator();
+            ImGui::PopID();
+        }
+        ImGui::End();
+
         // Music playback loop (if music is playing)
         if (music_playing) {
-            // Initialize high-resolution timer
-            LARGE_INTEGER frequency;
-            QueryPerformanceFrequency(&frequency);
-            LARGE_INTEGER last_perf_counter;
-            QueryPerformanceCounter(&last_perf_counter);
-
-            double target_seconds_per_buffer = (double)BUFFER_SAMPLES / SAMPLE_RATE / playback_speed;
-            (void)target_seconds_per_buffer; // Suppress unused variable warning
-
-            RATIO_CNTR music_event_rc;
-            RC_SET_RATIO(&music_event_rc, (unsigned int)(GIGATRON_FRAME_RATE_INT * playback_speed), SAMPLE_RATE * 100);
-            RC_RESET(&music_event_rc);
-
-            // Loop until all segments are processed OR target segment count is reached
-            // This loop runs within the GUI's main loop, so it should not block.
-            // Instead, it should process one buffer and then return control to the GUI.
-            // This means the music playback logic needs to be adapted to be non-blocking.
-            // For now, I'll keep the existing blocking structure, but this needs to be addressed.
-            // A better approach would be to have a separate audio thread or a timer-based update.
-
-            // For the current implementation, I'll just process one buffer per GUI frame
-            // and let the GUI loop handle the timing. This might lead to audio glitches
-            // if the GUI frame rate is not consistent or fast enough.
-            // A more robust solution would involve a separate audio callback or thread.
-
-            // Generate audio samples
-            gigatron_emu_update(gt_state, audio_buffer, BUFFER_SAMPLES);
-            audio_output->play((char*)audio_buffer, BUFFER_SIZE);
-            
-            RC_STEPS(&music_event_rc, BUFFER_SAMPLES);
-
-            while (RC_GET_VAL(&music_event_rc) >= 1) {
-                if (g_current_segment_idx < parsed_music_data->actual_segment_count || g_wait_frames_counter > 0) {
-                    handle_music_event_segmented(gt_state, parsed_music_data);
-                } else {
-                    // Music finished
-                    music_playing = false;
-                    audio_output->close();
-                    free_parsed_music_data(parsed_music_data);
-                    init_parsed_music_data(parsed_music_data);
-                    break;
-                }
-                RC_VAL_SUB(&music_event_rc, 1);
-                current_gigatron_frame_count++;
+            // Only update RC_SET_RATIO if playback_speed has changed or music just started
+            if (rc_ratio_needs_update) {
+                RC_SET_RATIO(&music_event_rc, (unsigned int)(GIGATRON_FRAME_RATE_INT * playback_speed), SAMPLE_RATE * 100);
+                rc_ratio_needs_update = false;
             }
+
+            // Calculate elapsed time since last frame and accumulate samples owed
+            LARGE_INTEGER current_perf_counter;
+            QueryPerformanceCounter(&current_perf_counter);
+            double elapsed_seconds = (double)(current_perf_counter.QuadPart - last_perf_counter.QuadPart) / (double)perf_frequency.QuadPart;
+            last_perf_counter = current_perf_counter;
+            samples_due += elapsed_seconds * SAMPLE_RATE;
+
+            // Push as many complete buffers as the elapsed time demands
+            while (samples_due >= BUFFER_SAMPLES) {
+                gigatron_emu_update(gt_state, audio_buffer, BUFFER_SAMPLES);
+                audio_output->play((char*)audio_buffer, BUFFER_SIZE);
+                samples_due -= BUFFER_SAMPLES;
+
+                RC_STEPS(&music_event_rc, BUFFER_SAMPLES);
+
+                while (RC_GET_VAL(&music_event_rc) >= 1) {
+                    RC_VAL_SUB(&music_event_rc, 1);
+                    current_gigatron_frame_count++;
+                    advance_timeline(gt_state, &g_timeline, current_gigatron_frame_count);
+                    // 检查是否播完
+                    if (g_timeline.play_pos >= g_timeline.size) {
+                        music_playing = false;
+                        samples_due = 0.0;
+                        audio_output->close();
+                        free_parsed_music_data(parsed_music_data);
+                        init_parsed_music_data(parsed_music_data);
+                        free_event_timeline(&g_timeline);
+                        goto music_done;
+                    }
+                }
+            }
+            music_done:;
+        } else {
+            // Keep timer in sync while not playing so first frame after play doesn't over-push
+            QueryPerformanceCounter(&last_perf_counter);
+            samples_due = 0.0;
         }
 
 
@@ -1063,7 +1230,9 @@ int main(int argc, char* argv[]) {
     // Music data handling
     if (music_file_path) {
         load_and_play_music(music_file_path, &gt_state, const_cast<audio_output_t*>(&audio_output_winmm), &parsed_music_data, target_segment_count);
- 
+        build_event_timeline(&parsed_music_data, &g_timeline, NULL);
+        current_gigatron_frame_count = 0;
+
         // Initialize high-resolution timer
         LARGE_INTEGER frequency;
         QueryPerformanceFrequency(&frequency);
@@ -1079,24 +1248,19 @@ int main(int argc, char* argv[]) {
         RC_SET_RATIO(&music_event_rc, (unsigned int)(GIGATRON_FRAME_RATE_INT * playback_speed), SAMPLE_RATE * 100);
         RC_RESET(&music_event_rc);
 
-        // Loop until all segments are processed OR target segment count is reached
-        while ((g_current_segment_idx < parsed_music_data.actual_segment_count || g_wait_frames_counter > 0) &&
-               (target_segment_count == 0 || g_current_segment_idx < target_segment_count)) {
-  
+        // Loop until all timeline events are processed
+        while (g_timeline.play_pos < g_timeline.size) {
+
             // Generate audio samples
             gigatron_emu_update(&gt_state, audio_buffer, BUFFER_SAMPLES);
             audio_output_winmm.play((char*)audio_buffer, BUFFER_SIZE);
-            
-            RC_STEPS(&music_event_rc, BUFFER_SAMPLES); // Advance music event counter by BUFFER_SAMPLES
 
-            // Process music events if a Gigatron frame has passed
+            RC_STEPS(&music_event_rc, BUFFER_SAMPLES);
+
             while (RC_GET_VAL(&music_event_rc) >= 1) {
-                // Only process music events if there are still segments to process
-                if (g_current_segment_idx < parsed_music_data.actual_segment_count || g_wait_frames_counter > 0) {
-                    handle_music_event_segmented(&gt_state, &parsed_music_data);
-                }
-                RC_VAL_SUB(&music_event_rc, 1); // Decrement for one Gigatron frame processed
-                current_gigatron_frame_count++; // Increment frame count for each Gigatron frame processed
+                RC_VAL_SUB(&music_event_rc, 1);
+                current_gigatron_frame_count++;
+                advance_timeline(&gt_state, &g_timeline, current_gigatron_frame_count);
             }
 
             // Pacing the main loop using high-resolution timer
@@ -1125,6 +1289,7 @@ int main(int argc, char* argv[]) {
     fprintf(g_log_file, "Music finished. Stopping emulator.\n");
     
     // Cleanup
+    free_event_timeline(&g_timeline);
     free_parsed_music_data(&parsed_music_data); // Free parsed music data
     audio_output_winmm.close();
     fprintf(g_log_file, "Gigatron Sound Emulator stopped.\n");
