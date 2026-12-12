@@ -6,9 +6,9 @@
 #include <map>
 #include <fstream> // Include fstream for file operations
 
-#include "midifile-master/include/MidiFile.h"
-#include "midifile-master/include/MidiEvent.h"
-#include "midifile-master/include/MidiMessage.h"
+#include "MidiFile.h"
+#include "MidiEvent.h"
+#include "MidiMessage.h"
 #include "ini_parser.h"
 
 // 转换 MIDI 音符索引到 Gigatron 引擎支持的范围 (12-105)

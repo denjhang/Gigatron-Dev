@@ -4,13 +4,11 @@ project(GigatronTracker CXX C)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_C_STANDARD 11)
 
-# ── MinGW64 根目录（可通过 -DMINGW64_ROOT=... 覆盖）─────────
-if(NOT DEFINED MINGW64_ROOT)
-    set(MINGW64_ROOT "/d/msys64/mingw64")
-endif()
-
-# ── 头文件路径 ───────────────────────────────────────────────
-set(IMGUI_DIR imgui-master-20251217)
+# SDL2 与 FreeType 必须和编译器使用同一套运行库。
+get_filename_component(MINGW_BIN "${CMAKE_CXX_COMPILER}" DIRECTORY)
+get_filename_component(MINGW_PREFIX "${MINGW_BIN}" DIRECTORY)
+set(MINGW64_ROOT "${MINGW_PREFIX}" CACHE PATH "MinGW or UCRT64 prefix")
+set(IMGUI_DIR ../../third_party/imgui)
 
 # ── 源文件 ──────────────────────────────────────────────────
 set(SOURCES
@@ -51,7 +49,6 @@ target_link_libraries(GigatronTracker PRIVATE
     mingw32
     SDL2main
     SDL2
-    glew32
     opengl32
     freetype
     winmm

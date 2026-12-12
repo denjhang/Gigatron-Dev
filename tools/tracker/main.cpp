@@ -174,8 +174,7 @@ bool is_valid_music_file(const std::string& filename) {
 #include <algorithm> // For std::sort
 // #include <filesystem> // For std::filesystem (C++17) - if available, otherwise use Windows API
 
-// OpenGL loader (GLEW) must be included before SDL_opengl.h
-#include "GL/glew.h"
+// ImGui's OpenGL3 backend loads its own extensions; the UI only uses OpenGL 1.1.
 #include "SDL.h"
 #include "SDL_opengl.h"
 
@@ -827,16 +826,6 @@ int run_gui_mode(GigatronState* gt_state, audio_output_t* audio_output, ParsedMu
         fprintf(g_log_file, "DEBUG: Detected DPI scale: %.2f (window: %dx%d, drawable: %dx%d)\n", dpi_scale, window_w, window_h, drawable_w, drawable_h);
     } else {
         fprintf(g_log_file, "WARNING: Could not get display DPI. Using default scale 1.0.\n");
-    }
-
-    // Initialize OpenGL loader (GLEW)
-    if (glewInit() != GLEW_OK)
-    {
-        fprintf(stderr, "Failed to initialize OpenGL loader!\n");
-        SDL_GL_DeleteContext(gl_context);
-        SDL_DestroyWindow(window);
-        SDL_Quit();
-        return 1;
     }
 
     // Setup Dear ImGui context
