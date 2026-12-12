@@ -1,0 +1,14 @@
+# Imported source snapshots are byte-preserving; scripts and docs use LF.
+* -text
+*.md text eol=lf
+*.py text eol=lf
+*.sh text eol=lf
+*.cmd text eol=crlf
+*.json text eol=lf
+*.patch -text
+*.png binary
+*.ico binary
+*.c diff=cpp
+*.cpp diff=cpp
+*.h diff=cpp
+*.s diff=python
