@@ -41,15 +41,38 @@ typedef struct {
 
 #define MAX_BULLETS 50     // 最大子弹数量
 static Bullet bullets[MAX_BULLETS];  // 子弹数组
-static byte last_shot_time_A = 0;    // A键上次发射时间
-static byte last_shot_time_B = 0;    // B键上次发射时间
-static byte shot_cooldown_A = 30;    // A键发射冷却时间
-static byte shot_cooldown_B = 30;    // B键发射冷却时间
-static byte rapid_fire_cooldown = 15; // 连发冷却时间（半秒减半）
+static int active_bullet_count = 0; // 活跃子弹计数
+
+/* 敌人结构体 */
+typedef struct {
+    Sprite sprite;          // 敌人精灵
+    int dx, dy;            // 敌人移动方向和速度
+    int active;            // 敌人是否活跃
+    int health;            // 敌人血量
+    int move_type;         // 移动类型：0=直线，1=随机曲线，2=追击玩家
+    int speed;             // 移动速度(1-3)
+    int curve_counter;     // 用于随机曲线移动的计数器
+    int distance_traveled;  // 敌人移动的距离
+    int original_color;    // 敌人原始颜色
+    int hit_timer;         // 被击中后的计时器
+} Enemy;
+
+#define MAX_ENEMIES 5       // 最大敌人数量
+static Enemy enemies[MAX_ENEMIES];  // 敌人数组
+static int active_enemy_count = 0;   // 活跃敌人计数
+static int enemy_spawn_timer = 0;    // 敌人生成计时器
+static int enemy_hit_count = 0;      // 敌人成功袭击玩家的次数
+
+/* 玩家生命值系统 */
+static int player_lives = 3;         // 玩家生命值
+static int player_colors[] = {0x3F, 0x0F, 0x03}; // 玩家颜色：白色、浅蓝、红色
+static int current_player_color_index = 0;       // 当前玩家颜色索引
 
 /* 精灵位置变量 */
 static Sprite playerSprite;
 static Sprite prevPlayerSprite;
+static int player_speed = 3; // 主角移动速度，初始为3
+static int player_kill_count = 0; // 玩家击杀敌人计数
 
 static byte frame_counter = 0; // 添加帧计数器
 static int scrollX = 0; // 水平滚动偏移量
@@ -115,12 +138,6 @@ static void screen_to_real_coords(Sprite *sprite)
 /* 恢复精灵位置的背景 - 使用blit恢复变化的区域，只恢复更改部分，使用真实坐标 */
 static void restore_sprite_background(Sprite *prev, Sprite *current, int use_simple_restore)
 {
-    // 如果精灵位置和尺寸都没有改变，则不需要恢复
-    if (prev->x == current->x && prev->y == current->y &&
-        prev->w == current->w && prev->h == current->h) {
-        return;
-    }
-
     // 如果指定使用简单恢复，或者精灵跨越显存边界，则使用简单恢复方法
     int prev_right = prev->x + prev->w;
     int current_right = current->x + current->w;
@@ -140,6 +157,12 @@ static void restore_sprite_background(Sprite *prev, Sprite *current, int use_sim
             // 恢复右半部分（从0开始）
             SYS_Blit(makew(8+prev->y, 0), makew(8+(prev->y%10), 0), makew(prev->h, right_width));
         }
+        return;
+    }
+    
+    // 如果精灵位置和尺寸都没有改变，则不需要恢复
+    if (prev->x == current->x && prev->y == current->y &&
+        prev->w == current->w && prev->h == current->h) {
         return;
     }
 
@@ -208,6 +231,226 @@ static void init_bullets()
         bullets[i].sprite.height_units = 1;
         bullets[i].sprite.color = 0x3F;  // 默认颜色，发射时会更新为方块颜色
     }
+    active_bullet_count = 0; // 初始化活跃子弹计数
+}
+
+/* 初始化敌人系统 */
+static void init_enemies()
+{
+    int i;
+    for (i = 0; i < MAX_ENEMIES; i++) {
+        enemies[i].active = 0;
+        enemies[i].sprite.w = 6;  // 敌人大小与方块相同
+        enemies[i].sprite.h = 6;
+        enemies[i].sprite.width_units = 1;
+        enemies[i].sprite.height_units = 1;
+    }
+    active_enemy_count = 0; // 初始化活跃敌人计数
+    enemy_spawn_timer = 0;  // 初始化敌人生成计时器
+}
+
+/* 生成新敌人 */
+static void spawn_enemy()
+{
+    int i;
+    
+    // 检查是否已达到最大敌人数量
+    if (active_enemy_count >= MAX_ENEMIES) {
+        return;
+    }
+    
+    // 找到一个未使用的敌人槽位
+    for (i = 0; i < MAX_ENEMIES; i++) {
+        if (!enemies[i].active) {
+            // 定义所有可能的敌人颜色，排除主角颜色
+            int available_colors[] = {0x3E, 0x3C, 0x3A, 0x38, 0x36}; // 黄色、橙色、绿色、青色、蓝色
+            int color_count = sizeof(available_colors) / sizeof(available_colors[0]);
+            int color_index;
+            int color_found = 0;
+            
+            // 尝试找到一个未被使用的颜色，且不能与主角颜色相同
+            for (color_index = 0; color_index < color_count; color_index++) {
+                int is_color_used = 0;
+                int j;
+                
+                // 检查是否与主角颜色相同
+                if (available_colors[color_index] == playerSprite.color) {
+                    continue;
+                }
+                
+                // 检查是否已被其他敌人使用
+                for (j = 0; j < MAX_ENEMIES; j++) {
+                    if (enemies[j].active && enemies[j].sprite.color == available_colors[color_index]) {
+                        is_color_used = 1;
+                        break;
+                    }
+                }
+                if (!is_color_used) {
+                    color_found = 1;
+                    break;
+                }
+            }
+            
+            // 如果找到了未使用的颜色，则使用它；否则，随机选择一个（但不能与主角相同）
+            if (color_found) {
+                enemies[i].sprite.color = available_colors[color_index];
+            } else {
+                // 随机选择一个颜色，但不能与主角相同
+                int valid_color_found = 0;
+                int attempts = 0;
+                while (!valid_color_found && attempts < 10) {
+                    int random_color = available_colors[rand() % color_count];
+                    if (random_color != playerSprite.color) {
+                        enemies[i].sprite.color = random_color;
+                        valid_color_found = 1;
+                    }
+                    attempts++;
+                }
+                // 如果10次尝试都失败，使用第一个不等于主角颜色的颜色
+                if (!valid_color_found) {
+                    for (color_index = 0; color_index < color_count; color_index++) {
+                        if (available_colors[color_index] != playerSprite.color) {
+                            enemies[i].sprite.color = available_colors[color_index];
+                            break;
+                        }
+                    }
+                }
+            }
+            
+            // 根据颜色设置血量
+            switch (enemies[i].sprite.color) {
+                case 0x3E: // 黄色
+                    enemies[i].health = 3;
+                    break;
+                case 0x3C: // 橙色
+                    enemies[i].health = 2;
+                    break;
+                default: // 绿色、青色、蓝色
+                    enemies[i].health = 1;
+                    break;
+            }
+            
+            // 保存原始颜色
+            enemies[i].original_color = enemies[i].sprite.color;
+            // 初始化被击中计时器
+            enemies[i].hit_timer = 0;
+            
+            // 随机选择移动类型（0=直线，1=随机曲线，2=追击玩家）
+            enemies[i].move_type = rand() % 3;
+            
+            // 根据敌人成功袭击次数设置最低速度
+            int min_speed = 1;
+            if (enemy_hit_count >= 5) {
+                min_speed = 3; // 被袭击5次后，最低速度为3
+            } else if (enemy_hit_count >= 3) {
+                min_speed = 2; // 被袭击3次后，最低速度为2
+            }
+            
+            // 设置移动速度（min_speed到5）
+            enemies[i].speed = (rand() % (6 - min_speed)) + min_speed;
+            
+            // 从屏幕边缘随机位置生成，避开四个角落的10x10区域
+            int edge = rand() % 4; // 0=上，1=右，2=下，3=左
+            switch (edge) {
+                case 0: // 上边缘
+                    // 避开左上角和右上角的10x10区域
+                    if (rand() % 2) {
+                        // 左半部分，避开左上角
+                        enemies[i].sprite.screen_x = 10 + rand() % (WIDTH/2 - 16);
+                    } else {
+                        // 右半部分，避开右上角
+                        enemies[i].sprite.screen_x = WIDTH/2 + rand() % (WIDTH/2 - 16);
+                    }
+                    enemies[i].sprite.screen_y = 0;
+                    break;
+                case 1: // 右边缘
+                    // 避开右上角和右下角的10x10区域
+                    if (rand() % 2) {
+                        // 上半部分，避开右上角
+                        enemies[i].sprite.screen_y = 10 + rand() % (HEIGHT/2 - 16);
+                    } else {
+                        // 下半部分，避开右下角
+                        enemies[i].sprite.screen_y = HEIGHT/2 + rand() % (HEIGHT/2 - 16);
+                    }
+                    enemies[i].sprite.screen_x = WIDTH - 6;
+                    break;
+                case 2: // 下边缘
+                    // 避开左下角和右下角的10x10区域
+                    if (rand() % 2) {
+                        // 左半部分，避开左下角
+                        enemies[i].sprite.screen_x = 10 + rand() % (WIDTH/2 - 16);
+                    } else {
+                        // 右半部分，避开右下角
+                        enemies[i].sprite.screen_x = WIDTH/2 + rand() % (WIDTH/2 - 16);
+                    }
+                    enemies[i].sprite.screen_y = HEIGHT - 6;
+                    break;
+                case 3: // 左边缘
+                    // 避开左上角和左下角的10x10区域
+                    if (rand() % 2) {
+                        // 上半部分，避开左上角
+                        enemies[i].sprite.screen_y = 10 + rand() % (HEIGHT/2 - 16);
+                    } else {
+                        // 下半部分，避开左下角
+                        enemies[i].sprite.screen_y = HEIGHT/2 + rand() % (HEIGHT/2 - 16);
+                    }
+                    enemies[i].sprite.screen_x = 0;
+                    break;
+            }
+            
+            // 设置初始移动方向（朝向屏幕中心或随机方向）
+            int center_x = WIDTH / 2;
+            int center_y = HEIGHT / 2;
+            int dx = center_x - enemies[i].sprite.screen_x;
+            int dy = center_y - enemies[i].sprite.screen_y;
+            
+            // 归一化方向向量并应用速度
+            int length = abs(dx) + abs(dy); // 简化的距离计算
+            if (length > 0) {
+                enemies[i].dx = (dx * enemies[i].speed) / length;
+                enemies[i].dy = (dy * enemies[i].speed) / length;
+            } else {
+                // 如果已经在中心，随机方向
+                enemies[i].dx = (rand() % 3 - 1) * enemies[i].speed;
+                enemies[i].dy = (rand() % 3 - 1) * enemies[i].speed;
+            }
+            
+            // 确保敌人刚生成时不会停留在边框附近10像素内，必须至少向屏幕内方向移动
+            int min_inward_speed = 1; // 至少向内移动的速度
+            
+            // 检查左边界
+            if (enemies[i].sprite.screen_x < 10 && enemies[i].dx <= 0) {
+                enemies[i].dx = min_inward_speed;
+            }
+            // 检查右边界
+            if (enemies[i].sprite.screen_x + enemies[i].sprite.w > WIDTH - 10 && enemies[i].dx >= 0) {
+                enemies[i].dx = -min_inward_speed;
+            }
+            // 检查上边界
+            if (enemies[i].sprite.screen_y < 10 && enemies[i].dy <= 0) {
+                enemies[i].dy = min_inward_speed;
+            }
+            // 检查下边界
+            if (enemies[i].sprite.screen_y + enemies[i].sprite.h > HEIGHT - 10 && enemies[i].dy >= 0) {
+                enemies[i].dy = -min_inward_speed;
+            }
+            
+            // 初始化曲线移动计数器
+            enemies[i].curve_counter = 0;
+            
+            // 初始化移动距离
+            enemies[i].distance_traveled = 0;
+            
+            // 转换为真实坐标
+            screen_to_real_coords(&enemies[i].sprite);
+            
+            // 激活敌人
+            enemies[i].active = 1;
+            active_enemy_count++;
+            
+            break;
+        }
+    }
 }
 
 /* 发射子弹 */
@@ -215,10 +458,15 @@ static void shoot_bullets(int direction)
 {
     int i;
     
+    // 检查活跃子弹数量是否已达到上限
+    if (active_bullet_count >= 4) {
+        return;
+    }
+
     // 根据方向发射子弹
     if (direction == 0) {  // A键：左右发射
-		sound_set_timer(1);
-		sound_on(1, 2000, 63, 1);
+  sound_set_timer(1);
+  sound_on(1, 2000, 63, 1);
         // 左侧子弹
         for (i = 0; i < MAX_BULLETS; i++) {
             if (!bullets[i].active) {
@@ -229,6 +477,7 @@ static void shoot_bullets(int direction)
                 bullets[i].dy = 0;
                 bullets[i].sprite.color = playerSprite.color;
                 screen_to_real_coords(&bullets[i].sprite);
+                active_bullet_count++; // 增加活跃子弹计数
                 break;
             }
         }
@@ -243,12 +492,13 @@ static void shoot_bullets(int direction)
                 bullets[i].dy = 0;
                 bullets[i].sprite.color = playerSprite.color;
                 screen_to_real_coords(&bullets[i].sprite);
+                active_bullet_count++; // 增加活跃子弹计数
                 break;
             }
         }
     } else if (direction == 1) {  // B键：上下发射
-		sound_set_timer(1);
-		sound_on(1, 2000, 63, 3);
+  sound_set_timer(1);
+  sound_on(1, 1900, 63, 3);
         // 上侧子弹
         for (i = 0; i < MAX_BULLETS; i++) {
             if (!bullets[i].active) {
@@ -259,6 +509,7 @@ static void shoot_bullets(int direction)
                 bullets[i].dy = -10;  // 每帧10像素
                 bullets[i].sprite.color = playerSprite.color;
                 screen_to_real_coords(&bullets[i].sprite);
+                active_bullet_count++; // 增加活跃子弹计数
                 break;
             }
         }
@@ -273,6 +524,7 @@ static void shoot_bullets(int direction)
                 bullets[i].dy = 10;   // 每帧10像素
                 bullets[i].sprite.color = playerSprite.color;
                 screen_to_real_coords(&bullets[i].sprite);
+                active_bullet_count++; // 增加活跃子弹计数
                 break;
             }
         }
@@ -302,6 +554,7 @@ static void update_bullets()
                 bullets[i].sprite.screen_y < 0 ||
                 bullets[i].sprite.screen_y + bullets[i].sprite.h > HEIGHT) {
                 bullets[i].active = 0;
+                active_bullet_count--; // 减少活跃子弹计数
                 // 恢复背景
                 restore_sprite_background(&prev_bullet, &bullets[i].sprite, 1);
             } else {
@@ -329,6 +582,257 @@ static void draw_bullets()
     }
 }
 
+/* 更新敌人位置 */
+static void update_enemies()
+{
+    int i;
+    for (i = 0; i < MAX_ENEMIES; i++) {
+        if (enemies[i].active) {
+            // 保存旧位置
+            Sprite prev_enemy = enemies[i].sprite;
+            
+            // 处理被击中计时器
+            if (enemies[i].hit_timer > 0) {
+                enemies[i].hit_timer--;
+                if (enemies[i].hit_timer == 0) {
+                    // 计时器结束，恢复原始颜色
+                    enemies[i].sprite.color = enemies[i].original_color;
+                }
+            }
+            
+            // 根据移动类型更新位置
+            switch (enemies[i].move_type) {
+                case 0: // 直线移动
+                    enemies[i].sprite.screen_x += enemies[i].dx;
+                    enemies[i].sprite.screen_y += enemies[i].dy;
+                    break;
+                    
+                case 1: // 随机曲线移动
+                    enemies[i].curve_counter++;
+                    // 每隔一段时间改变方向
+                    if (enemies[i].curve_counter % 20 == 0) {
+                        enemies[i].dx = (rand() % 3 - 1) * enemies[i].speed;
+                        enemies[i].dy = (rand() % 3 - 1) * enemies[i].speed;
+                    }
+                    enemies[i].sprite.screen_x += enemies[i].dx;
+                    enemies[i].sprite.screen_y += enemies[i].dy;
+                    break;
+                    
+                case 2: // 追击玩家
+                    {
+                        // 计算朝向玩家的方向
+                        int dx = playerSprite.screen_x - enemies[i].sprite.screen_x;
+                        int dy = playerSprite.screen_y - enemies[i].sprite.screen_y;
+                        
+                        // 归一化方向向量并应用速度
+                        int length = abs(dx) + abs(dy); // 简化的距离计算
+                        if (length > 0) {
+                            enemies[i].dx = (dx * enemies[i].speed) / length;
+                            enemies[i].dy = (dy * enemies[i].speed) / length;
+                        }
+                        
+                        enemies[i].sprite.screen_x += enemies[i].dx;
+                        enemies[i].sprite.screen_y += enemies[i].dy;
+                    }
+                    break;
+            }
+            
+            // 更新移动距离
+            enemies[i].distance_traveled += abs(enemies[i].dx) + abs(enemies[i].dy);
+            
+            // 转换为真实坐标（不受滚动影响）
+            enemies[i].sprite.x = enemies[i].sprite.screen_x;
+            enemies[i].sprite.y = enemies[i].sprite.screen_y;
+            
+            // 检查边界：敌人必须在屏幕内移动至少20像素才会离开屏幕
+            if (enemies[i].distance_traveled >= 20 && (
+                enemies[i].sprite.screen_x < 0 ||
+                enemies[i].sprite.screen_x + enemies[i].sprite.w > WIDTH ||
+                enemies[i].sprite.screen_y < 0 ||
+                enemies[i].sprite.screen_y + enemies[i].sprite.h > HEIGHT)) {
+                enemies[i].active = 0;
+                active_enemy_count--; // 减少活跃敌人计数
+                // 恢复背景
+                restore_sprite_background(&prev_enemy, &enemies[i].sprite, 1);
+            } else {
+                // 恢复旧位置的背景
+                restore_sprite_background(&prev_enemy, &enemies[i].sprite, 0);
+            }
+        }
+    }
+}
+
+/* 绘制所有活跃的敌人 */
+static void draw_enemies()
+{
+    int i;
+    for (i = 0; i < MAX_ENEMIES; i++) {
+        if (enemies[i].active) {
+            // 检查敌人是否在可见屏幕范围内
+            if (enemies[i].sprite.screen_x >= 0 &&
+                enemies[i].sprite.screen_x <= WIDTH - enemies[i].sprite.w &&
+                enemies[i].sprite.screen_y >= 0 &&
+                enemies[i].sprite.screen_y <= HEIGHT - enemies[i].sprite.h) {
+                
+                // 如果敌人被击中，使用被击中颜色，否则使用当前颜色（可能是原始颜色或被击中颜色）
+                if (enemies[i].hit_timer > 0) {
+                    // 绘制被击中颜色
+                    int original_color = enemies[i].sprite.color; // 保存当前颜色
+                    enemies[i].sprite.color = 0x0F; // 被击中颜色
+                    draw_sprite(&enemies[i].sprite);
+                    enemies[i].sprite.color = original_color; // 恢复原始颜色，以便下次更新
+                } else {
+                    draw_sprite(&enemies[i].sprite);
+                }
+            }
+        }
+    }
+}
+
+/* 检查子弹和敌人的碰撞 */
+static void check_bullet_enemy_collisions()
+{
+    int i, j;
+    
+    for (i = 0; i < MAX_BULLETS; i++) {
+        if (bullets[i].active) {
+            for (j = 0; j < MAX_ENEMIES; j++) {
+                if (enemies[j].active) {
+                    // 简单的矩形碰撞检测
+                    if (bullets[i].sprite.screen_x < enemies[j].sprite.screen_x + enemies[j].sprite.w &&
+                        bullets[i].sprite.screen_x + bullets[i].sprite.w > enemies[j].sprite.screen_x &&
+                        bullets[i].sprite.screen_y < enemies[j].sprite.screen_y + enemies[j].sprite.h &&
+                        bullets[i].sprite.screen_y + bullets[i].sprite.h > enemies[j].sprite.screen_y) {
+                        
+                        // 碰撞发生，减少敌人血量
+                        enemies[j].health--;
+                        
+                        // 销毁子弹
+                        bullets[i].active = 0;
+                        active_bullet_count--;
+                        
+                        // 设置敌人被击中状态
+                        enemies[j].hit_timer = 10; // 设置一个短暂的计时器，例如10帧
+                        enemies[j].sprite.color = 0x0F; // 改变为白色（或任何你想要的被击中颜色）
+                        
+                        // 如果敌人血量为0，销毁敌人并擦除
+                        if (enemies[j].health <= 0) {
+                            // 擦除敌人
+                            restore_sprite_background(&enemies[j].sprite, &enemies[j].sprite, 1);
+                            enemies[j].active = 0;
+                            active_enemy_count--;
+                            
+                            // 增加玩家击杀计数
+                            player_kill_count++;
+                            
+                            // 每击杀2个敌人，速度增加1，但不大于7
+                            if (player_kill_count % 2 == 0) {
+                                player_speed++;
+                                if (player_speed > 7) {
+                                    player_speed = 7;
+                                }
+                            }
+                        } else {
+                            // 即使敌人没有死亡，也要擦除当前位置
+                            restore_sprite_background(&enemies[j].sprite, &enemies[j].sprite, 1);
+                        }
+                        
+                        // 播放击中音效
+                        sound_set_timer(1);
+                        sound_on(1, 1500, 63, 0);
+                        
+                        break; // 一个子弹只能击中一个敌人
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* 检查玩家和敌人的碰撞 */
+static int check_player_enemy_collision()
+{
+    int i;
+    
+    for (i = 0; i < MAX_ENEMIES; i++) {
+        if (enemies[i].active) {
+            // 简单的矩形碰撞检测
+            if (playerSprite.screen_x < enemies[i].sprite.screen_x + enemies[i].sprite.w &&
+                playerSprite.screen_x + playerSprite.w > enemies[i].sprite.screen_x &&
+                playerSprite.screen_y < enemies[i].sprite.screen_y + enemies[i].sprite.h &&
+                playerSprite.screen_y + playerSprite.h > enemies[i].sprite.screen_y) {
+                
+                // 碰撞发生，玩家失去一条生命
+                player_lives--;
+                
+                // 增加敌人成功袭击次数
+                enemy_hit_count++;
+                
+                // 主角速度减小1，但不小于1
+                player_speed--;
+                if (player_speed < 1) {
+                    player_speed = 1;
+                }
+                
+                // 切换玩家颜色
+                current_player_color_index++;
+                if (current_player_color_index >= 3) {
+                    current_player_color_index = 0;
+                }
+                playerSprite.color = player_colors[current_player_color_index];
+                
+                // 播放受伤音效
+                sound_set_timer(1);
+                sound_on(1, 800, 63, 0);
+                
+                // 擦除并销毁碰撞的敌人
+                restore_sprite_background(&enemies[i].sprite, &enemies[i].sprite, 1);
+                enemies[i].active = 0;
+                active_enemy_count--;
+                
+                return 1; // 返回碰撞发生
+            }
+        }
+    }
+    
+    return 0; // 没有碰撞
+}
+
+/* 重置游戏 */
+static void reset_game()
+{
+    // 重置玩家位置和生命值
+    init_sprite(&playerSprite, WIDTH / 2 - 3, HEIGHT / 2 - 3, 6, 6, 0x3F);
+    player_lives = 3;
+    current_player_color_index = 0;
+    playerSprite.color = player_colors[current_player_color_index];
+    
+    // 重置玩家速度和击杀计数
+    player_speed = 3;
+    player_kill_count = 0;
+    
+    // 重置子弹系统
+    init_bullets();
+    
+    // 重置敌人系统
+    init_enemies();
+    
+    // 重置敌人成功袭击次数
+    enemy_hit_count = 0;
+    
+    // 重置滚动
+    scrollX = 0;
+    scrollDirection = 0;
+    *ShiftControl = 0;
+    
+    // 重绘背景
+    bg();
+    
+    // 播放重置音效
+    sound_set_timer(1);
+    sound_on(1, 1000, 63, 10);
+}
+
 /* 执行按键动作 - 恢复大小调整功能，使用相对屏幕坐标 */
 static int execute_key_action(Sprite *sprite)
 {
@@ -341,10 +845,20 @@ static int execute_key_action(Sprite *sprite)
 	
 	// 只有当帧计数器达到移动延迟时才处理移动
 	if (frame_counter % move_delay == 0) {
+		// A键发射左右子弹
+		if(!(buttonState & KEY_A)) {
+			shoot_bullets(0);  // 0表示左右发射
+		}
+		
+		// B键发射上下子弹 - 在滚动时禁止发射纵向子弹
+		if(!(buttonState & KEY_B) && scrollDirection == 0) {
+			shoot_bullets(1);  // 1表示上下发射
+		}
+
 		// 检查每个按键是否被按下
 		if(!(buttonState & KEY_LEFT)) {
 			if (sprite->screen_x > 10) {
-				sprite->screen_x -= 1;  // 更新屏幕相对位置
+				sprite->screen_x -= player_speed;  // 更新屏幕相对位置，使用player_speed
 				need_redraw = 1;
 			} else {
 				// 如果精灵在左边界，则向左滚动背景
@@ -355,7 +869,7 @@ static int execute_key_action(Sprite *sprite)
 		}
 		if(!(buttonState & KEY_RIGHT)) {
 			if (sprite->screen_x < 150 - sprite->w) {
-				sprite->screen_x += 1;  // 更新屏幕相对位置
+				sprite->screen_x += player_speed;  // 更新屏幕相对位置，使用player_speed
 				need_redraw = 1;
 			} else {
 				// 如果精灵在右边界，则向右滚动背景
@@ -366,13 +880,13 @@ static int execute_key_action(Sprite *sprite)
 		}
 		if(!(buttonState & KEY_UP)) {
 			if (sprite->screen_y > 10) {
-				sprite->screen_y -= 1;  // 更新屏幕相对位置
+				sprite->screen_y -= player_speed;  // 更新屏幕相对位置，使用player_speed
 				need_redraw = 1;
 			}
 		}
 		if(!(buttonState & KEY_DOWN)) {
 			if (sprite->screen_y < 110 - sprite->h) {
-				sprite->screen_y += 1;  // 更新屏幕相对位置
+				sprite->screen_y += player_speed;  // 更新屏幕相对位置，使用player_speed
 				need_redraw = 1;
 			}
 		}
@@ -383,36 +897,7 @@ static int execute_key_action(Sprite *sprite)
 		scrollDirection = 0;
 		need_redraw = 1;
 	}
-	
-	// A键发射左右子弹
-	if(!(buttonState & KEY_A)) {
-		if (frame_counter - last_shot_time_A >= shot_cooldown_A) {
-			shoot_bullets(0);  // 0表示左右发射
-			last_shot_time_A = frame_counter;
-		}
-	}
-	
-	// B键发射上下子弹
-	if(!(buttonState & KEY_B)) {
-		if (frame_counter - last_shot_time_B >= shot_cooldown_B) {
-			shoot_bullets(1);  // 1表示上下发射
-			last_shot_time_B = frame_counter;
-		}
-	}
 
-	// 如果A键被按下，则使用连发冷却时间，否则恢复默认冷却时间
-	if (!(buttonState & KEY_A)) {
-		shot_cooldown_A = rapid_fire_cooldown;
-	} else {
-		shot_cooldown_A = 30; // 恢复默认冷却时间
-	}
-
-	// 如果B键被按下，则使用连发冷却时间，否则恢复默认冷却时间
-	if (!(buttonState & KEY_B)) {
-		shot_cooldown_B = rapid_fire_cooldown;
-	} else {
-		shot_cooldown_B = 30; // 恢复默认冷却时间
-	}
 	
 	// 颜色调整 - 使用KEY_START键
 	if(!(buttonState & KEY_START)) {
@@ -449,6 +934,10 @@ int main()
 	
 	// 初始化子弹系统
 	init_bullets();
+	
+	// 初始化敌人系统
+	init_enemies();
+	
 	sound_reset(0);
 	SYS_SetMode(2);
 	bg();
@@ -470,6 +959,28 @@ int main()
 		
 		// 更新子弹位置
 		update_bullets();
+		
+		// 更新敌人位置
+		update_enemies();
+		
+		// 检查子弹和敌人的碰撞
+		check_bullet_enemy_collisions();
+		
+		// 检查玩家和敌人的碰撞
+		int collision = check_player_enemy_collision();
+		
+		// 如果玩家失去所有生命，重置游戏
+		if (player_lives <= 0) {
+			reset_game();
+			continue; // 跳过本帧的其余部分
+		}
+		
+		// 生成新敌人
+		enemy_spawn_timer++;
+		if (enemy_spawn_timer >= 60) { // 每60帧（约1秒）尝试生成一个敌人
+			enemy_spawn_timer = 0;
+			spawn_enemy();
+		}
 		
 		// 更新累加滚动量，固定速度为1
 		if (scrollDirection != 0) {
@@ -507,6 +1018,9 @@ int main()
 			
 			// 4. 绘制所有子弹
 			draw_bullets();
+			
+			// 5. 绘制所有敌人
+			draw_enemies();
 		} else {
 			// 不滚动或滚动时单向运动：采用blit_test164.c方案，使用精细恢复
 			// 1. 更新ShiftControl寄存器，实现硬件加速水平滚动
@@ -522,6 +1036,9 @@ int main()
 			
 			// 4. 绘制所有子弹
 			draw_bullets();
+			
+			// 5. 绘制所有敌人
+			draw_enemies();
 		}
 	}
 	
