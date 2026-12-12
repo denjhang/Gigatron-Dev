@@ -107,6 +107,13 @@ static int auto_scroll_target_distance = 0; // 自动滚动的目标距离
 static int auto_scroll_current_distance = 0; // 当前自动滚动的距离
 static int auto_scroll_direction = 0; // 自动滚动的方向
 
+// 演示模式相关变量
+static int demo_mode = 0; // 演示模式标志，0=关闭，1=开启
+static int demo_move_timer = 0; // 演示模式移动计时器
+static int demo_shoot_timer = 0; // 演示模式射击计时器
+static int demo_direction = 0; // 演示模式移动方向，0=上，1=右，2=下，3=左
+static int demo_target_enemy = -1; // 演示模式目标敌人索引
+
 void bg()
 {
 	int i, j;
@@ -930,6 +937,13 @@ static void reset_game()
     auto_scroll_current_distance = 0;
     auto_scroll_direction = 0;
     
+    // 重置演示模式相关变量
+    demo_mode = 0;
+    demo_move_timer = 0;
+    demo_shoot_timer = 0;
+    demo_direction = 0;
+    demo_target_enemy = -1;
+    
     // 重绘背景
     bg();
     
@@ -938,11 +952,159 @@ static void reset_game()
     sound_on(1, 1000, 63, 10);
 }
 
+/* 演示模式下的自动移动逻辑 */
+static void demo_auto_move(Sprite *sprite)
+{
+    // 简化移动延迟计算
+    int move_delay = (sprite->w + sprite->h) / 20;
+    if (move_delay < 1) move_delay = 1;
+    if (move_delay > 3) move_delay = 3;
+    
+    // 只有当帧计数器达到移动延迟时才处理移动
+    if (frame_counter % move_delay == 0) {
+        demo_move_timer++;
+        
+        // 每隔一段时间改变移动方向
+        if (demo_move_timer >= 30) { // 每30帧改变一次方向
+            demo_move_timer = 0;
+            demo_direction = (demo_direction + 1) % 4; // 循环方向：0=上，1=右，2=下，3=左
+        }
+        
+        // 根据当前方向移动
+        switch (demo_direction) {
+            case 0: // 上
+                if (sprite->screen_y > 10) {
+                    sprite->screen_y -= player_speed;
+                } else {
+                    demo_direction = 2; // 改为向下
+                }
+                break;
+            case 1: // 右
+                if (sprite->screen_x < 150 - sprite->w) {
+                    sprite->screen_x += player_speed;
+                } else {
+                    demo_direction = 3; // 改为向左
+                }
+                break;
+            case 2: // 下
+                if (sprite->screen_y < 110 - sprite->h) {
+                    sprite->screen_y += player_speed;
+                } else {
+                    demo_direction = 0; // 改为向上
+                }
+                break;
+            case 3: // 左
+                if (sprite->screen_x > 10) {
+                    sprite->screen_x -= player_speed;
+                } else {
+                    demo_direction = 1; // 改为向右
+                }
+                break;
+        }
+        
+        // 转换为真实坐标
+        screen_to_real_coords(sprite);
+    }
+}
+
+/* 演示模式下的自动攻击逻辑 */
+static void demo_auto_shoot()
+{
+    demo_shoot_timer++;
+    
+    // 每隔一段时间发射一次子弹
+    if (demo_shoot_timer >= 20) { // 每20帧发射一次
+        demo_shoot_timer = 0;
+        
+        // 随机选择发射方向
+        int shoot_direction = SYS_Random() % 2; // 0=左右，1=上下
+        shoot_bullets(shoot_direction);
+    }
+}
+
+/* 演示模式下的自动躲避逻辑 */
+static void demo_auto_dodge(Sprite *sprite)
+{
+    int i;
+    
+    // 寻找最近的敌人
+    int closest_enemy = -1;
+    int closest_distance = 9999;
+    
+    for (i = 0; i < MAX_ENEMIES; i++) {
+        if (enemies[i].active) {
+            // 计算与敌人的距离
+            int dx = abs(enemies[i].sprite.screen_x - sprite->screen_x);
+            int dy = abs(enemies[i].sprite.screen_y - sprite->screen_y);
+            int distance = dx + dy; // 简化的曼哈顿距离
+            
+            if (distance < closest_distance) {
+                closest_distance = distance;
+                closest_enemy = i;
+            }
+        }
+    }
+    
+    // 如果找到敌人且距离较近，则进行躲避
+    if (closest_enemy != -1 && closest_distance < 50) {
+        Enemy *enemy = &enemies[closest_enemy];
+        
+        // 计算远离敌人的方向
+        int dx = sprite->screen_x - enemy->sprite.screen_x;
+        int dy = sprite->screen_y - enemy->sprite.screen_y;
+        
+        // 根据距离调整移动方向
+        if (abs(dx) > abs(dy)) {
+            // 水平方向距离更大，优先水平躲避
+            if (dx > 0) {
+                demo_direction = 1; // 向右
+            } else {
+                demo_direction = 3; // 向左
+            }
+        } else {
+            // 垂直方向距离更大，优先垂直躲避
+            if (dy > 0) {
+                demo_direction = 2; // 向下
+            } else {
+                demo_direction = 0; // 向上
+            }
+        }
+    }
+}
+
 /* 执行按键动作 - 恢复大小调整功能，使用相对屏幕坐标 */
 static int execute_key_action(Sprite *sprite)
 {
 	int need_redraw = 0;
 	
+	// 处理Start键切换演示模式
+	static int prev_start_state = 1; // 初始为未按下状态
+	int current_start_state = (buttonState & KEY_START);
+	
+	// 检测Start键的按下（从按下到释放）
+	if (prev_start_state == 0 && current_start_state != 0) {
+		// Start键被按下，切换演示模式
+		demo_mode = !demo_mode;
+		if (demo_mode) {
+			// 进入演示模式，初始化相关变量
+			demo_move_timer = 0;
+			demo_shoot_timer = 0;
+			demo_direction = SYS_Random() % 4;
+			demo_target_enemy = -1;
+		}
+		need_redraw = 1;
+	}
+	prev_start_state = current_start_state;
+	
+	// 如果在演示模式下，执行自动移动、攻击和躲避
+	if (demo_mode) {
+		demo_auto_dodge(sprite);
+		demo_auto_move(sprite);
+		demo_auto_shoot();
+		return 1; // 演示模式下总是需要重绘
+	}
+	
+	// 非演示模式下的正常按键处理
 	// 简化移动延迟计算
 	int move_delay = (sprite->w + sprite->h) / 20;
 	if (move_delay < 1) move_delay = 1;
@@ -998,9 +1160,10 @@ static int execute_key_action(Sprite *sprite)
 	// }
 
 	
-	// 颜色调整 - 使用KEY_START键
-	if(!(buttonState & KEY_START)) {
-		// 改变颜色
+	// 颜色调整 - 使用KEY_START键，但在演示模式下禁用
+	// 注意：这里使用prev_start_state来检测按键释放，避免与上面的切换演示模式逻辑冲突
+	if(prev_start_state == 0 && current_start_state != 0 && !demo_mode) {
+		// Start键被释放且不在演示模式下，改变颜色
 		sprite->color = (sprite->color + 1) & 0x3F;
 		need_redraw = 1;
 	}
