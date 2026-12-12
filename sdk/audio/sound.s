@@ -229,7 +229,7 @@ def scope():
             LDI(0);DOKE('_midi.tmp');_BRA('.getcmd')
             # note on
             label('.ncmd')
-            SUBI(0x23) # Adjusted to include W(c,n,v,w) events (0xAF-0xB2)
+            SUBI(0x24) # Adjusted to include W(c,n,v,w) 
             if args.cpu >= 6:
                 JLT('.midi_note')
             else:
