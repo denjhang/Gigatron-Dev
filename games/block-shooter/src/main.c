@@ -113,6 +113,22 @@ static int demo_move_timer = 0; // 演示模式移动计时器
 static int demo_shoot_timer = 0; // 演示模式射击计时器
 static int demo_direction = 0; // 演示模式移动方向，0=上，1=右，2=下，3=左
 static int demo_target_enemy = -1; // 演示模式目标敌人索引
+static int demo_surrounded = 0; // 演示模式被包围状态，0=未被包围，1=被包围
+static int demo_surrounded_timer = 0; // 演示模式被包围状态计时器
+static int demo_aim_timer = 0; // 演示模式瞄准计时器
+static int demo_stable_direction_timer = 0; // 演示模式稳定方向计时器
+static int demo_last_direction = -1; // 演示模式上一次的方向
+static int demo_aimed_shot = 0; // 演示模式是否已瞄准
+static int demo_enemy_predict_x = 0; // 演示模式敌人预测X坐标
+static int demo_enemy_predict_y = 0; // 演示模式敌人预测Y坐标
+static int demo_rapid_fire_timer = 0; // 演示模式快速连发计时器
+static int demo_horizontal_target = -1; // 演示模式水平移动目标敌人索引
+
+// 新增斜线移动相关变量
+static int demo_diagonal_move = 0; // 演示模式是否使用斜线移动，0=否，1=是
+static int demo_dx = 0; // 演示模式X方向速度分量
+static int demo_dy = 0; // 演示模式Y方向速度分量
+static int demo_can_shoot_while_moving = 1; // 演示模式是否可以在移动时射击，0=否，1=是
 
 void bg()
 {
@@ -353,39 +369,43 @@ static void spawn_enemy()
             // 设置移动速度（min_speed到5）
             enemies[i].speed = (SYS_Random() % (6 - min_speed)) + min_speed;
             
-            // 从屏幕边缘随机位置生成，避开四个角落的10x10区域
+            // 从屏幕边缘随机位置生成，避开四个角落的20x20区域
             int edge = SYS_Random() % 4; // 0=上，1=右，2=下，3=左
             int spawn_x, spawn_y;
-            int corner_size = 20; // 角落区域大小
+            int corner_size = CORNER_SIZE; // 使用预定义的角落区域大小
 
             switch (edge) {
                 case 0: // 上边缘
                     do {
+                        // 确保不在左上角或右上角的20x20区域内
                         spawn_x = SYS_Random() % (WIDTH - enemies[i].sprite.w);
                         spawn_y = 1;
-                    } while ((spawn_x < corner_size && spawn_y < corner_size) ||
-                             (spawn_x + enemies[i].sprite.w > WIDTH - corner_size && spawn_y < corner_size));
+                    } while ((spawn_x < corner_size) || // 避开左上角
+                             (spawn_x + enemies[i].sprite.w > WIDTH - corner_size)); // 避开右上角
                     break;
                 case 1: // 右边缘
                     do {
+                        // 确保不在右上角或右下角的20x20区域内
                         spawn_x = WIDTH - enemies[i].sprite.w - 1;
                         spawn_y = SYS_Random() % (HEIGHT - enemies[i].sprite.h);
-                    } while ((spawn_x + enemies[i].sprite.w > corner_size && spawn_y < corner_size) ||
-                             (spawn_x + enemies[i].sprite.w > corner_size && spawn_y + enemies[i].sprite.h > HEIGHT - corner_size));
+                    } while ((spawn_y < corner_size) || // 避开右上角
+                             (spawn_y + enemies[i].sprite.h > HEIGHT - corner_size)); // 避开右下角
                     break;
                 case 2: // 下边缘
                     do {
+                        // 确保不在左下角或右下角的20x20区域内
                         spawn_x = SYS_Random() % (WIDTH - enemies[i].sprite.w);
                         spawn_y = HEIGHT - enemies[i].sprite.h - 1;
-                    } while ((spawn_x < corner_size && spawn_y + enemies[i].sprite.h > HEIGHT - corner_size) ||
-                             (spawn_x + enemies[i].sprite.w > WIDTH - corner_size && spawn_y + enemies[i].sprite.h > HEIGHT - corner_size));
+                    } while ((spawn_x < corner_size) || // 避开左下角
+                             (spawn_x + enemies[i].sprite.w > WIDTH - corner_size)); // 避开右下角
                     break;
                 case 3: // 左边缘
                     do {
+                        // 确保不在左上角或左下角的20x20区域内
                         spawn_x = 1;
                         spawn_y = SYS_Random() % (HEIGHT - enemies[i].sprite.h);
-                    } while ((spawn_x < corner_size && spawn_y < corner_size) ||
-                             (spawn_x < corner_size && spawn_y + enemies[i].sprite.h > HEIGHT - corner_size));
+                    } while ((spawn_y < corner_size) || // 避开左上角
+                             (spawn_y + enemies[i].sprite.h > HEIGHT - corner_size)); // 避开左下角
                     break;
             }
             
@@ -671,6 +691,101 @@ static void update_enemies()
                 enemies[i].world_y += enemies[i].dy;
             }
             
+            // 更新移动后的位置，检查是否进入角落区域
+            enemy_left = enemies[i].world_x;
+            enemy_right = enemies[i].world_x + enemies[i].sprite.w;
+            enemy_top = enemies[i].world_y;
+            enemy_bottom = enemies[i].world_y + enemies[i].sprite.h;
+            
+            // 检查是否进入角落区域，如果是则强制调整位置
+            int is_in_top_left_corner = (enemy_left < CORNER_SIZE && enemy_top < CORNER_SIZE);
+            int is_in_top_right_corner = (enemy_right > WIDTH - CORNER_SIZE && enemy_top < CORNER_SIZE);
+            int is_in_bottom_left_corner = (enemy_left < CORNER_SIZE && enemy_bottom > HEIGHT - CORNER_SIZE);
+            int is_in_bottom_right_corner = (enemy_right > WIDTH - CORNER_SIZE && enemy_bottom > HEIGHT - CORNER_SIZE);
+            
+            // 如果进入任何角落区域，强制调整位置
+            if (is_in_top_left_corner) {
+                // 左上角：强制向右或向下移动
+                if (enemy_left < CORNER_SIZE / 2 && enemy_top < CORNER_SIZE / 2) {
+                    // 在角落中心，随机选择一个方向
+                    if (SYS_Random() % 2 == 0) {
+                        enemies[i].world_x = CORNER_SIZE;
+                        enemies[i].dx = abs(enemies[i].dx); // 确保向右移动
+                    } else {
+                        enemies[i].world_y = CORNER_SIZE;
+                        enemies[i].dy = abs(enemies[i].dy); // 确保向下移动
+                    }
+                } else if (enemy_left < CORNER_SIZE) {
+                    // 主要在左侧，向右移动
+                    enemies[i].world_x = CORNER_SIZE;
+                    enemies[i].dx = abs(enemies[i].dx);
+                } else {
+                    // 主要在顶部，向下移动
+                    enemies[i].world_y = CORNER_SIZE;
+                    enemies[i].dy = abs(enemies[i].dy);
+                }
+            } else if (is_in_top_right_corner) {
+                // 右上角：强制向左或向下移动
+                if (enemy_right > WIDTH - CORNER_SIZE / 2 && enemy_top < CORNER_SIZE / 2) {
+                    // 在角落中心，随机选择一个方向
+                    if (SYS_Random() % 2 == 0) {
+                        enemies[i].world_x = WIDTH - CORNER_SIZE - enemies[i].sprite.w;
+                        enemies[i].dx = -abs(enemies[i].dx); // 确保向左移动
+                    } else {
+                        enemies[i].world_y = CORNER_SIZE;
+                        enemies[i].dy = abs(enemies[i].dy); // 确保向下移动
+                    }
+                } else if (enemy_right > WIDTH - CORNER_SIZE) {
+                    // 主要在右侧，向左移动
+                    enemies[i].world_x = WIDTH - CORNER_SIZE - enemies[i].sprite.w;
+                    enemies[i].dx = -abs(enemies[i].dx);
+                } else {
+                    // 主要在顶部，向下移动
+                    enemies[i].world_y = CORNER_SIZE;
+                    enemies[i].dy = abs(enemies[i].dy);
+                }
+            } else if (is_in_bottom_left_corner) {
+                // 左下角：强制向右或向上移动
+                if (enemy_left < CORNER_SIZE / 2 && enemy_bottom > HEIGHT - CORNER_SIZE / 2) {
+                    // 在角落中心，随机选择一个方向
+                    if (SYS_Random() % 2 == 0) {
+                        enemies[i].world_x = CORNER_SIZE;
+                        enemies[i].dx = abs(enemies[i].dx); // 确保向右移动
+                    } else {
+                        enemies[i].world_y = HEIGHT - CORNER_SIZE - enemies[i].sprite.h;
+                        enemies[i].dy = -abs(enemies[i].dy); // 确保向上移动
+                    }
+                } else if (enemy_left < CORNER_SIZE) {
+                    // 主要在左侧，向右移动
+                    enemies[i].world_x = CORNER_SIZE;
+                    enemies[i].dx = abs(enemies[i].dx);
+                } else {
+                    // 主要在底部，向上移动
+                    enemies[i].world_y = HEIGHT - CORNER_SIZE - enemies[i].sprite.h;
+                    enemies[i].dy = -abs(enemies[i].dy);
+                }
+            } else if (is_in_bottom_right_corner) {
+                // 右下角：强制向左或向上移动
+                if (enemy_right > WIDTH - CORNER_SIZE / 2 && enemy_bottom > HEIGHT - CORNER_SIZE / 2) {
+                    // 在角落中心，随机选择一个方向
+                    if (SYS_Random() % 2 == 0) {
+                        enemies[i].world_x = WIDTH - CORNER_SIZE - enemies[i].sprite.w;
+                        enemies[i].dx = -abs(enemies[i].dx); // 确保向左移动
+                    } else {
+                        enemies[i].world_y = HEIGHT - CORNER_SIZE - enemies[i].sprite.h;
+                        enemies[i].dy = -abs(enemies[i].dy); // 确保向上移动
+                    }
+                } else if (enemy_right > WIDTH - CORNER_SIZE) {
+                    // 主要在右侧，向左移动
+                    enemies[i].world_x = WIDTH - CORNER_SIZE - enemies[i].sprite.w;
+                    enemies[i].dx = -abs(enemies[i].dx);
+                } else {
+                    // 主要在底部，向上移动
+                    enemies[i].world_y = HEIGHT - CORNER_SIZE - enemies[i].sprite.h;
+                    enemies[i].dy = -abs(enemies[i].dy);
+                }
+            }
+            
             // 更新移动距离
             enemies[i].distance_traveled += abs(enemies[i].dx) + abs(enemies[i].dy);
 
@@ -943,6 +1058,22 @@ static void reset_game()
     demo_shoot_timer = 0;
     demo_direction = 0;
     demo_target_enemy = -1;
+    demo_surrounded = 0;
+    demo_surrounded_timer = 0;
+    demo_aim_timer = 0;
+    demo_stable_direction_timer = 0;
+    demo_last_direction = -1;
+    demo_aimed_shot = 0;
+    demo_enemy_predict_x = 0;
+    demo_enemy_predict_y = 0;
+    demo_rapid_fire_timer = 0;
+    demo_horizontal_target = -1;
+    
+    // 重置新增的斜线移动相关变量
+    demo_diagonal_move = 0;
+    demo_dx = 0;
+    demo_dy = 0;
+    demo_can_shoot_while_moving = 1;
     
     // 重绘背景
     bg();
@@ -963,43 +1094,189 @@ static void demo_auto_move(Sprite *sprite)
     // 只有当帧计数器达到移动延迟时才处理移动
     if (frame_counter % move_delay == 0) {
         demo_move_timer++;
+        demo_stable_direction_timer++;
         
-        // 每隔一段时间改变移动方向
-        if (demo_move_timer >= 30) { // 每30帧改变一次方向
-            demo_move_timer = 0;
-            demo_direction = (demo_direction + 1) % 4; // 循环方向：0=上，1=右，2=下，3=左
+        // 定义屏幕中心区域
+        int center_x = WIDTH / 2;
+        int center_y = HEIGHT / 2;
+        int center_range = 30; // 中心区域范围
+        
+        // 检查是否在中心区域内
+        int in_center_x = (abs(sprite->screen_x - center_x) < center_range);
+        int in_center_y = (abs(sprite->screen_y - center_y) < center_range);
+        int in_center = in_center_x && in_center_y;
+        
+        // 减少抖动：只有在必要时才改变方向
+        int should_change_direction = 0;
+        
+        // 如果正在瞄准，尽量保持稳定，并使用预判位置
+        if (demo_aimed_shot && demo_target_enemy != -1) {
+            // 瞄准时，根据敌人预判位置微调方向，减少大幅改变
+            Enemy *target = &enemies[demo_target_enemy];
+            
+            // 使用预判位置进行瞄准
+            int target_dx = demo_enemy_predict_x - sprite->screen_x;
+            int target_dy = demo_enemy_predict_y - sprite->screen_y;
+            
+            // 计算方向一致性，考虑预判位置
+            // 如果方向不匹配且已经稳定一段时间，调整方向以更好地瞄准预判位置
+            if (demo_stable_direction_timer > 15) {
+                // 启用斜线移动，直接计算朝向目标的向量
+                demo_diagonal_move = 1;
+                
+                // 计算朝向目标的单位向量
+                int length = abs(target_dx) + abs(target_dy);
+                if (length > 0) {
+                    // 计算速度分量，保持总速度约为player_speed
+                    if (abs(target_dx) > abs(target_dy)) {
+                        // 水平距离更大
+                        demo_dx = (target_dx > 0) ? player_speed : -player_speed;
+                        demo_dy = (target_dy * player_speed) / abs(target_dx);
+                    } else {
+                        // 垂直距离更大
+                        demo_dy = (target_dy > 0) ? player_speed : -player_speed;
+                        demo_dx = (target_dx * player_speed) / abs(target_dy);
+                    }
+                }
+                demo_stable_direction_timer = 0;
+            }
+        } else {
+            // 非瞄准状态，正常移动逻辑
+            int direction_change_interval = in_center ? 80 : 40; // 增加改变方向的间隔
+            
+            if (demo_move_timer >= direction_change_interval) {
+                demo_move_timer = 0;
+                should_change_direction = 1;
+            }
         }
         
-        // 根据当前方向移动
-        switch (demo_direction) {
-            case 0: // 上
-                if (sprite->screen_y > 10) {
-                    sprite->screen_y -= player_speed;
-                } else {
-                    demo_direction = 2; // 改为向下
+        if (should_change_direction) {
+            // 如果不在中心区域，倾向于向中心移动
+            if (!in_center) {
+                // 计算朝向中心的方向
+                int dx = center_x - sprite->screen_x;
+                int dy = center_y - sprite->screen_y;
+                
+                // 启用斜线移动，直接计算朝向中心的向量
+                demo_diagonal_move = 1;
+                
+                // 计算速度分量，保持总速度约为player_speed
+                int length = abs(dx) + abs(dy);
+                if (length > 0) {
+                    if (abs(dx) > abs(dy)) {
+                        // 水平距离更大
+                        demo_dx = (dx > 0) ? player_speed : -player_speed;
+                        demo_dy = (dy * player_speed) / abs(dx);
+                    } else {
+                        // 垂直距离更大
+                        demo_dy = (dy > 0) ? player_speed : -player_speed;
+                        demo_dx = (dx * player_speed) / abs(dy);
+                    }
                 }
-                break;
-            case 1: // 右
-                if (sprite->screen_x < 150 - sprite->w) {
-                    sprite->screen_x += player_speed;
-                } else {
-                    demo_direction = 3; // 改为向左
+            } else {
+                // 在中心区域内，减少随机改变方向的频率
+                if (SYS_Random() % 5 == 0) { // 20%概率改变方向，减少抖动
+                    // 随机选择一个方向，包括斜线
+                    demo_diagonal_move = (SYS_Random() % 3 == 0); // 33%概率使用斜线移动
+                    
+                    if (demo_diagonal_move) {
+                        // 随机斜线方向
+                        demo_dx = (SYS_Random() % 3 - 1) * player_speed; // -1, 0, 1
+                        demo_dy = (SYS_Random() % 3 - 1) * player_speed; // -1, 0, 1
+                        
+                        // 确保至少有一个方向不为0
+                        if (demo_dx == 0 && demo_dy == 0) {
+                            demo_dx = (SYS_Random() % 2 == 0) ? player_speed : -player_speed;
+                        }
+                    } else {
+                        // 传统四方向移动
+                        demo_direction = (demo_direction + 1) % 4; // 循环方向：0=上，1=右，2=下，3=左
+                        demo_dx = 0;
+                        demo_dy = 0;
+                    }
                 }
-                break;
-            case 2: // 下
-                if (sprite->screen_y < 110 - sprite->h) {
-                    sprite->screen_y += player_speed;
-                } else {
-                    demo_direction = 0; // 改为向上
-                }
-                break;
-            case 3: // 左
-                if (sprite->screen_x > 10) {
-                    sprite->screen_x -= player_speed;
-                } else {
-                    demo_direction = 1; // 改为向右
-                }
-                break;
+            }
+            
+            // 记录方向变化
+            if (demo_direction != demo_last_direction) {
+                demo_last_direction = demo_direction;
+                demo_stable_direction_timer = 0;
+            }
+        }
+        
+        // 根据当前方向移动，增加边界检测的平滑性
+        int next_x = sprite->screen_x;
+        int next_y = sprite->screen_y;
+        
+        if (demo_diagonal_move) {
+            // 斜线移动
+            next_x = sprite->screen_x + demo_dx;
+            next_y = sprite->screen_y + demo_dy;
+            
+            // 边界检测和反弹，确保不能进入距离边距10像素的区域
+            if (next_x < 10) {
+                next_x = 10; // 限制在边界
+                demo_dx = -demo_dx; // 反转X方向
+            }
+            if (next_x > 150 - sprite->w) {
+                next_x = 150 - sprite->w; // 限制在边界
+                demo_dx = -demo_dx; // 反转X方向
+            }
+            if (next_y < 10) {
+                next_y = 10; // 限制在边界
+                demo_dy = -demo_dy; // 反转Y方向
+            }
+            if (next_y > 110 - sprite->h) {
+                next_y = 110 - sprite->h; // 限制在边界
+                demo_dy = -demo_dy; // 反转Y方向
+            }
+        } else {
+            // 传统四方向移动
+            switch (demo_direction) {
+                case 0: // 上
+                    if (sprite->screen_y > 10) {
+                        next_y = sprite->screen_y - player_speed;
+                        // 确保不会越过边界
+                        if (next_y < 10) next_y = 10;
+                    } else {
+                        demo_direction = 2; // 改为向下
+                    }
+                    break;
+                case 1: // 右
+                    if (sprite->screen_x < 150 - sprite->w) {
+                        next_x = sprite->screen_x + player_speed;
+                        // 确保不会越过边界
+                        if (next_x > 150 - sprite->w) next_x = 150 - sprite->w;
+                    } else {
+                        demo_direction = 3; // 改为向左
+                    }
+                    break;
+                case 2: // 下
+                    if (sprite->screen_y < 110 - sprite->h) {
+                        next_y = sprite->screen_y + player_speed;
+                        // 确保不会越过边界
+                        if (next_y > 110 - sprite->h) next_y = 110 - sprite->h;
+                    } else {
+                        demo_direction = 0; // 改为向上
+                    }
+                    break;
+                case 3: // 左
+                    if (sprite->screen_x > 10) {
+                        next_x = sprite->screen_x - player_speed;
+                        // 确保不会越过边界
+                        if (next_x < 10) next_x = 10;
+                    } else {
+                        demo_direction = 1; // 改为向右
+                    }
+                    break;
+            }
+        }
+        
+        // 只有当新位置不会导致抖动时才更新
+        int position_change = abs(next_x - sprite->screen_x) + abs(next_y - sprite->screen_y);
+        if (position_change > 0) {
+            sprite->screen_x = next_x;
+            sprite->screen_y = next_y;
         }
         
         // 转换为真实坐标
@@ -1011,62 +1288,342 @@ static void demo_auto_move(Sprite *sprite)
 static void demo_auto_shoot()
 {
     demo_shoot_timer++;
+    demo_aim_timer++;
     
-    // 每隔一段时间发射一次子弹
-    if (demo_shoot_timer >= 20) { // 每20帧发射一次
-        demo_shoot_timer = 0;
+    // 根据是否被包围调整射击频率，但确保先瞄准再发射
+    // 允许在移动时射击，所以射击间隔可以更短
+    int shoot_interval = demo_surrounded ? 2 : 3; // 被包围时每2帧发射一次，否则每3帧
+    int aim_required_time = demo_surrounded ? 2 : 3; // 被包围时需要2帧瞄准，否则需要3帧
+    
+    // 寻找最佳目标敌人，增强预判能力
+    int best_enemy = -1;
+    int best_score = -9999;
+    int i;
+    
+    for (i = 0; i < MAX_ENEMIES; i++) {
+        if (enemies[i].active) {
+            // 计算与敌人的当前距离
+            int dx = enemies[i].sprite.screen_x - playerSprite.screen_x;
+            int dy = enemies[i].sprite.screen_y - playerSprite.screen_y;
+            int distance = abs(dx) + abs(dy); // 简化的曼哈顿距离
+            
+            // 预判敌人未来位置（基于敌人移动方向和速度）
+            int predict_frames = 5; // 预判5帧后的位置
+            int predict_x = enemies[i].sprite.screen_x + enemies[i].dx * predict_frames;
+            int predict_y = enemies[i].sprite.screen_y + enemies[i].dy * predict_frames;
+            
+            // 计算与预判位置的距离
+            int predict_dx = predict_x - playerSprite.screen_x;
+            int predict_dy = predict_y - playerSprite.screen_y;
+            int predict_distance = abs(predict_dx) + abs(predict_dy);
+            
+            // 保存预判位置供其他函数使用
+            if (i == demo_target_enemy) {
+                demo_enemy_predict_x = predict_x;
+                demo_enemy_predict_y = predict_y;
+            }
+            
+            // 计算得分：距离越近得分越高，血量少的敌人得分更高
+            // 同时考虑预判位置，如果预判位置更接近，得分更高
+            int score = 100 - distance;
+            score += (100 - predict_distance) / 2; // 预判位置的权重为当前距离的一半
+            
+            if (enemies[i].health == 1) score += 20; // 血量少的敌人优先级更高
+            if (distance < 40) score += 30; // 近距离敌人优先级更高
+            
+            // 如果敌人正在接近玩家，提高优先级
+            if (dx * enemies[i].dx + dy * enemies[i].dy < 0) { // 点积为负表示正在接近
+                score += 15;
+            }
+            
+            // 如果敌人移动类型是追击玩家，提高优先级
+            if (enemies[i].move_type == 2) {
+                score += 10;
+            }
+            
+            // 如果使用斜线移动，提高对移动目标的命中率
+            if (demo_diagonal_move) {
+                score += 5; // 斜线移动时给予额外得分
+            }
+            
+            if (score > best_score) {
+                best_score = score;
+                best_enemy = i;
+            }
+        }
+    }
+    
+    // 更新目标敌人
+    if (best_enemy != -1) {
+        demo_target_enemy = best_enemy;
+    }
+    
+    // 瞄准逻辑：需要稳定瞄准一段时间才能射击，确保不发射空枪
+    // 允许在移动时射击，所以瞄准时间可以更短
+    if (demo_target_enemy != -1 && demo_can_shoot_while_moving) {
+        Enemy *target = &enemies[demo_target_enemy];
         
-        // 随机选择发射方向
-        int shoot_direction = SYS_Random() % 2; // 0=左右，1=上下
-        shoot_bullets(shoot_direction);
+        // 使用预判位置进行瞄准
+        int target_x = demo_enemy_predict_x;
+        int target_y = demo_enemy_predict_y;
+        
+        int dx = abs(target_x - playerSprite.screen_x);
+        int dy = abs(target_y - playerSprite.screen_y);
+        int distance = dx + dy;
+        
+        // 只有在80像素范围内才考虑射击
+        if (distance < 80) {
+            // 检查是否已经瞄准足够长时间
+            if (demo_aim_timer >= aim_required_time) {
+                // 瞄准完成，可以射击
+                if (demo_shoot_timer >= shoot_interval) {
+                    demo_shoot_timer = 0;
+                    demo_aim_timer = 0; // 重置瞄准计时器
+                    demo_aimed_shot = 1; // 标记为瞄准射击
+                    
+                    // 根据敌人预判位置选择最优发射方向
+                    int shoot_direction;
+                    int enemy_dx = target_x - playerSprite.screen_x;
+                    int enemy_dy = target_y - playerSprite.screen_y;
+                    
+                    // 更精确的方向判断，考虑子弹飞行时间和斜线移动
+                    if (abs(enemy_dx) > abs(enemy_dy)) {
+                        // 水平距离更大，选择左右发射
+                        shoot_direction = 0;
+                    } else {
+                        // 垂直距离更大，选择上下发射
+                        shoot_direction = 1;
+                    }
+                    
+                    shoot_bullets(shoot_direction);
+                    
+                    // 如果被包围且子弹未满，额外发射一轮子弹
+                    if (demo_surrounded && active_bullet_count < MAX_BULLETS - 2) {
+                        demo_shoot_timer = -1; // 设置为-1，实现快速连发
+                    }
+                }
+            }
+        } else {
+            // 目标太远，重置瞄准
+            demo_aim_timer = 0;
+            demo_aimed_shot = 0;
+        }
+    } else {
+        // 没有目标或不允许移动时射击，重置瞄准
+        demo_aim_timer = 0;
+        demo_aimed_shot = 0;
+        
+        // 没有敌人时，不发射空枪，完全取消随机射击
+        // 这样可以确保AI不会发射空枪打空气
     }
 }
 
-/* 演示模式下的自动躲避逻辑 */
+/* 检测是否被包围 */
+static int check_if_surrounded(Sprite *sprite)
+{
+    int nearby_enemies = 0;
+    int i;
+    
+    // 检查四周40像素范围内是否有敌人
+    for (i = 0; i < MAX_ENEMIES; i++) {
+        if (enemies[i].active) {
+            int dx = abs(enemies[i].sprite.screen_x - sprite->screen_x);
+            int dy = abs(enemies[i].sprite.screen_y - sprite->screen_y);
+            int distance = dx + dy; // 简化的曼哈顿距离
+            
+            if (distance < 40) { // 40像素范围内
+                nearby_enemies++;
+            }
+        }
+    }
+    
+    // 如果周围有3个或更多敌人，认为被包围
+    return (nearby_enemies >= 3);
+}
+
+/* 演示模式下的自动躲避和主动攻击逻辑 */
 static void demo_auto_dodge(Sprite *sprite)
 {
     int i;
     
-    // 寻找最近的敌人
+    // 检测是否被包围
+    int currently_surrounded = check_if_surrounded(sprite);
+    
+    // 更新被包围状态
+    if (currently_surrounded && !demo_surrounded) {
+        // 刚刚被包围
+        demo_surrounded = 1;
+        demo_surrounded_timer = 0;
+    } else if (!currently_surrounded && demo_surrounded) {
+        // 刚刚脱离包围
+        demo_surrounded = 0;
+        demo_surrounded_timer = 0;
+    }
+    
+    // 如果被包围，增加计时器
+    if (demo_surrounded) {
+        demo_surrounded_timer++;
+    }
+    
+    // 寻找最近的敌人，考虑预判位置
     int closest_enemy = -1;
     int closest_distance = 9999;
     
     for (i = 0; i < MAX_ENEMIES; i++) {
         if (enemies[i].active) {
-            // 计算与敌人的距离
+            // 计算与敌人的当前距离
             int dx = abs(enemies[i].sprite.screen_x - sprite->screen_x);
             int dy = abs(enemies[i].sprite.screen_y - sprite->screen_y);
             int distance = dx + dy; // 简化的曼哈顿距离
             
-            if (distance < closest_distance) {
-                closest_distance = distance;
+            // 预判敌人未来位置（基于敌人移动方向和速度）
+            int predict_frames = 5; // 预判5帧后的位置
+            int predict_x = enemies[i].sprite.screen_x + enemies[i].dx * predict_frames;
+            int predict_y = enemies[i].sprite.screen_y + enemies[i].dy * predict_frames;
+            
+            // 计算与预判位置的距离
+            int predict_dx = abs(predict_x - sprite->screen_x);
+            int predict_dy = abs(predict_y - sprite->screen_y);
+            int predict_distance = predict_dx + predict_dy;
+            
+            // 使用当前距离和预判距离的加权平均值作为最终距离
+            int final_distance = (distance * 2 + predict_distance) / 3;
+            
+            if (final_distance < closest_distance) {
+                closest_distance = final_distance;
                 closest_enemy = i;
             }
         }
     }
     
-    // 如果找到敌人且距离较近，则进行躲避
-    if (closest_enemy != -1 && closest_distance < 50) {
-        Enemy *enemy = &enemies[closest_enemy];
+    // 增强AI决策：根据是否被包围采取不同策略
+    if (demo_surrounded) {
+        // 被包围时，主动突围而不是躲避，使用斜线移动
+        demo_surrounded_timer++;
+        demo_diagonal_move = 1; // 被包围时启用斜线移动
         
-        // 计算远离敌人的方向
-        int dx = sprite->screen_x - enemy->sprite.screen_x;
-        int dy = sprite->screen_y - enemy->sprite.screen_y;
+        // 计算所有敌人的合力方向，然后朝相反方向移动
+        int total_dx = 0;
+        int total_dy = 0;
         
-        // 根据距离调整移动方向
-        if (abs(dx) > abs(dy)) {
-            // 水平方向距离更大，优先水平躲避
-            if (dx > 0) {
-                demo_direction = 1; // 向右
-            } else {
-                demo_direction = 3; // 向左
+        for (i = 0; i < MAX_ENEMIES; i++) {
+            if (enemies[i].active) {
+                // 使用预判位置进行方向判断
+                int predict_frames = 5;
+                int predict_x = enemies[i].sprite.screen_x + enemies[i].dx * predict_frames;
+                int predict_y = enemies[i].sprite.screen_y + enemies[i].dy * predict_frames;
+                
+                int dx = predict_x - sprite->screen_x;
+                int dy = predict_y - sprite->screen_y;
+                
+                // 累加所有敌人的方向向量
+                total_dx += dx;
+                total_dy += dy;
+            }
+        }
+        
+        // 计算逃离方向（敌人方向的相反方向）
+        if (total_dx != 0 || total_dy != 0) {
+            // 归一化并设置速度
+            int length = abs(total_dx) + abs(total_dy);
+            if (length > 0) {
+                if (abs(total_dx) > abs(total_dy)) {
+                    // 水平方向为主
+                    demo_dx = (total_dx > 0) ? -player_speed : player_speed;
+                    demo_dy = (-total_dy * player_speed) / abs(total_dx);
+                } else {
+                    // 垂直方向为主
+                    demo_dy = (total_dy > 0) ? -player_speed : player_speed;
+                    demo_dx = (-total_dx * player_speed) / abs(total_dy);
+                }
             }
         } else {
-            // 垂直方向距离更大，优先垂直躲避
-            if (dy > 0) {
-                demo_direction = 2; // 向下
+            // 如果没有明显的敌人方向，随机选择一个斜线方向
+            demo_dx = (SYS_Random() % 3 - 1) * player_speed;
+            demo_dy = (SYS_Random() % 3 - 1) * player_speed;
+            
+            // 确保至少有一个方向不为0
+            if (demo_dx == 0 && demo_dy == 0) {
+                demo_dx = (SYS_Random() % 2 == 0) ? player_speed : -player_speed;
+            }
+        }
+        
+        // 如果被包围超过一段时间，尝试随机方向突围
+        if (demo_surrounded_timer > 30) {
+            demo_dx = (SYS_Random() % 3 - 1) * player_speed;
+            demo_dy = (SYS_Random() % 3 - 1) * player_speed;
+            
+            // 确保至少有一个方向不为0
+            if (demo_dx == 0 && demo_dy == 0) {
+                demo_dx = (SYS_Random() % 2 == 0) ? player_speed : -player_speed;
+            }
+            
+            demo_surrounded_timer = 0; // 重置计时器
+        }
+    } else if (closest_enemy != -1) {
+        // 未被包围时的正常策略
+        Enemy *enemy = &enemies[closest_enemy];
+        
+        // 使用预判位置进行决策
+        int predict_frames = 5;
+        int predict_x = enemy->sprite.screen_x + enemy->dx * predict_frames;
+        int predict_y = enemy->sprite.screen_y + enemy->dy * predict_frames;
+        
+        // 计算与敌人的相对位置（使用预判位置）
+        int dx = predict_x - sprite->screen_x;
+        int dy = predict_y - sprite->screen_y;
+        
+        if (closest_distance < 30) {
+            // 非常接近，优先躲避，使用斜线移动
+            demo_diagonal_move = 1;
+            
+            // 计算远离敌人的方向
+            if (abs(dx) > abs(dy)) {
+                // 水平方向距离更大，优先水平躲避
+                demo_dx = (dx > 0) ? -player_speed : player_speed;
+                demo_dy = (-dy * player_speed) / abs(dx);
             } else {
-                demo_direction = 0; // 向上
+                // 垂直方向距离更大，优先垂直躲避
+                demo_dy = (dy > 0) ? -player_speed : player_speed;
+                demo_dx = (-dx * player_speed) / abs(dy);
+            }
+        } else if (closest_distance < 60) {
+            // 中等距离，根据敌人血量和移动类型决定攻击或躲避
+            if (enemy->health > 1 || enemy->move_type == 2) {
+                // 敌人血量多或者是追击型，倾向于躲避，使用斜线移动
+                demo_diagonal_move = 1;
+                
+                if (abs(dx) > abs(dy)) {
+                    demo_dx = (dx > 0) ? -player_speed : player_speed;
+                    demo_dy = (-dy * player_speed) / abs(dx);
+                } else {
+                    demo_dy = (dy > 0) ? -player_speed : player_speed;
+                    demo_dx = (-dx * player_speed) / abs(dy);
+                }
+            } else {
+                // 敌人血量少且不是追击型，倾向于主动攻击，使用斜线移动
+                demo_diagonal_move = 1;
+                
+                if (abs(dx) > abs(dy)) {
+                    demo_dx = (dx > 0) ? player_speed : -player_speed;
+                    demo_dy = (dy * player_speed) / abs(dx);
+                } else {
+                    demo_dy = (dy > 0) ? player_speed : -player_speed;
+                    demo_dx = (dx * player_speed) / abs(dy);
+                }
+            }
+        } else {
+            // 距离较远时不改变方向，保持当前移动策略
+            // 如果当前不是斜线移动，有概率切换到斜线移动
+            if (!demo_diagonal_move && SYS_Random() % 10 == 0) {
+                demo_diagonal_move = 1;
+                demo_dx = (SYS_Random() % 3 - 1) * player_speed;
+                demo_dy = (SYS_Random() % 3 - 1) * player_speed;
+                
+                // 确保至少有一个方向不为0
+                if (demo_dx == 0 && demo_dy == 0) {
+                    demo_dx = (SYS_Random() % 2 == 0) ? player_speed : -player_speed;
+                }
             }
         }
     }
@@ -1110,22 +1667,25 @@ static int execute_key_action(Sprite *sprite)
 	if (move_delay < 1) move_delay = 1;
 	if (move_delay > 3) move_delay = 3;
 	
+	// A键发射左右子弹 - 每帧都可以发射
+	if(!(buttonState & KEY_A)) {
+		shoot_bullets(0);  // 0表示左右发射
+	}
+	
+	// B键发射上下子弹 - 在滚动时禁止发射纵向子弹，每帧都可以发射
+	if(!(buttonState & KEY_B) && scrollDirection == 0) {
+		shoot_bullets(1);  // 1表示上下发射
+	}
+	
 	// 只有当帧计数器达到移动延迟时才处理移动
 	if (frame_counter % move_delay == 0) {
-		// A键发射左右子弹
-		if(!(buttonState & KEY_A)) {
-			shoot_bullets(0);  // 0表示左右发射
-		}
-		
-		// B键发射上下子弹 - 在滚动时禁止发射纵向子弹
-		if(!(buttonState & KEY_B) && scrollDirection == 0) {
-			shoot_bullets(1);  // 1表示上下发射
-		}
 
 		// 检查每个按键是否被按下
 		if(!(buttonState & KEY_LEFT)) {
 			if (sprite->screen_x > 10) {
 				sprite->screen_x -= player_speed;  // 更新屏幕相对位置，使用player_speed
+				// 确保不会越过边界
+				if (sprite->screen_x < 10) sprite->screen_x = 10;
 				need_redraw = 1;
 			} else {
 				// 玩家不再控制滚动
@@ -1134,6 +1694,8 @@ static int execute_key_action(Sprite *sprite)
 		if(!(buttonState & KEY_RIGHT)) {
 			if (sprite->screen_x < 150 - sprite->w) {
 				sprite->screen_x += player_speed;  // 更新屏幕相对位置，使用player_speed
+				// 确保不会越过边界
+				if (sprite->screen_x > 150 - sprite->w) sprite->screen_x = 150 - sprite->w;
 				need_redraw = 1;
 			} else {
 				// 玩家不再控制滚动
@@ -1142,12 +1704,16 @@ static int execute_key_action(Sprite *sprite)
 		if(!(buttonState & KEY_UP)) {
 			if (sprite->screen_y > 10) {
 				sprite->screen_y -= player_speed;  // 更新屏幕相对位置，使用player_speed
+				// 确保不会越过边界
+				if (sprite->screen_y < 10) sprite->screen_y = 10;
 				need_redraw = 1;
 			}
 		}
 		if(!(buttonState & KEY_DOWN)) {
 			if (sprite->screen_y < 110 - sprite->h) {
 				sprite->screen_y += player_speed;  // 更新屏幕相对位置，使用player_speed
+				// 确保不会越过边界
+				if (sprite->screen_y > 110 - sprite->h) sprite->screen_y = 110 - sprite->h;
 				need_redraw = 1;
 			}
 		}
