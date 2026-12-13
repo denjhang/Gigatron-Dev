@@ -65,3 +65,9 @@ node tests/harbor-replay.mjs --full --dump build/harbor-full
 ## 早期 Electron 试验
 
 `zip/gigatron-128k-runjs-混乱/` 和 `zip/gigatron-128k-runjs6/electron-main.js` 证明曾尝试 Electron；后一份用 `BrowserWindow` 加载 `html/index_128k.html`。但保留下来的后期轻量版是 Neutralino.js 6.3.0（`.neu` + 系统 WebView）。`@electron/asar` 也可作为打包工具依赖，不能仅凭它判断运行时。旧实验只做索引，不将其依赖树放入主线。
+
+## 旧音乐引擎曲库
+
+在项目根目录运行 `python -I emulator/runjs/import_music.py "X:/旧工程/bin/music"`，再刷新程序库。脚本从 music_gt1 目录和同级的 music_128k.gt1 复制到本地 build，文件名中的空格改成短横线。遇到同名同内容会跳过，同名不同内容会停止。
+
+搜索“旧引擎”“巴赫”“Bach”、BWV 编号或原文件名。按文件名归类，版本和波形变体分开列出，文件数不等于曲目数。

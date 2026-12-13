@@ -168,7 +168,7 @@ $(function() {
 
     let blinkenLights = new BlinkenLights(cpu);
 
-    const isMusic = name => /^(?:pt3|pator)(?:-[0-9]+)?[.]gt1$/i.test(name);
+    const isMusic = name => /^(?:(?:pt3|pator)(?:-[0-9]+)?|music[\w.-]*|bwv[\w.-]+)[.]gt1$/i.test(name);
     const audio = new Audio(cpu, audiobits, isMusic(gt1));
 
     let gamepad = new Gamepad(cpu, {
@@ -226,6 +226,7 @@ $(function() {
         watch = false;
         highlight(null);
         programName = file.name;
+        audio.music = isMusic(file.name);
         document.title = `${file.name} · Gigatron 128K`;
         gamepad.stop();
         spi.stop();

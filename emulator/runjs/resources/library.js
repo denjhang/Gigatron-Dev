@@ -6,7 +6,7 @@ export function attachLibrary(current, load) {
     const files = document.getElementById('gt-files');
     const status = document.getElementById('gt-status');
     const refresh = document.getElementById('gt-refresh');
-    const groups = ['Pator', 'MmcM', '其他程序'];
+    const groups = ['Pator', 'MmcM', '旧引擎 · 128K 合集', '旧引擎 · 巴赫 Bach', '旧引擎 · 其他音乐', '其他程序'];
     let entries = [];
     let active = current;
 
@@ -29,7 +29,7 @@ export function attachLibrary(current, load) {
                 row.setAttribute('aria-current', String(item.name === active));
                 row.title = [item.name, ...item.tracks].join('\n');
                 const label = document.createElement('span');
-                label.textContent = item.name;
+                label.textContent = item.display;
                 const size = document.createElement('small');
                 size.textContent = item.tracks.length ? `${item.tracks.length} 首` : `${(item.bytes / 1024).toFixed(1)} K`;
                 row.append(label, size);
@@ -78,10 +78,18 @@ export function attachLibrary(current, load) {
             const data = await response.json();
             entries = data.map(f => {
                 const album = /^(pator|pt3)(?:-(\d+))?\.gt1$/i.exec(f.name);
-                const group = album ? groups[album[1].toLowerCase() === 'pator' ? 0 : 1] : groups[2];
-                return {...f, group, volume: Number(album?.[2] || 1),
-                    search: [group, f.name, ...f.tracks].join(' ').toLowerCase()};
-            }).sort((a, b) => a.volume - b.volume || a.name.localeCompare(b.name));
+                const title = f.name.replace(/\.gt1$/i, '').replace(/^music-/i, '')
+                    .replace(/_/g, ' ').replace(/^bvwv/i, 'bwv').replace(/^(?=84[67]f|883f)/i, 'bwv')
+                    .replace(/^bwv/i, 'BWV ');
+                const bach = /^(?:BWV |Variation\d|Quodlibet|Aria da)/i.test(title);
+                const group = album ? groups[album[1].toLowerCase() === 'pator' ? 0 : 1] :
+                    /^music_128k\.gt1$/i.test(f.name) ? groups[2] :
+                    bach ? groups[3] : /^music/i.test(f.name) ? groups[4] : groups[5];
+                const display = group === groups[2] ? 'music_128k.gt1' :
+                    group === groups[3] || group === groups[4] ? title : f.name;
+                return {...f, display, group, volume: Number(album?.[2] || 1),
+                    search: [group, display, f.name, ...f.tracks].join(' ').toLowerCase()};
+            }).sort((a, b) => a.volume - b.volume || a.display.localeCompare(b.display, 'en', {numeric: true}));
             panel.hidden = false;
             document.body.classList.add('with-library');
             render();
