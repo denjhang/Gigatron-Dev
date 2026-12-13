@@ -344,6 +344,38 @@ $(function() {
         gamepad.stop();
     }
 
+    const restart = document.getElementById('audio-restart');
+    const status = document.getElementById('audio-status');
+    let audioError = '', attempts = 0, activated = false;
+    function showAudio() {
+        const ctx = audio.context;
+        const live = ctx.state === 'running';
+        restart.textContent = live ? '重启音频' : '启用声音';
+        const level = audio.peak ? Math.round(20 * Math.log10(audio.peak)) + ' dBFS' : '静音';
+        status.textContent = audioError || (live ?
+            `${audio.rate} Hz · ${audio.mute ? '已静音' : level} · 缓冲 ${Math.max(0, Math.round((audio.tailTime - ctx.currentTime) * 1000))} ms` :
+            `${ctx.state} · ${activated ? '等待音频设备' : '请手动点击启用声音'}`);
+    }
+    async function resumeAudio(event) {
+        const reset = event.target === restart && event.type === 'click';
+        if (!reset && (event.target === restart || audio.context.state === 'running')) return;
+        if (!gt1) vga.ctx.putImageData(vga.imageData, 0, 0);
+        const id = ++attempts;
+        activated = !!navigator.userActivation?.isActive;
+        audioError = '';
+        try {
+            if (reset) await audio.restart();
+            else await audio.context.resume();
+        } catch (error) {
+            if (id === attempts) audioError = error.message;
+        }
+        showAudio();
+    }
+    document.addEventListener('click', resumeAudio, true);
+    document.addEventListener('keydown', resumeAudio, true);
+    setInterval(showAudio, 500);
+    showAudio();
+
     /** start the simulation loop */
     function startRunLoop() {
         gamepad.start();
@@ -377,11 +409,6 @@ $(function() {
             vga.ctx.textBaseline = 'middle';
             vga.ctx.font = '4em sans-serif';
             if (!gt1) vga.ctx.fillText('Click to start', 320, 240);
-            $(document).on('click', (event) => {
-                if (!gt1) vga.ctx.putImageData(vga.imageData, 0, 0);
-                audio.context.resume();
-                $(document).off('click');
-            });
         }
     }
 

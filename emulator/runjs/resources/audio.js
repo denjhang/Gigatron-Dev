@@ -12,6 +12,7 @@ export class Audio {
         this.cpu = cpu;
         let context = this.context = new AudioContext();
 
+        this.peak = 0;
         this.mute = false;
         this.volume = 0.33;
         this.cycle = 0;
@@ -48,6 +49,22 @@ export class Audio {
         this.sampleIndex = 0;
     }
 
+    // Keep the same object for the monitor and CPU loop. A new device can
+    // have a different sample rate, so recreate the entire buffer pool.
+    restart() {
+        const previous = this.context;
+        const next = new Audio(this.cpu, this.audiobits, this.music);
+        next.volume = this.volume;
+        next.mute = this.mute;
+        Object.assign(this, next);
+        if (previous.state !== 'closed') previous.close().catch(console.warn);
+        const source = this.context.createBufferSource();
+        source.buffer = this.context.createBuffer(1, 1, this.rate);
+        source.connect(this.context.destination);
+        source.start(0);
+        return this.context.resume();
+    }
+
     /** drain completed head buffers */
     drain() {
         let currentTime = this.context.currentTime;
@@ -74,6 +91,16 @@ export class Audio {
     elapsed(wallTime, runSilent) {
         const deviceTime = this.drain();
         const running = this.context.state === 'running';
+        // The context clock can already be well into its first 200 ms
+        // when the renderer first observes it running. Anchor an empty
+        // queue here, but leave scheduled sources alone on a short resume.
+        if (running && !this.running && !this.scheduled) {
+            this.headTime = this.tailTime = deviceTime +
+                (this.music ? 10 : 4) * this.buffers[0].duration;
+            this.headBufferIndex = this.tailBufferIndex;
+            this.sampleIndex = 0;
+            this.bias = this.cpu.outx / 128;
+        }
         const now = running || !runSilent ? deviceTime : wallTime;
         const delta = this.lastTime === null || running !== this.running ? 0 : now - this.lastTime;
         this.lastTime = now;
@@ -113,7 +140,9 @@ export class Audio {
             this.headBufferIndex = tailBufferIndex;
             scheduled = 0;
         }
+        this.peak = 0;
         if (!this.mute) {
+            for (const value of this.channelData) this.peak = Math.max(this.peak, Math.abs(value));
             let source = context.createBufferSource();
             source.buffer = buffer;
             source.connect(context.destination);

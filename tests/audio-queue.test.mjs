@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 class FakeContext {
     currentTime = 0;
     starts = [];
+    async close() { this.state = 'closed'; }
+    async resume() { this.state = 'running'; }
     createBuffer(channels, length, rate) {
         const data = new Float32Array(length);
         return {duration: length / rate, getChannelData: () => data};
@@ -124,4 +126,53 @@ test('a full queue drops only the excess samples, not the next buffer', () => {
     buffer(a);
     assert.equal(a.droppedSamples, 6);
     assert.equal(a.context.starts.length, 9);
+});
+
+test('late first device callback still has the full music lead', () => {
+    const a = new Audio({hz: 44100, outx: 128}, 8, true);
+    a.elapsed(0, true);
+    a.context.state = 'running';
+    a.context.currentTime = .18;
+    assert.equal(a.elapsed(3, true), 0);
+    a.context.currentTime += .02;
+    a.elapsed(3.02, true);
+    buffer(a);
+    assert(Math.abs(a.tailTime - a.context.currentTime - .2) < 1e-9);
+    assert.equal(a.underruns, 0);
+});
+
+test('resuming with queued audio preserves its timeline', () => {
+    const a = output();
+    a.context.state = 'running';
+    a.elapsed(0, true);
+    buffer(a);
+    a.context.state = 'suspended';
+    a.elapsed(1, true);
+    a.context.state = 'running';
+    a.elapsed(2, true);
+    buffer(a);
+    assert.deepEqual(a.context.starts, [.08, .1]);
+});
+
+test('restart replaces a suspended device without resetting the running GT1', async () => {
+    const cpu = {hz: 44100, outx: 128};
+    const a = new Audio(cpu, 8, true);
+    const previous = a.context;
+    previous.state = 'suspended';
+    a.volume = .5;
+    buffer(a);
+    a.tick();
+    await a.restart();
+    assert.equal(previous.state, 'closed');
+    assert.equal(a.context.state, 'running');
+    assert.equal(a.cpu, cpu);
+    assert.equal(a.volume, .5);
+    assert.equal(a.music, true);
+    assert.equal(a.sampleIndex, 0);
+    assert.equal(a.scheduled, 0);
+    a.elapsed(10, true);
+    cpu.outx = 192;
+    buffer(a);
+    assert(a.peak > .2);
+    assert.deepEqual(a.context.starts, [0, .2]);
 });
