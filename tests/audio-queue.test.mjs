@@ -49,6 +49,50 @@ test('an interrupted context rebases the next buffer and counts the gap once', (
     assert.equal(a.droppedSamples, 0);
 });
 
+test('GT1 starts silently, then tracks a slower or faster audio device without skipping samples', () => {
+    for (const rate of [44100, 48000]) {
+        FakeContext.prototype.sampleRate = rate;
+        const a = new Audio({hz: rate, outx: 128}, 8);
+        delete FakeContext.prototype.sampleRate;
+        assert.equal(a.elapsed(300, true), 0);
+        assert(Math.abs(a.elapsed(300.01, true) - .01) < 1e-10);
+        a.context.state = 'running';
+        assert.equal(a.elapsed(300.02, true), 0);
+        let samples = 0;
+        for (let i = 1; i <= 2000; i++) {
+            a.context.currentTime = i * .01;
+            samples += Math.round(rate * a.elapsed(300.02 + i * (rate === 48000 ? .011 : .009), true));
+            while (samples > 0) { a.tick(); samples--; }
+        }
+        assert.equal(a.context.starts.length, 1000);
+        assert.equal(a.underruns, 0);
+        assert.equal(a.droppedSamples, 0);
+        assert(Math.abs(a.tailTime - a.context.currentTime - .08) < 1e-9);
+        a.context.state = 'suspended';
+        assert.equal(a.elapsed(330, true), 0);
+        assert(Math.abs(a.elapsed(330.02, true) - .02) < 1e-10);
+    }
+});
+
+test('music keeps up through repeated 150 ms renderer gaps without a burst or dropped samples', () => {
+    const a = new Audio({hz: 44100, outx: 128}, 8, true);
+    a.context.state = 'running';
+    a.elapsed(0, true);
+    for (let block = 0; block < 12; ++block) {
+        for (const delay of [.15, ...Array(25).fill(.01)]) {
+            a.context.currentTime += delay;
+            const seconds = a.elapsed(a.context.currentTime, true);
+            assert(seconds <= .04);
+            for (let i = Math.round(44100 * seconds); i > 0; --i) a.tick();
+        }
+    }
+    assert.equal(a.context.starts.length, 240);
+    assert.equal(a.underruns, 0);
+    assert.equal(a.droppedSamples, 0);
+    assert(Math.abs(a.maxInterval - .15) < 1e-9);
+    assert(Math.abs(a.tailTime - a.context.currentTime - .2) < 1e-9);
+});
+
 test('a full queue drops only the excess samples, not the next buffer', () => {
     const a = output();
     for (let i = 0; i < 8; i++) buffer(a);

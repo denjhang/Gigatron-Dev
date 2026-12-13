@@ -18,6 +18,12 @@ python -I emulator/runjs/serve.py tide-harbor.gt1
 - 带 `gt1` 的链接无需点击即可启动视频；浏览器若阻止声音，点击页面启用。仍可选择文件或拖放，手动加载 GT1 / ROM 后停止监听。重新打开带 `watch=1` 的链接恢复监听。
 - 服务只监听 `127.0.0.1`，端口可用 `--port` 选择，Ctrl+C 结束。不修改原版桌面包。用 Python 启动服务后，打开打印出的链接即可，无需安装 npm 包。
 
+## 左侧 GT1 程序库
+
+用 `serve.py` 启动或重启开发服务后，左栏列出 `build/` 顶层的 GT1。按 Pator、MmcM 和其他程序分组。可搜索文件名、作者分组和卷内曲名；Enter 加载首个匹配的 **GT1 文件**，Esc 退出搜索。切换文件复用模拟器和音量设置，重启当前项只需再点一次。曲名匹配帮助定位分卷，不会在模拟器内自动跳曲。右上角刷新按钮只更新目录；新编译的播放器把曲名索引写在指纹匹配的 `.gt1.map.json` 里。缺失映射不影响按文件名加载。没有本地目录接口时不显示侧栏，保留原拖放功能。
+
+视频按 16 个物理行分带，合并边界相同的相邻脏区，静止画面继续统计刷新但不上传整帧。音频启用后由设备时钟驱动，采样率跟随输出设备。PT3 / Pator 播放页使用较大缓冲，以小批次追赶短暂的调度延迟。它会增加一些听感延迟，遇到数秒的主线程停顿仍可能欠载。监视器中的「最长间隔」是两次仿真调度观察到的音频时钟最大间隔，并不是曲谱 tick 长度。
+
 ## 运行监视器
 
 运行 `python -I scripts/build.py game` 或 `harbor` 后，GT1 旁会生成 `.gt1.map.json`。开发服务直接读取，**不要求改 ROM 或给 GT1 插桩**。文件按 GLCC 的 `--fragments` 建立，地址范围左闭右开。GT1 与映射文件 SHA-256 不匹配时，不标注函数名；缺文件也可运行。原桌面发布包不包含这个面板。
@@ -32,7 +38,7 @@ python -I emulator/runjs/serve.py tide-harbor.gt1
 ### 无浏览器回归（本机 Node 24）
 
 ```sh
-node --test tests/profile.test.mjs
+node --test tests/*.test.mjs
 node tests/harbor-replay.mjs
 node tests/harbor-replay.mjs --full --dump build/harbor-full
 ```

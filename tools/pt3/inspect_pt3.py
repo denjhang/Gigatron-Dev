@@ -19,6 +19,18 @@ ASM = (
     26, 25, 23, 22, 21, 20, 18, 17, 16, 15, 14, 13,
 )
 
+# PT3 table 3, zxtune TABLE_PROTRACKER3_4_REAL.
+REAL = tuple(int(x, 16) for x in '''
+    CDA C22 B73 ACF A33 9A1 917 894 819 7A4 737 6CF
+    66D 611 5BA 567 51A 4D0 48B 44A 40C 3D2 39B 367
+    337 308 2DD 2B4 28D 268 246 225 206 1E9 1CE 1B4
+    19B 184 16E 15A 146 134 123 112 103  F5  E7  DA
+     CE  C2  B7  AD  A3  9A  91  89  82  7A  73  6D
+     67  61  5C  56  52  4D  49  45  41  3D  3A  36
+     33  31  2E  2B  29  27  24  22  20  1F  1D  1B
+     1A  18  17  16  14  13  12  11  10   F   E   D
+'''.split())
+
 
 @dataclass
 class Cell:
@@ -34,6 +46,7 @@ class Cell:
 @dataclass
 class Song:
     version: int
+    table: int
     speed: int
     loop: int
     positions: tuple
@@ -76,7 +89,7 @@ def _stream(data, start, end, samples, ornaments):
         pending = []
         while True:
             if cmd < 0x10:
-                _check(cmd in (1, 2, 8, 9), f'unsupported effect {cmd} at {offset - 1}')
+                _check(cmd in (1, 2, 3, 4, 5, 8, 9), f'unsupported effect {cmd} at {offset - 1}')
                 _check(len(pending) < 4, 'more than four effects in one cell')
                 pending.append(cmd)
             elif cmd < 0x20 or 0xb2 <= cmd <= 0xbf or cmd >= 0xf0:
@@ -119,11 +132,21 @@ def _stream(data, start, end, samples, ornaments):
         # portamento distance is redundant: the target is the cell's note.
         for fx in reversed(pending):
             delay = take()
-            _check(delay, f'zero speed/delay for effect {fx}')
+            if fx in (8, 9):
+                _check(delay, f'zero speed/delay for effect {fx}')
             if fx == 2:
-                _check(cell.note is not None and cell.note >= 0, 'missing portamento target')
-                take(2)
-            step = 0 if fx == 9 else take(2, signed=True)
+                distance = take(2)
+                # A hold with no encoded distance can target the current
+                # sounding note. Its presence is checked on the order walk.
+                _check(cell.note != -1 and (cell.note is not None or not distance),
+                       'missing portamento target')
+            if fx in (3, 4):
+                _check(delay < (64 if fx == 3 else 128), 'instrument offset out of range')
+            if fx == 5:
+                step = take()  # on/off durations; zero stops the countdown
+                _check(delay or not step, 'gate with no on duration')
+            else:
+                step = take(2, signed=True) if fx in (1, 2, 8) else 0
             cell.effects.append((fx, delay, step))
         _check(len(rows) + gap <= 128, f'overlong stream at {start}')
         rows.append(cell)
@@ -141,7 +164,8 @@ def validate(data: bytes) -> Song:
         _check(data.startswith(b'ProTracker 3.') and data[13] in b'567', 'unsupported PT3 version')
         version = data[13] - 48
     mode, table, speed, count, loop, base = unpack_from('<5BH', data, 98)
-    _check(mode == 32 and table == 2, 'expected single-chip PT3, ASM table 2')
+    _check(mode == 32 and not data.endswith(b'02TS') and table in (2, 3),
+           'expected single-chip PT3, ASM or REAL table')
     _check(speed and loop < count, 'invalid speed, length or loop')
     _check(base == 202 + count and base < len(data) and data[base - 1] == 255, 'bad positions boundary')
     order = data[201:base - 1]
@@ -158,9 +182,13 @@ def validate(data: bytes) -> Song:
         _check(first <= offset <= boundary - 2, f'invalid instrument offset {offset}')
         loop_at, size = data[offset:offset + 2]
         width = 4 if i < 32 else 1
-        _check(loop_at < size <= 64 and offset + 2 + size * width == boundary,
+        end = offset + 2 + size * width
+        # Some exporters append one silent, uncounted line to samples.
+        # Keep it out of the loop and reject all other gaps and overlaps.
+        padded = i < 32 and end + 4 == boundary and data[end:boundary] == b'\x01\x90\0\0'
+        _check(loop_at < size <= (64 if i < 32 else 128) and (end == boundary or padded),
                f'invalid instrument loop/size at {offset}')
-        payload = data[offset + 2:boundary]
+        payload = data[offset + 2:end]
         if i < 32:
             samples[i] = (loop_at, tuple(iter_unpack('<BBh', payload)))
         else:
@@ -178,23 +206,21 @@ def validate(data: bytes) -> Song:
         a, b, c = (streams[p] for p in triple)
         _check(len(a) == len(b) == len(c), f'inconsistent column lengths in pattern {n}')
         patterns[n] = tuple(zip(a, b, c))
-    song = Song(version, speed, loop, positions, patterns, samples, ornaments)
-    # A sample change on a hold does NOT rewind the sample. Check both the
-    # initial pass and the loop seam without synthesizing ticks in the packer.
-    selected = [0] * 3
-    cursor = [None] * 3
-    for _, _, ticks, cells in song.rows(repeat=True):
-        for i, cell in enumerate(cells):
-            if cell:
-                if cell.sample is not None:
-                    selected[i] = cell.sample
-                if cell.note is not None:
-                    cursor[i] = 0 if cell.note >= 0 else None
-            if cursor[i] is not None:
-                _check(selected[i] in samples, 'note without a sample')
-                back, lines = samples[selected[i]]
-                _check(cursor[i] < len(lines), 'sample switch past end')
-                cursor[i] = _advance(cursor[i], back, len(lines), ticks)
+    song = Song(version, table, speed, loop, positions, patterns, samples, ornaments)
+    # A sample change on a hold does NOT rewind the sample. Walk the same
+    # cursor and gate state as playback, including the first loop seam.
+    player = Player(song)
+    for _, row, ticks, cells in song.rows(repeat=True):
+        player.begin_row(row, cells)
+        for voice in player.voices:
+            if voice.active or voice.gate_count:
+                _check(voice.sample in samples, 'note without a sample')
+                back, lines = samples[voice.sample]
+                _check(voice.sample_pos < len(lines), 'sample switch past end')
+                steps = voice.gated_ticks(ticks)
+                voice.sample_pos = _advance(voice.sample_pos, back, len(lines), steps)
+                back, offsets = ornaments[voice.ornament]
+                voice.orn_pos = _advance(voice.orn_pos, back, len(offsets), steps)
     return song
 
 
@@ -237,8 +263,11 @@ class Slide:
 class Voice:
     active: bool = False
     note: int = 0
-    sample: int = 0
+    sample: int = None
     ornament: int = 0
+    gate_count: int = 0
+    gate_on: int = 0
+    gate_off: int = 0
     volume: int = 15
     envelope: bool = False
     sample_pos: int = 0
@@ -258,6 +287,7 @@ class Voice:
         prev = self.slide.value
         if cell.note is not None:
             self.active = cell.note >= 0
+            self.gate_count = 0
             self.sample_pos = self.orn_pos = 0
             self.vol_add = self.tone_add = self.noise_add = self.env_add = 0
             self.slide = Slide()
@@ -281,18 +311,49 @@ class Voice:
                 player.env_slide = Slide()
         for fx, delay, step in cell.effects:
             if fx == 1:
+                self.gate_count = 0
                 self.target = None
                 self.slide.set(delay, step)
+                if not delay and player.song.version >= 7:
+                    self.slide.remaining = 1  # first step only, reload zero
             elif fx == 2:
-                self.target = cell.note
+                _check(self.active, 'portamento without an active note')
+                self.gate_count = 0
+                self.target = self.note if cell.note is None else cell.note
                 if player.song.version >= 6:
                     self.slide.value = prev
                 self.slide.set(delay, -abs(step) if self.note < self.target else abs(step))
+            elif fx == 3:
+                _check(self.sample in player.song.samples, 'offset without a sample')
+                loop, lines = player.song.samples[self.sample]
+                self.sample_pos = delay if delay < len(lines) else loop
+            elif fx == 4:
+                loop, offsets = player.song.ornaments[self.ornament]
+                self.orn_pos = delay if delay < len(offsets) else loop
+            elif fx == 5:
+                self.slide = Slide()
+                self.target = None
+                self.gate_count = self.gate_on = delay
+                self.gate_off = step
             elif fx == 8:
                 player.env_slide.set(delay, step)
 
+    def gated_ticks(self, ticks):
+        """Count playing ticks. Toggle after the last tick of each phase."""
+        playing = 0
+        while ticks and self.gate_count:
+            span = min(ticks, self.gate_count)
+            if self.active:
+                playing += span
+            ticks -= span
+            self.gate_count -= span
+            if not self.gate_count:
+                self.active = not self.active
+                self.gate_count = self.gate_on if self.active else self.gate_off
+        return playing + (ticks if self.active else 0)
+
     def tick(self, player):
-        if not self.active:
+        if not (self.gated_ticks(1) if self.gate_count else self.active):
             self.amplitude = 0
             self.tone = self.noise = False
             return 0
@@ -304,7 +365,7 @@ class Voice:
         if mix & 64:
             self.tone_add = offset
         offset += self.slide.value
-        self.period = (ASM[note] + offset) & 4095
+        self.period = (player.periods[note] + offset) & 4095
         self.tone = not mix & 16
         self.noise = not mix & 128
         if flags & 128:
@@ -329,7 +390,7 @@ class Voice:
         # Slides affect the next tick. Vortex tests for overshoot against the
         # current unornamented note plus sample and slide offsets.
         if self.slide.advance() and self.target is not None:
-            distance = ASM[self.target] - ASM[self.note] - offset
+            distance = player.periods[self.target] - player.periods[self.note] - offset
             step = self.slide.step
             if (step > 0 and distance < step) or (step < 0 and distance > step):
                 self.note, self.target = self.target, None
@@ -344,6 +405,7 @@ class Player:
 
     def __init__(self, song):
         self.song = song
+        self.periods = REAL if song.table == 3 else ASM
         self.voices = [Voice() for _ in range(3)]
         self.noise_base = self.noise_period = 0
         self.env_base = self.env_period = self.shape = 0
@@ -384,7 +446,7 @@ def analyse(song):
             player.tick()
             if player.buzz:
                 buzz[player.buzz] += 1
-    return dict(version=f'3.{song.version}', table=2, samples=len(song.samples), ornaments=len(song.ornaments),
+    return dict(version=f'3.{song.version}', table=song.table, samples=len(song.samples), ornaments=len(song.ornaments),
                 positions=len(song.positions), patterns=len(song.patterns), loop=song.loop, loop_tick=loop_tick,
                 lengths=sorted({len(p) for p in song.patterns.values()}), rows=rows, ticks=ticks,
                 initial=song.speed, speeds=sorted(speeds), effects=dict(sorted(fx.items())),

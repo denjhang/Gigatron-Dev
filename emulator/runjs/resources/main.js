@@ -1,3 +1,4 @@
+import { attachLibrary } from './library.js';
 import { attachMonitor } from './monitor.js';
 import {
     Vga,
@@ -139,7 +140,7 @@ $(function() {
     const params = new URLSearchParams(window.location.search);
     let audiobits = params && (params.get('audiobits')|0);
     let arg_rom = params && params.get('rom');
-    const gt1 = params.get('gt1');
+    let gt1 = params.get('gt1');
     let watch = gt1 && params.get('watch') === '1';
     audiobits=8
     /** construct */
@@ -167,7 +168,8 @@ $(function() {
 
     let blinkenLights = new BlinkenLights(cpu);
 
-    let audio = new Audio(cpu, audiobits);
+    const isMusic = name => /^(?:pt3|pator)(?:-[0-9]+)?[.]gt1$/i.test(name);
+    const audio = new Audio(cpu, audiobits, isMusic(gt1));
 
     let gamepad = new Gamepad(cpu, {
         up: ['ArrowUp'],
@@ -220,12 +222,14 @@ $(function() {
      * @param {File} file
      */
     function loadGt1(file) {
+        stopProgramLoad();
         watch = false;
+        highlight(null);
         programName = file.name;
         document.title = `${file.name} · Gigatron 128K`;
         gamepad.stop();
         spi.stop();
-        return loader.load(file)
+        loading = loader.load(file)
             .pipe(finalize(() => {
                 gamepad.start();
                 spi.start();
@@ -243,12 +247,14 @@ $(function() {
     }
 
     function loadRom(file) {
+        stopProgramLoad();
         watch = false;
+        highlight(null);
         programName = null;
         document.title = 'Gigatron 128K';
         gamepad.stop();
         spi.stop();
-        return loader.loadRom(file)
+        loading = loader.loadRom(file)
             .pipe(finalize(() => {
                 gamepad.start();
                 spi.start();
@@ -330,7 +336,6 @@ $(function() {
         });
 
     let timer = 0;
-    let lastdate = 0;
     let cycles = 0.0;
 
     /** stop the simulation loop */
@@ -339,25 +344,17 @@ $(function() {
         gamepad.stop();
     }
 
-    // Browser audio may stay suspended until a gesture. Keep video running for GT1 links.
-    function clock() {
-        const audioTime = audio.drain();
-        return gt1 ? performance.now() / 1000 : audioTime;
-    }
-
     /** start the simulation loop */
     function startRunLoop() {
         gamepad.start();
-        lastdate = clock();
+        audio.elapsed(performance.now() / 1000, !!gt1);
         timer = setInterval(() => {
-            /* Self correcting simulation speed */
-            let newdate = clock();
-            const playAudio = audio.context.state === 'running';
-            cycles += cpu.hz * Math.min(newdate-lastdate, 0.1);
-            lastdate = newdate
+            cycles += cpu.hz * audio.elapsed(performance.now() / 1000, !!gt1);
+            const playAudio = audio.running;
             const sample = monitor.active();
             let executed = 0;
-            while (--cycles > 0) {
+            while (cycles >= 1) {
+                cycles--;
                 if (sample && cpu.pc === 0x307) monitor.profile.fetch(cpu);
                 executed++;
                 cpu.tick();
@@ -381,6 +378,7 @@ $(function() {
             vga.ctx.font = '4em sans-serif';
             if (!gt1) vga.ctx.fillText('Click to start', 320, 240);
             $(document).on('click', (event) => {
+                if (!gt1) vga.ctx.putImageData(vga.imageData, 0, 0);
                 audio.context.resume();
                 $(document).off('click');
             });
@@ -388,9 +386,14 @@ $(function() {
     }
 
     // Only poll after a completed load. A manual GT1/ROM takes precedence.
-    let revision = 0;
-    async function checkBuild() {
-        if (!watch) return;
+    let revision = 0, generation = 0, poll, loading, romReady = false;
+    function stopProgramLoad() {
+        generation++;
+        clearTimeout(poll);
+        loading?.unsubscribe();
+    }
+    async function checkBuild(id) {
+        if (!watch || id !== generation) return;
         let changed = false;
         try {
             const res = await fetch('./' + gt1, { method: 'HEAD', cache: 'no-store' });
@@ -399,9 +402,9 @@ $(function() {
         } catch {
             // The local server may be restarting. Keep the current program running.
         }
-        if (!watch) return;
+        if (!watch || id !== generation) return;
         if (changed) startProgram();
-        else setTimeout(checkBuild, 1000);
+        else poll = setTimeout(checkBuild, 1000, id);
     }
 
     /** Only the initial load needs the ROM; rebuilds just restart the GT1. */
@@ -410,11 +413,16 @@ $(function() {
             showError($('<p>').text('Expected a local .gt1 filename.'));
             return;
         }
+        stopProgramLoad();
         gamepad.stop();
+        gamepad.pressed = 0;
         spi.stop();
-        const boot = url ? loader.loadRomUrl(url) : rxjs.EMPTY;
+        // A quick selection can cancel the very first ROM request. In that
+        // case finish booting before asking the loader to intercept Main.
+        const boot = romReady ? rxjs.EMPTY : loader.loadRomUrl(url || arg_rom || romUrl)
+            .pipe(rxjs.operators.tap({complete: () => { romReady = true; }}));
         const startup = gt1 ? rxjs.concat(boot, loader.loadUrl('./' + gt1)) : boot;
-        return startup.pipe(finalize(() => {
+        loading = startup.pipe(finalize(() => {
             gamepad.start();
             spi.start();
         })).subscribe({
@@ -422,12 +430,24 @@ $(function() {
                 if (!gt1) return;
                 const watching = watch && loader.gt1Tag;
                 document.title = `${gt1} · Gigatron 128K` + (watching ? ` · #${++revision}` : '');
-                if (watching) setTimeout(checkBuild, 1000);
+                highlight(gt1);
+                if (watching) poll = setTimeout(checkBuild, 1000, generation);
             },
             error: error => showError($('<p>').text(`Could not start ${gt1 || url}: ${error.message}`)),
         });
     }
 
-    startRunLoop(); // nothing bad happens...
+    const highlight = attachLibrary(gt1, name => {
+        if (!/^[a-z0-9_][a-z0-9_.-]*[.]gt1$/i.test(name)) return;
+        gt1 = programName = name;
+        watch = params.get('watch') === '1';
+        revision = 0;
+        audio.music = isMusic(name);
+        audio.debt = 0;
+        params.set('gt1', name);
+        history.replaceState(null, '', '?' + params);
+        startProgram();
+    });
+    startRunLoop();
     startProgram(arg_rom || romUrl);
 });

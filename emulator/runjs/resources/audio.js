@@ -8,7 +8,7 @@ export class Audio {
      * Create an Audio.
      * @param {Gigatron} cpu - The CPU
      */
-    constructor(cpu, audiobits) {
+    constructor(cpu, audiobits, music = false) {
         this.cpu = cpu;
         let context = this.context = new AudioContext();
 
@@ -21,20 +21,29 @@ export class Audio {
         this.full = false;
         this.underruns = 0;
         this.droppedSamples = 0;
+        this.maxInterval = 0;
+        this.debt = 0;
+        // Music can absorb a longer renderer stall than an interactive game.
+        this.music = music;
 	this.audiobits = audiobits
 
-        let numSamples = Math.floor(SAMPLES_PER_SECOND / 50);
+        // Schedule at the device rate so adjacent chunks need no independent
+        // 44.1 -> 48 kHz resampling at their boundaries.
+        this.rate = context.sampleRate || SAMPLES_PER_SECOND;
+        this.lastTime = null;
+        this.running = false;
+        let numSamples = Math.round(this.rate / 50);
         this.buffers = [];
-        for (let i = 0; i < 8; i++) {
+        for (let i = 0; i < (music ? 20 : 8); i++) {
             let buffer = context.createBuffer(1,
                 numSamples,
-                SAMPLES_PER_SECOND);
+                this.rate);
             this.buffers.push(buffer);
         }
 	let duration = this.buffers[0].duration;
         this.headBufferIndex = 0;
         this.tailBufferIndex = 0;
-        this.headTime = this.tailTime = this.context.currentTime + 4*duration;
+        this.headTime = this.tailTime = this.context.currentTime + (music ? 10 : 4) * duration;
         this.channelData = this.buffers[0].getChannelData(0);
         this.sampleIndex = 0;
     }
@@ -60,6 +69,31 @@ export class Audio {
 	return currentTime;
     }
 
+    // Advance the producer from the clock that actually consumes its samples.
+    // Before the first gesture a GT1 can still run silently on the wall clock.
+    elapsed(wallTime, runSilent) {
+        const deviceTime = this.drain();
+        const running = this.context.state === 'running';
+        const now = running || !runSilent ? deviceTime : wallTime;
+        const delta = this.lastTime === null || running !== this.running ? 0 : now - this.lastTime;
+        this.lastTime = now;
+        this.running = running;
+        let seconds = Math.min(Math.max(delta, 0), 0.1);
+        if (running) {
+            this.maxInterval = Math.max(this.maxInterval, delta);
+            const free = (this.buffers.length - this.scheduled) * this.channelData.length - this.sampleIndex;
+            if (this.music) {
+                // Recover a delayed callback over several short batches. Truncating
+                // every gap to 100 ms slowly drains even a full queue. Never try
+                // to simulate an entire extended tab suspension on resume.
+                this.debt = Math.min(0.3, this.debt + Math.max(0, delta));
+                seconds = Math.min(this.debt, 0.04, free / this.rate);
+                this.debt -= seconds;
+            } else seconds = Math.min(seconds, free / this.rate);
+        } else this.debt = 0;
+        return seconds;
+    }
+
     /** flush current tail buffer */
     _flushChannelData() {
         let currentTime = this.drain();
@@ -72,7 +106,7 @@ export class Audio {
         /* if the tail can't keep ahead of realtime, jump it to now */
         if (this.tailTime < currentTime) {
             this.underruns++;
-            this.headTime = this.tailTime = currentTime + 3*buffer.duration;
+            this.headTime = this.tailTime = currentTime + (this.music ? 8 : 3) * buffer.duration;
             this.headBufferIndex = tailBufferIndex;
             scheduled = 0;
         }
@@ -97,7 +131,7 @@ export class Audio {
 
     /** advance simulation by one tick */
     tick() {
-        this.cycle += SAMPLES_PER_SECOND;
+        this.cycle += this.rate;
         if (this.cycle >= this.cpu.hz) {
             this.cycle -= this.cpu.hz;
             if (this.full) {

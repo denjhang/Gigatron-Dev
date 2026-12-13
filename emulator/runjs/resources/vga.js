@@ -1,6 +1,15 @@
 export const VSYNC = 0x80;
 export const HSYNC = 0x40;
 
+// Use native RGBA words on either byte order. Each Gigatron dot spans four
+// identical canvas pixels, but each physical scanline is independent.
+const rgba = new Uint8ClampedArray(64 * 4);
+for (let c = 0; c < 64; c++) {
+    rgba.set([85 * (c & 3), 85 * ((c >> 2) & 3), 85 * (c >> 4), 255], c * 4);
+}
+const palette = new Uint32Array(rgba.buffer);
+const bandHeight = 16;
+
 /** Vga */
 export class Vga {
     /** Create a new Vga
@@ -10,7 +19,7 @@ export class Vga {
      */
     constructor(canvas, cpu, options) {
         this.canvas = canvas;
-        this.canvas.width = options.horizontal.visible;
+        this.width = this.canvas.width = options.horizontal.visible;
         this.canvas.height = options.vertical.visible;
         this.ctx = canvas.getContext('2d', {
             alpha: false,
@@ -19,6 +28,12 @@ export class Vga {
             0, 0,
             canvas.width, canvas.height);
         this.pixels = this.imageData.data;
+        this.words = new Uint32Array(this.pixels.buffer, this.pixels.byteOffset, this.pixels.length / 4);
+        this.words.fill(palette[0]);
+        this.left = new Uint16Array(Math.ceil(canvas.height / bandHeight)).fill(this.width);
+        this.right = new Uint16Array(this.left.length);
+        this.first = new Uint16Array(this.left.length).fill(canvas.height);
+        this.last = new Uint16Array(this.left.length);
         this.cpu = cpu;
         this.row = 0;
         this.minRow = options.vertical.backPorch + options.vertical.pulse;
@@ -26,59 +41,57 @@ export class Vga {
         this.col = 0;
         this.minCol = options.horizontal.backPorch + options.horizontal.pulse;
         this.maxCol = this.minCol + options.horizontal.visible;
-        this.pixel = 0;
         this.out = 0;
-        // turn all pixels black with full alpha
-        for (let i = 0; i < this.pixels.length; i++) {
-            this.pixels[i] = (i % 4) == 3 ? 255 : 0;
-        }
-        this.render();
+        this.ctx.putImageData(this.imageData, 0, 0);
     }
 
-    /** draw the pixels into the canvas */
+    // Only upload changed rectangles. Coalesce adjacent bands for games
+    // scrolling the whole screen, but don't join unrelated keyboard lanes.
     render() {
-        this.ctx.putImageData(this.imageData, 0, 0);
+        for (let i = 0; i < this.left.length; i++) {
+            if (!this.right[i]) continue;
+            const x = this.left[i], y = this.first[i], right = this.right[i];
+            let end = i;
+            while (this.left[end + 1] === x && this.right[end + 1] === right &&
+                   this.first[end + 1] === this.last[end]) end++;
+            this.ctx.putImageData(this.imageData, 0, 0, x, y, right - x, this.last[end] - y);
+            for (; i <= end; i++) {
+                this.left[i] = this.width;
+                this.first[i] = this.maxRow;
+                this.right[i] = this.last[i] = 0;
+            }
+            i--;
+        }
     }
 
     /** advance simulation by one tick */
     tick() {
-        let out = this.cpu.out;
-        let falling = this.out & ~out;
-
+        const out = this.cpu.out;
+        const falling = this.out & ~out;
         if (falling & VSYNC) {
             this.row = -1; // After 4 more CPU cycles HSYNC increments row to 0
-            this.pixel = 0;
             this.onFrame?.(this.pixels);
             this.render();
         }
-
         if (falling & HSYNC) {
             this.col = 0;
             this.row++;
         }
-
-        // Chrome optimizer put this before the falling calculation
-        // if it follows immediately after it, so it got moved down here
         this.out = out;
-
-        if ((this.row >= this.minRow && this.row < this.maxRow) &&
-            (this.col >= this.minCol && this.col < this.maxCol)) {
-            let pixels = this.pixels;
-            let pixel = this.pixel;
-            let r = (out     ) & 3;
-            let g = (out >> 2) & 3;
-            let b = (out >> 4) & 3;
-
-            for (let i = 0; i < 4; i++) {
-                pixels[pixel++] = 85 * r;
-                pixels[pixel++] = 85 * g;
-                pixels[pixel++] = 85 * b;
-                pixel++;
+        if (this.row >= this.minRow && this.row < this.maxRow &&
+            this.col >= this.minCol && this.col < this.maxCol) {
+            const x = this.col - this.minCol, y = this.row - this.minRow;
+            const p = y * this.width + x, color = palette[out & 63];
+            const words = this.words;
+            if (words[p] !== color) {
+                words[p] = words[p + 1] = words[p + 2] = words[p + 3] = color;
+                const band = Math.floor(y / bandHeight);
+                if (x < this.left[band]) this.left[band] = x;
+                if (x + 4 > this.right[band]) this.right[band] = x + 4;
+                if (y < this.first[band]) this.first[band] = y;
+                this.last[band] = y + 1;
             }
-
-            this.pixel = pixel;
         }
-
         this.col += 4;
     }
 }

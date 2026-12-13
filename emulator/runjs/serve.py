@@ -1,5 +1,7 @@
 """Serve the editable 128K frontend, local GT1 files and their maps on loopback only."""
 import argparse
+import hashlib
+import json
 import os
 import shutil
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -13,6 +15,26 @@ ASSETS = BUILD / 'emulator/resources'
 GT1 = re.compile(r'[a-zA-Z0-9_][a-zA-Z0-9_.-]*\.[gG][tT]1')
 
 
+def programs(directory):
+    """Only list top-level GT1s already reachable through this server."""
+    items = []
+    for path in sorted(directory.iterdir(), key=lambda f: f.name.casefold()):
+        if not GT1.fullmatch(path.name) or path.is_symlink() or not path.is_file():
+            continue
+        item = dict(name=path.name, bytes=path.stat().st_size, tracks=[])
+        sidecar = path.with_suffix(path.suffix + '.map.json')
+        if sidecar.is_file() and not sidecar.is_symlink():
+            try:
+                info = json.loads(sidecar.read_text(encoding='utf-8'))
+                if isinstance(info, dict) and isinstance(info.get('tracks'), list) and \
+                        info.get('sha256') == hashlib.sha256(path.read_bytes()).hexdigest():
+                    item['tracks'] = [t for t in info['tracks'] if isinstance(t, str)]
+            except (OSError, ValueError):
+                pass  # A missing or partially rebuilt map need not hide the GT1.
+        items.append(item)
+    return items
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_HEAD(self):
         self.do_GET()
@@ -23,6 +45,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         name = urlsplit(self.path).path[1:] or 'index_128k.html'
+        if name == 'programs.json':
+            data = json.dumps(programs(BUILD)).encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json; charset=utf-8')
+            self.send_header('Content-Length', str(len(data)))
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            if self.command != 'HEAD':
+                self.wfile.write(data)
+            return
         mime = 'application/octet-stream'
         gt1 = name.removesuffix('.map.json')
         if GT1.fullmatch(gt1):

@@ -1,6 +1,6 @@
-// Node 24: node tests/pt3-replay.mjs [--gt1 build/pt3-02.gt1] [--song 2] [--high]
-//   [--frames N] [--loop] [--dump DIR] [--controls]
-// --frames counts complete VSYNC periods after setup (600; with --loop, a 36000-frame cap).
+// Node 24: node tests/pt3-replay.mjs [--gt1 build/pt3-02.gt1] [--song 2] [--high | --low]
+//   [--frames N] [--mode 0..3] [--loop] [--dump DIR] [--controls] [--scroll]
+// --frames counts complete VSYNC periods after setup (600; --loop caps at 36000, or 120000 in mode 0).
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync, writeSync } from 'node:fs';
@@ -14,11 +14,13 @@ import { ROM_128K7S8, validMap } from '../emulator/runjs/resources/profile.js';
 
 const { values } = parseArgs({ options: {
     gt1: { type: 'string' }, frames: { type: 'string' }, song: { type: 'string' },
-    high: { type: 'boolean' }, dump: { type: 'string' }, controls: { type: 'boolean' },
-    loop: { type: 'boolean' }, summary: { type: 'boolean' },
+    high: { type: 'boolean' }, low: { type: 'boolean' }, dump: { type: 'string' }, controls: { type: 'boolean' },
+    scroll: { type: 'boolean' }, loop: { type: 'boolean' }, summary: { type: 'boolean' }, mode: { type: 'string' },
 } });
 const lines = 521, lineCycles = 200, frameCycles = lines * lineCycles;
-const budget = Number(values.frames ?? (values.loop ? 36000 : 600));
+const loopBudget = values.mode === '0' ? 120000 : 36000;
+const budget = Number(values.frames ?? (values.loop ? loopBudget : 600));
+assert(values.mode === undefined || /^[0-3]$/.test(values.mode), '--mode must be 0..3');
 const song = Number(values.song ?? 1);
 assert(Number.isSafeInteger(budget) && budget > 0, '--frames must be a positive integer');
 assert(Number.isInteger(song) && song >= 1 && song <= 256, '--song must be 1-based (1..256)');
@@ -31,11 +33,14 @@ const map = JSON.parse(readFileSync(path + '.map.json', 'utf8'));
 const sha256 = data => createHash('sha256').update(data).digest('hex');
 const hash = sha256(gt1);
 assert(validMap(map, hash), `Invalid or stale ${path}.map.json`);
-function address(name, size = 1) {
-    const matches = map.fragments.filter(f => f.kind !== 'CODE' && f.name.replace(/^_+|_+$/g, '') === name);
+function address(name, size = 1, module) {
+    const matches = map.fragments.filter(f => (!module || f.module === module) &&
+        f.kind !== 'CODE' && f.name.replace(/^_+|_+$/g, '') === name);
     assert(matches.length === 1 && matches[0].end - matches[0].start >= size,
         `Expected one ${size}-byte ${name} in ${path}.map.json`);
-    return matches[0].start;
+    const start = matches[0].start;
+    // _map128ksetup relocates the CPU high window into physical bank 2.
+    return start >= 0x8000 && map.fragments.some(f => f.name === '_map128ksetup') ? start + 0x8000 : start;
 }
 const ticks = address('ticks', 2), index = address('song_index'), paused = address('paused');
 const high = address('high'), ready = address('ready'), loops = values.loop ? address('loops') : null;
@@ -110,7 +115,7 @@ function scan(measure = false, partial = false) {
     assert.fail(`Missing VSYNC: tick=${ram[ticks]+256*ram[ticks+1]}, lines=${line}, rom=${cpu.pc.toString(16)}, vPC=${(ram[0x16]+256*ram[0x17]).toString(16)}, videoY=${ram[9]}`);
 }
 
-const RIGHT = 1, LEFT = 2, START = 16, A = 128;
+const RIGHT = 1, LEFT = 2, DOWN = 4, UP = 8, START = 16, SELECT = 32, B = 64, A = 128;
 const tickWord = () => ram[ticks] | (ram[ticks + 1] << 8);
 function waitFor(test, limit, reason) {
     for (let n = 0; n <= limit; n++) {
@@ -137,15 +142,23 @@ scan(false, true); // Discard the partial load frame.
 const warmup = waitFor(() => ram[ready] === 1, 1200, 'PT3 not ready');
 assert.equal(ram[index], 0, 'Expected to start on song 1');
 for (let i = 1; i < song; i++) {
-    tap(RIGHT, index, 'Right', i === song - 1 && !values.high);
+    tap(RIGHT, index, 'Right', i === song - 1 && !values.low);
     assert.equal(ram[index], i, `Cannot select song ${i + 1}`);
 }
-if (values.high) tap(A, high, 'A');
-assert.equal(ram[high], Number(!!values.high), 'Unexpected octave');
+assert(!(values.high && values.low), 'Use --high or --low, not both');
+if (values.low && ram[high] || values.high && !ram[high]) tap(A, high, 'A');
+assert.equal(ram[high], values.low ? 0 : 1, 'Unexpected octave');
 assert.equal(ram[paused], 0, 'Playback paused at startup');
 // Take a fresh baseline after the last song reset / control, not at boot.
+// 128k7s8 SYS_SetMode selects pixels ($0a) or nopixels ($f6) for B/C/D.
+// Switch only after setup at VSYNC, so every mode starts at the same note.
+const rasters = [[10, 10, 10], [10, 10, 246], [246, 10, 246], [246, 246, 246]];
+const raster = () => rasters.findIndex(r => r.every((v, i) => ram[10 + i] === v));
+if (values.mode !== undefined) ram.set(rasters[values.mode], 10);
+const mode = raster();
+assert.notEqual(mode, -1, 'Unknown raster');
 const initialTicks = tickWord(), initialLoops = values.loop ? ram[loops] : 0;
-console.log('GT1', path, hash, { warmup, song, high: ram[high], initialTicks, budget });
+console.log('GT1', path, hash, { warmup, mode, song, high: ram[high], initialTicks, budget });
 
 function picture() {
     // One byte per 4x4 VGA cell: 160x120, 00BBGGRR, row-major.
@@ -179,7 +192,7 @@ function anomaly(reason, frame = frames + 1) {
     anomalies++;
     if (examples.length < 8) examples.push(`frame ${frame}: ${reason}`);
 }
-const pitches = createHash('sha256');
+const pitches = createHash('sha256'), registers = createHash('sha256');
 const chord = Buffer.alloc(6);
 let buzzTicks = 0;
 function recordTick(cycle) {
@@ -192,6 +205,8 @@ function recordTick(cycle) {
         if (k && ram[addr + 1] === 3) saw = true;
     }
     pitches.update(chord);
+    // Compare mixer changes across builds, excluding free-running oscillator phases.
+    for (let base = 0x1fa; base <= 0x4fa; base += 256) registers.update(ram.subarray(base, base + 4));
     if (saw) buzzTicks++;
     const second = Math.floor((cycle - 1) / cpu.hz);
     if (second < bySecond.length) bySecond[second]++;
@@ -214,6 +229,9 @@ function recordTick(cycle) {
     }
 }
 
+const cursor = values.scroll || values.controls ? address('cursor', 1, 'player.c') : 0;
+const dirty = values.scroll || values.controls ? address('list_dirty') : 0;
+let moves = 0;
 let wav, looped = false;
 const opening = [];
 if (values.dump) {
@@ -223,10 +241,13 @@ if (values.dump) {
 try {
     if (values.dump) writeFileSync(wav, wavHeader(0));
     while (frames < budget) {
-        const before = count;
+        const before = count, oldCursor = ram[cursor];
+        if (values.scroll) cpu.inReg = frames % 30 < 3 ? 255 ^ (frames % 720 < 360 ? DOWN : UP) : 255;
         scan(true);
+        if (values.scroll && ram[cursor] !== oldCursor) moves++;
         if (count - before > 1) anomaly(`${count - before} ticks in one VSYNC period`);
         assert.equal(ram[index], song - 1, 'Unexpected song change during measurement');
+        assert.equal(raster(), mode, 'Display mode changed during playback');
         assert.equal(ram[paused], 0, 'Unexpected pause during measurement');
         if (noiseOn()) noiseFrames++;
         if (samples.some(v => v !== samples[0])) audioFrames++;
@@ -252,6 +273,11 @@ if (values.dump) {
     writeFileSync(join(values.dump, 'frames.raw'), Buffer.concat(opening));
     writeFileSync(join(values.dump, 'last.raw'), picture());
 }
+if (values.scroll) {
+    cpu.inReg = 255;
+    console.log('List cursor moves', moves);
+    assert(moves >= Math.floor(frames / 30), 'Lost cursor presses');
+}
 const seconds = frames * frameCycles / cpu.hz;
 const tail = frames - lastCycle / frameCycles;
 if (tail > 2 + 4 / lines) anomaly(`no tick for final ${tail.toFixed(3)} frames`, frames);
@@ -269,8 +295,9 @@ console.log('Playback', {
     maxGapFrames: +(maxGap / frameCycles).toFixed(4), maxGapMs: +(maxGap * 1000 / cpu.hz).toFixed(3),
     noiseTicks, noiseFrames, audioFrames, anomalies, examples, ...(values.loop && { looped }),
 });
-if (values.summary) console.log(JSON.stringify({song, initialTicks, count, frames, audioFrames,
-    buzzTicks, gapMs, decodeMs, late, maxGapMs: maxGap * 1000 / cpu.hz, pitchHash: pitches.digest('hex')}));
+if (values.summary) console.log(JSON.stringify({song, mode, high: ram[high], initialTicks, count, frames, audioFrames,
+    buzzTicks, gapMs, decodeMs, late, maxGapMs: maxGap * 1000 / cpu.hz,
+    pitchHash: pitches.digest('hex'), registerHash: registers.digest('hex')}));
 assert(count || frames < 3, 'No music ticks');
 if (values.loop) assert(looped, `No loop within ${budget} frames; increase --frames`);
 
@@ -292,5 +319,29 @@ if (values.controls) {
     assert.equal(ram[index], song - 1, 'Left did not return to selected song');
     const restored = tickWord();
     waitFor(() => tickWord() !== restored, 60, 'Playback stopped after switching songs');
-    console.log('Controls OK', { pausedTicks: frozen, resumed: true, songs: [song, next, song] });
+    tap(A, high, 'A');
+    const octave = ram[high];
+    tap(ram[cursor] + 1 === song ? DOWN : UP, cursor, 'Browse');
+    waitFor(() => !ram[dirty], 150, 'List failed to settle');
+    const selected = ram[cursor];
+    assert.equal(ram[index], song - 1, 'Browsing changed the song');
+    tap(B, index, 'B');
+    assert.equal(ram[index], selected, 'List confirm played a different song');
+    assert.equal(ram[high], octave, 'Song change reset the manual Buzz octave');
+    tap(A, high, 'A');
+    // Exercise the actual ROM Select path, including recovery from mode 0.
+    const modes = [raster()];
+    assert.equal(modes[0], mode, 'Song change reset the display mode');
+    for (let i = 1; i <= 4; ++i) {
+        const expected = (mode + i) % 4;
+        cpu.inReg = 255 ^ SELECT;
+        waitFor(() => raster() === expected, 4, 'Select did not rotate the raster');
+        cpu.inReg = 255;
+        const before = tickWord();
+        for (let j = 0; j < 12; ++j) scan();
+        assert.equal(raster(), expected);
+        assert.notEqual(tickWord(), before, `No playback in mode ${expected}`);
+        modes.push(expected);
+    }
+    console.log('Controls OK', { pausedTicks: frozen, resumed: true, songs: [song, next, song], modes });
 }

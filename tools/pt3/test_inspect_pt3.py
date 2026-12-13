@@ -78,6 +78,40 @@ class DiagnosticTests(unittest.TestCase):
                 self.assertEqual(a.period, expected)
             self.assertIsNone(a.target)
 
+    def test_real_offsets_and_gate(self):
+        raw = bytearray(module('d1 03 04 05 50 01 02 01 01 51', 'b1 02 d0', 'b1 02 d0',
+                               sample=((0, 143, 0), (0, 142, 1)), ornament=(0, 1)))
+        raw[99] = 3
+        song = validate(bytes(raw))
+        self.assertEqual((song.table, len(api['REAL'])), (3, 96))
+        p = Player(song)
+        v = p.voices[0]
+        p.begin_row(0, song.patterns[0][0])
+        for amplitude, cursor in ((14, 0), (0, 0), (0, 0), (15, 1)):
+            p.tick()
+            self.assertEqual((v.amplitude, v.sample_pos, v.orn_pos), (amplitude, cursor, cursor))
+            if amplitude == 14:
+                self.assertEqual(v.period, 0xc22 + 1)
+        p.begin_row(1, song.patterns[0][1])
+        self.assertEqual((v.active, v.gate_count, v.sample_pos, v.orn_pos), (True, 0, 0, 0))
+
+    def test_offset_bounds_and_zero_delays(self):
+        for version, period in ((6, 3344), (7, 3347)):
+            song = validate(module('d1 03 04 05 50 08 00 02 0a 01 d0 00 03 00',
+                                   'b1 02 d0', 'b1 02 d0', version=version))
+            p = Player(song)
+            v = p.voices[0]
+            p.begin_row(0, song.patterns[0][0])
+            self.assertEqual((v.sample_pos, v.orn_pos), (0, 0))
+            p.begin_row(1, song.patterns[0][1])
+            self.assertEqual(v.gate_count, 0)
+            for _ in range(3):
+                p.tick()
+            self.assertEqual(v.period, period)
+        for cmd in ('d1 03 50 40', 'd1 04 50 80', 'd1 05 50 00 02', 'd1 05 50 01', '06 d0'):
+            with self.subTest(cmd=cmd), self.assertRaises(ValueError):
+                validate(module(cmd))
+
     def test_buzz_priority(self):
         hz = api['buzz_hz']
         self.assertEqual(hz(15, 12, 62), 0)
@@ -93,7 +127,7 @@ class DiagnosticTests(unittest.TestCase):
         for end in range(len(raw)):
             with self.assertRaises(ValueError):
                 validate(raw[:end])
-        for index, value in ((0, 0), (13, 52), (98, 1), (99, 3), (100, 0), (101, 0), (102, 1),
+        for index, value in ((0, 0), (13, 52), (98, 1), (99, 4), (100, 0), (101, 0), (102, 1),
                              (103, 0), (201, 1), (202, 0), (203, 1), (206, 255), (107, 1),
                              (169, 1), (-9, 1), (-8, 65), (-3, 1), (-2, 0)):
             bad = bytearray(raw)

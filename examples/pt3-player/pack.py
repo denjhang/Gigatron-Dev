@@ -1,5 +1,6 @@
-"""Validate local PT3s and emit only original modules, labels and chip constants."""
+"""Validate local single-AY tracks and emit modules, UI data and chip constants."""
 import json
+import re
 from pathlib import Path
 import runpy
 
@@ -17,7 +18,42 @@ def key(freq):
 
 
 def title(path):
-    return path.stem.removeprefix('MmcM_-_').split('_(')[0].replace('_', ' ')
+    return re.split(r'_\(\d{4}\)', path.stem.split('_-_', 1)[-1])[0].replace('_', ' ').strip()
+
+
+# map128k has a 64K logical window, not 128K of contiguous GT1 storage.
+# Leave the linker room for both the shared engine and the optional PSG decoder.
+TRACK_LIMIT = 11
+MODULE_BUDGET = 43500
+
+
+def pator(root):
+    """One PSG per volume. Reserve the featured PT3 before packing newest first."""
+    files = [f for f in root.glob('20*/*.pt3') if not f.read_bytes().endswith(b'02TS')]
+    logs = sorted(root.glob('20*/*.psg'), key=lambda f: (f.parent.name, f.name), reverse=True)
+    if not files or not logs:
+        raise SystemExit('Expected Pator year folders containing PT3 and PSG files')
+    extra = runpy.run_path(str(Path(__file__).with_name('ay_extra.py')))
+    volumes = [[log] for log in logs]
+    space = [44200 - len(extra['encode'](log)) for log in logs]
+    def rank(path):
+        return (title(path).casefold() != 'she stole my cat', -int(path.parent.name),
+                -path.stat().st_size, path.name)
+    for path in sorted(files, key=rank):
+        reader['validate'](path.read_bytes())
+        size = path.stat().st_size
+        for i, room in enumerate(space):
+            if size <= room and len(volumes[i]) < TRACK_LIMIT:
+                break
+        else:
+            if size > MODULE_BUDGET:
+                raise ValueError(f'{path.name} exceeds the module budget')
+            i = len(volumes)
+            volumes.append([])
+            space.append(MODULE_BUDGET)
+        volumes[i].append(path)
+        space[i] -= size
+    return [sorted(volume, key=rank) for volume in volumes]
 
 
 def albums(root, capacity):
@@ -35,7 +71,7 @@ def albums(root, capacity):
     volumes = [first]
     used = sum(f.stat().st_size for f in first)
     for f in others:
-        if used + f.stat().st_size > capacity:
+        if len(first) == TRACK_LIMIT or used + f.stat().st_size > capacity:
             break
         first.append(f)
         used += f.stat().st_size
@@ -45,7 +81,7 @@ def albums(root, capacity):
             continue
         size = f.stat().st_size
         fits = [(capacity - sum(p.stat().st_size for p in vol) - size, i)
-                for i, vol in enumerate(volumes) if i]
+                for i, vol in enumerate(volumes) if i and len(vol) < TRACK_LIMIT]
         best = min((pair for pair in fits if pair[0] >= 0), default=None)
         if best:
             volumes[best[1]].append(f)
@@ -55,17 +91,22 @@ def albums(root, capacity):
 
 
 def emit(work, files):
+    # Eleven rows x ten invisible scanlines, plus glyph descenders, fit in 120.
+    if not 1 <= len(files) <= TRACK_LIMIT:
+        raise ValueError(f'Expected 1..{TRACK_LIMIT} tracks per GT1')
     with (work / 'album.h').open('w', encoding='ascii') as out:
         def array(name, values, kind='unsigned'):
-            print(f'const {kind} {name}[] = {{', file=out)
+            place = ' __himem' if name.startswith('track') and len(values) > 16000 else ''
+            print(f'const {kind} {name}[]{place} = {{', file=out)
             for i in range(0, len(values), 32):
                 print(','.join(map(str, values[i:i+32])) + ',', file=out)
             print('};', file=out)
-        array('periods', reader['ASM'])
+        runpy.run_path(str(Path(__file__).with_name('pixels.py')))['emit'](array)
+        array('asm_periods', reader['ASM'])
+        array('real_periods', reader['REAL'])
         # Use exact divisors up to 1023, then four-period bins (< 0.2% error).
         divs = list(range(1024)) + list(range(1026, 4096, 4))
-        # Fit each fragment in one 96-byte scanline tail, leaving the continuous
-        # high window free for modules that use relative 16-bit pointers.
+        # Short fragments can fill gaps between code pages on both maps.
         def lookup(name, values):
             chunks = []
             for i in range(0, len(values), 48):
@@ -81,9 +122,27 @@ def emit(work, files):
         array('sync_keys', [key(hz) for hz in [50, 100, 25, 50]])
         gains = [0, 2, 3, 4, 5, 7, 9, 11, 14, 17, 21, 26, 32, 39, 48, 58]
         array('volume_table', [gains[(a * b + 7) // 15] for a in range(16) for b in range(16)], 'byte')
+        pointers, labels, credits, lengths = [], [], [], []
         for i, path in enumerate(files):
-            array(f'track{i}', path.read_bytes(), 'byte')
+            data = path.read_bytes()
+            if path.suffix.lower() == '.psg':
+                extra = runpy.run_path(str(Path(__file__).with_name('ay_extra.py')))
+                extra['emit'](work, path)
+                print('#define HAS_PSG 1', file=out)
+                pointers.append('0')
+                ticks = sum(1 for _ in extra['_frames'](data))
+            else:
+                array(f'track{i}', data, 'byte')
+                pointers.append(f'track{i}')
+                ticks = sum(row[2] for row in reader['validate'](data).rows())
+            author = path.stem.split('_-_')[0].replace('_', ' ')
+            if data[66:98].lower().startswith(b'mch & pator'):
+                author = 'MCH & Pator'
+            labels.append(title(path))
+            credits.append(f'{author} / {path.parent.name}'[:25])
+            lengths.append(f'{ticks // 3000}:{ticks // 50 % 60:02d}')
         print('#define SONG_COUNT', len(files), file=out)
-        print('const byte *songs[] = {', ','.join(f'track{i}' for i in range(len(files))), '};', file=out)
-        labels = [json.dumps(title(f).encode('ascii', 'replace').decode()) for f in files]
-        print('const char *titles[] = {', ','.join(labels), '};', file=out)
+        print('const byte *songs[] = {', ','.join(pointers), '};', file=out)
+        for name, items in [('titles', labels), ('credits', credits), ('lengths', lengths)]:
+            strings = [json.dumps(item.encode('ascii', 'replace').decode()) for item in items]
+            print(f'const char *{name}[] = {{', ','.join(strings), '};', file=out)

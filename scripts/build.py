@@ -95,8 +95,8 @@ def prepare_music(work, song, seconds, piano_accuracy):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('target', choices=['game', 'music', 'scrolling', 'harbor', 'pt3'])
-    parser.add_argument('--library', type=Path, help='MmcM library root for pt3 (or set PT3_ROOT)')
+    parser.add_argument('target', choices=['game', 'music', 'scrolling', 'harbor', 'pt3', 'pator'])
+    parser.add_argument('--library', type=Path, help='MmcM or Pator year-folder root')
     parser.add_argument('--song', type=Path, help='trusted local .mid, .gbas or generated .gbas.c')
     parser.add_argument('--time', type=float, help='pass a positive time limit to the MIDI converter')
     parser.add_argument('--piano-accuracy', type=int, metavar='HZ', help='override Instrument_0 macro rate')
@@ -111,26 +111,35 @@ def main():
     if not cc.is_file():
         raise SystemExit('Set GLCC_ROOT or restore the local toolchain; see toolchain/README.md.')
     BUILD.mkdir(exist_ok=True)
-    if args.target == 'pt3':
+    if args.target in ('pt3', 'pator'):
         demo = ROOT / 'examples/pt3-player'
         pack = runpy.run_path(str(demo / 'pack.py'))
         config = ROOT / '.local/pt3-library.txt'
         library = args.library or os.environ.get('PT3_ROOT')
         if not library:
             library = config.read_text(encoding='utf-8').strip() if config.is_file() else ROOT / '.local/mmcm'
-        for i, volume in enumerate(pack['albums'](Path(library), 31000), 1):
+        if args.target == 'pator':
+            root = args.library or os.environ.get('PATOR_ROOT') or Path(library).parent / 'pator'
+            volumes = pack['pator'](Path(root))
+        else:
+            volumes = pack['albums'](Path(library), pack['MODULE_BUDGET'])
+        for i, volume in enumerate(volumes, 1):
             with tempfile.TemporaryDirectory(dir=BUILD) as folder:
                 work = Path(folder)
                 pack['emit'](work, volume)
-                for src in ['player.c', 'display.c', 'pt3.s']:
+                sources = ['player.c', 'pt3.s', 'display.c', 'video.s']
+                if (work / 'extra.h').exists():
+                    sources.append('ay_extra.c')
+                for src in [*sources, 'voice.h']:
                     shutil.copyfile(demo / src, work / src)
                 shutil.copyfile(ROOT / 'sdk/audio/sound.s', work / 'sound.s')
-                name = 'pt3' if i == 1 else f'pt3-{i:02d}'
+                name = args.target if i == 1 else f'{args.target}-{i:02d}'
                 print(name, [pack['title'](f) for f in volume], flush=True)
-                compile_gt1(cc, work, name, None, ['player.c', 'pt3.s', 'display.c', 'sound.s'])
+                compile_gt1(cc, work, name, None, [*sources, 'sound.s'],
+                            tracks=[pack['title'](f) for f in volume])
         return
     if args.library:
-        parser.error('--library requires pt3')
+        parser.error('--library requires pt3 or pator')
     with tempfile.TemporaryDirectory(dir=BUILD) as folder:
         work = Path(folder)
         if args.target == 'music':
@@ -161,11 +170,11 @@ def main():
         compile_gt1(cc, work, name, overlay, sources, args.target == 'music')
 
 
-def compile_gt1(cc, work, name, overlay, sources, music=False):
+def compile_gt1(cc, work, name, overlay, sources, music=False, tracks=None):
     filename = name + '.gt1'
     opts = ['-map=64k,./' + overlay, '--no-runtime-bss'] if overlay else ['-map=64k']
-    if name.startswith('pt3'):
-        opts.extend(['--no-runtime-bss', '--long-function-segment-size=64'])
+    if tracks is not None:
+        opts = ['-map=128k', '--no-runtime-bss']
     # On Windows glcc's os.execv can return control before lcc exits.
     # Drain the inherited pipe to EOF before removing the build directory.
     result = subprocess.run([sys.executable, '-B', cc, '-o', filename, '-rom=dev7', *opts,
@@ -180,6 +189,8 @@ def compile_gt1(cc, work, name, overlay, sources, music=False):
         sys.stdout.buffer.write(diagnostics.rstrip() + b'\n')
     digest = hashlib.sha256(gt1.read_bytes()).hexdigest()
     layout = dict(sha256=digest, fragments=parse_fragments(report))
+    if tracks is not None:
+        layout['tracks'] = tracks
     sidecar = work / (filename + '.map.json')
     sidecar.write_text(json.dumps(layout, indent=2) + '\n', encoding='utf-8')
     if music:

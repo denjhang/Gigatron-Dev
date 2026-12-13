@@ -16,6 +16,7 @@
     <link rel="stylesheet" href="https://stackpath.bootstrapcdn.com/bootswatch/4.1.0/slate/bootstrap.min.css" integrity="sha384-A0hm/Pn0Gvk8w7szlEuTOZrIyQCCBNXQF9ccseoCI36nWRfMEAapo5UJ56zLPvPw" crossorigin="anonymous">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/open-iconic/1.1.1/font/css/open-iconic-bootstrap.min.css" integrity="sha256-BJ/G+e+y7bQdrYkS2RBTyNfBHpA9IuGaPmf9htub5MQ=" crossorigin="anonymous" />
     <link rel="stylesheet" href="./monitor.css">
+    <link rel="stylesheet" href="./library.css">
     <script type="module" src="./main.js"></script>
 
     <style>
@@ -51,6 +52,14 @@
 </head>
 
 <body>
+    <aside id="library" hidden aria-label="GT1 程序库">
+        <header><strong>GT1 程序库</strong><span id="gt-count"></span>
+            <button type="button" id="gt-refresh" title="刷新文件列表" aria-label="刷新文件列表">↻</button>
+        </header>
+        <input id="gt-search" type="search" autocomplete="off" placeholder="搜索文件或曲名" aria-label="搜索文件或曲名">
+        <nav id="gt-files" aria-label="本地 GT1 文件"></nav>
+        <footer id="gt-status" role="status"></footer>
+    </aside>
     <div class="container">
         <div class="row mt-3">
             <div class="col">

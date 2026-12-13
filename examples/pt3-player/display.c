@@ -1,130 +1,244 @@
 #include <gigatron/sys.h>
+#include <string.h>
 
-/* DEV7: the 96 bytes after the visible part of each row may hold code. */
-#define AT(x,y) ((unsigned int)&screenMemory[y][x])
-#define BOX(x,y,w,h,c) SYS_Fill(AT(x,y), c, makew(h,w))
+/* map128k owns the video table. Its first page differs between GLCC builds. */
+extern void pt_strip(unsigned dst, unsigned src, unsigned size);
+extern void pt_box(unsigned pos, int ink, unsigned size);
+extern void pt_column(int colors, int bits, unsigned pos);
+extern const byte small_font[], stretch[], shades_a[], shades_b[], shades_c[];
+extern const char *titles[], *credits[], *lengths[];
+extern const byte *songs[];
+extern byte song_index, cursor, paused, high;
+#define AT(x,y) makew(videoTable[0] + (y), (x))
+#define BOX(x,y,w,h,c) pt_box(AT(x,y), c, makew(h,w))
+#define TYPE(x,y,fg,bg,s,n) small(AT(x,y), makew(fg,bg), s, n)
 
-enum { SEA = 0x10, BLUE = 0x24, TEAL = 0x28, ICE = 0x3d,
-       GOLD = 0x0f, AMBER = 0x0b, WHITE = 0x3f };
+enum { INK = 0x10, PANEL = 0x20, SKY = 0x39, WHITE = 0x3f,
+       CYAN = 0x3c, GOLD = 0x0f, ROSE = 0x37, KEY = 0x3f };
+const byte *palettes[] = {shades_a, shades_b, shades_c};
+const byte lane_colors[] = {CYAN, GOLD, ROSE};
+byte lane_pages[3], last_gain[3];
+unsigned key_state[3];
+static int total;
 
-/* A pair of gold notes above the surf. Five bytes per solid rectangle. */
-static const byte sleeve[][5] = {
-    { 8,41,28,30,SEA}, { 8,64,28, 7,TEAL}, { 8,68,28, 3,BLUE},
-    { 8,64, 7, 1,ICE}, {18,64, 5, 1,ICE},  {26,64,10, 1,ICE},
-    {12,67, 6, 1,ICE}, {23,66, 6, 1,GOLD}, {20,68, 5, 1,AMBER},
-    {29,69, 4, 1,TEAL}, { 9,70, 6,1,TEAL},
-    {18,49, 2,11,AMBER}, {28,46, 2,11,AMBER},
-    {18,48, 4, 4,GOLD}, {22,47, 4, 4,GOLD}, {26,46, 4, 4,GOLD},
-    {13,58, 6, 4,GOLD}, {12,59, 8, 2,GOLD}, {14,58, 3, 1,WHITE},
-    {23,55, 6, 4,GOLD}, {22,56, 8, 2,GOLD}, {24,55, 3, 1,WHITE},
-    {11,47, 5, 1,ICE}, {13,45, 1, 5,ICE}, {32,60, 1, 1,WHITE},
-    {21,43, 1, 1,WHITE}, {10,54, 1, 1,TEAL}, {33,50, 1, 1,TEAL}
-};
-
-/* ROM glyphs are five columns wide, split across two LUP pages. */
-static void text(unsigned int pos, int ink, const char *s, int count)
+static void small(unsigned dst, int colors, const char *s, int limit)
 {
-    int ch, addr, n;
-    while (count-- && (ch = *s++) != 0) {
+    int ch, j;
+    const byte *glyph;
+    while (limit-- && (ch = *s++) != 0) {
+        if (ch >= 'a' && ch <= 'z') ch -= 32;
+        if (ch < 32 || ch > 95) ch = '?';
+        glyph = small_font + 4 * (ch - 32);
+        for (j = 0; j < 4; j++) pt_column(colors, *glyph++, dst++);
+    }
+}
+
+/* 10x14 for short titles, 5x14 for medium, two 5x7 lines for long titles. */
+static void heading(const char *s)
+{
+    static byte last[288], next[288];
+    int n, i, j, ch, addr, bits, x, wide;
+    for (n = 0; n < 48 && s[n]; n++);
+    wide = n <= 12;
+    memset(next, 0, sizeof(next));
+    x = 0;
+    for (i = 0; i < n; i++) {
+        ch = s[i];
         if (ch < 32 || ch > 126) ch = '?';
         addr = ch < 82 ? font32up + (ch - 32) * 5 : font82up + (ch - 82) * 5;
-        for (n = 5; n; --n)
-            SYS_VDrawBits(ink, SYS_Lup(addr++), (char *)pos++);
-        ++pos;
-    }
-}
-
-#define LABEL(x,y,fg,bg,s) text(AT(x,y), makew(fg,bg), s, 24)
-
-/* Two digits minimum; avoid pulling in printf or division. */
-static char *number(char *out, int value)
-{
-    static const int place[] = {10000, 1000, 100, 10, 1};
-    int i, d, started = 0;
-    for (i = 0; i < 5; ++i) {
-        d = '0';
-        while (value >= place[i]) {
-            value -= place[i];
-            ++d;
-            started = 1;
+        for (j = 0; j < 5; j++) {
+            bits = SYS_Lup(addr++);
+            if (n > 24) next[x++] = bits;
+            else {
+                next[x] = stretch[bits >> 4];
+                next[x+144] = stretch[bits & 15];
+                if (wide) {
+                    next[x+1] = next[x];
+                    next[x+145] = next[x+144];
+                    x++;
+                }
+                x++;
+            }
         }
-        if (started || i >= 3) *out++ = d;
+        x += wide ? 2 : 1;
     }
-    return out;
+    /* A zero glyph clears the old column without blanking the title first. */
+    for (i = 0; i < 288; i++) if (next[i] != last[i]) {
+        last[i] = next[i];
+        pt_column(makew(WHITE,INK), next[i], i < 144 ? AT(7+i,1) : AT(i-137,9));
+    }
 }
 
-void show_song(const char *title, int index, int total)
+static void number(int x, int y, int colors, int value)
 {
-    char track[12], *p;
-    int i, n;
-    const byte *r;
-
-    BOX(0, 0, 160, 120, SEA);
-    BOX(0, 0, 160, 2, TEAL);
-    BOX(0, 0, 36, 2, GOLD);
-    BOX(8, 8, 3, 5, ICE);
-    BOX(13, 5, 3, 8, GOLD);
-    BOX(18, 10, 3, 3, ICE);
-    LABEL(25, 5, GOLD, SEA, "PT3 PLAYER");
-    p = number(track, index + 1);
-    *p++ = '/';
-    p = number(p, total);
-    n = p - track;
-    text(AT(153 - n * 6, 5), makew(ICE, SEA), track, n);
-
-    BOX(4, 16, 152, 59, BLUE);
-    BOX(8, 37, 144, 1, TEAL);
-    for (n = 0; n < 49 && title[n]; ++n) ;
-    if (n <= 24) {
-        text(AT(80 - n * 3, 23), makew(WHITE, BLUE), title, n);
-    } else if (n > 48) {
-        text(AT(8, 18), makew(WHITE, BLUE), title, 24);
-        text(AT(8, 27), makew(WHITE, BLUE), title + 24, 21);
-        LABEL(134, 27, ICE, BLUE, "...");
-    } else {
-        /* Prefer the space nearest the middle that keeps both lines in bounds. */
-        int split = 0, next;
-        for (i = n - 25; i <= 24; ++i)
-            if (title[i] == ' ' && i + split < n - 1) split = i;
-        if (split) next = split + 1;
-        else next = split = n >> 1;
-        text(AT(80 - split * 3, 18), makew(WHITE, BLUE), title, split);
-        text(AT(80 - (n - next) * 3, 27), makew(WHITE, BLUE), title + next, n - next);
-    }
-
-    for (i = 0; i < sizeof(sleeve) / sizeof(sleeve[0]); ++i) {
-        r = sleeve[i];
-        BOX(r[0], r[1], r[2], r[3], r[4]);
-    }
-    /* Meter interiors: x=52..147, y=43/54/65, each 96 by 5. */
-    for (i = 0; i < 3; ++i) {
-        int y = 43 + i * 11;
-        text(AT(41, y - 1), makew(ICE, BLUE), "ABC" + i, 1);
-        BOX(51, y - 1, 98, 7, TEAL);
-        BOX(52, y, 96, 5, SEA);
-    }
-
-    BOX(4, 90, 152, 1, TEAL);
-    BOX(6, 94, 22, 10, GOLD);
-    BOX(76, 94, 35, 10, GOLD);
-    BOX(6, 107, 22, 10, GOLD);
-    LABEL(9, 95, SEA, GOLD, "< >");
-    LABEL(32, 95, WHITE, SEA, "Track");
-    LABEL(79, 95, SEA, GOLD, "START");
-    LABEL(115, 95, WHITE, SEA, "Pause");
-    LABEL(14, 108, SEA, GOLD, "A");
-    LABEL(32, 108, WHITE, SEA, "Buzz octave: LOW/HI");
-    LABEL(99, 79, ICE, SEA, "BUZZ");
+    char buf[3];
+    buf[0] = '0';
+    while (value >= 10) { value -= 10; buf[0]++; }
+    buf[1] = '0' + value;
+    buf[2] = 0;
+    small(AT(x,y), colors, buf, 2);
 }
 
-/* Call once after show_song, then only on pause or octave changes. */
-void show_mode(int paused, int high)
+void show_mode(void)
 {
-    static const byte icon[] = {0xfe,0x7c,0x7c,0x38,0x38,0x10,
-                                0xfe,0xfe,0x00,0x00,0xfe,0xfe};
-    int i, ink = paused ? makew(GOLD, SEA) : makew(ICE, SEA);
-    for (i = 0; i < 6; ++i)
-        SYS_VDrawBits(ink, icon[i + (paused ? 6 : 0)], (char *)AT(12 + i, 79));
-    text(AT(23, 79), ink, paused ? "PAUSED " : "PLAYING", 7);
-    LABEL(130, 79, GOLD, SEA, high ? "2x" : "1x");
+    static byte old_pause = 255, old_high = 255;
+    if (old_pause != paused) TYPE(5,81,GOLD,PANEL,paused ? "HOLD" : "PLAY",4);
+    if (old_high != high) TYPE(62,81,WHITE,PANEL,high ? "2" : "1",1);
+    old_pause = paused;
+    old_high = high;
+}
+
+/* Four visible rows form a ring. Cache each line as two 72x5 strips in
+   bank 1's invisible columns. Scrolling rotates the video table, not pixels. */
+static byte first, top, selected, playing, slot, part;
+static byte windows[4][64];
+byte list_dirty;
+
+static void cache_list(void)
+{
+    int i, j, y;
+    char text[28];
+    for (i = 0; i < 4; i++)
+        for (j = 0; j < 32; j++) {
+            windows[i][j*2] = videoTable[0] + 88 + ((8*i + j) & 31);
+            windows[i][j*2+1] = 0;
+        }
+    for (i = 0, y = 0; i < total; i++, y += 10) {
+        BOX(160,y,72,10,INK);
+        number(160,y,makew(CYAN,INK),i+1);
+        for (j = 0; j < 27 && titles[i][j]; j++) text[j] = titles[i][j];
+        text[j] = 0;
+        TYPE(172,y,WHITE,INK,text,15);
+        if (j > 15) TYPE(160,y+5,WHITE,INK,text+15,12);
+        TYPE(212,y+5,GOLD,INK,lengths[i],5);
+    }
+}
+
+static void marker(int row, int on)
+{
+    int y = 89 + 8 * row;
+    if (on) {
+        BOX(5,y,1,5,GOLD); BOX(6,y+1,1,3,GOLD); BOX(7,y+2,1,1,GOLD);
+    } else BOX(5,y,3,5,INK);
+}
+
+static int locate(int index)
+{
+    int n = index - first;
+    if (n < 0) n += total;
+    return n < 4 ? (top + n) & 3 : 255;
+}
+
+static void piece(int row, int item, int n)
+{
+    int x = (n & 1) ? 36 : 0;
+    pt_strip(AT(11 + 36*n,89 + 8*row), AT(160 + x,10*item + (n >= 2 ? 5 : 0)), 0x0524);
+}
+
+/* At most one 36x5 dirty rectangle per free slice. Rapid key presses are
+   coalesced: complete the exposed row, then catch up to the latest cursor. */
+static byte incoming;
+void list_step(void)
+{
+    int next;
+    if (part) {
+        if (part <= 4) piece(slot, incoming, part++ - 1);
+        else if (part == 5) {
+            if (incoming == song_index) marker(slot, 1);
+            part++;
+        } else {
+            memcpy(videoTable + 176, windows[top], 64);
+            part = 0;
+        }
+        return;
+    }
+    next = locate(cursor);
+    if (next == 255) {
+        if ((cursor + 1 == first) || (!first && cursor == total - 1)) {
+            first = first ? first - 1 : total - 1;
+            top = (top + 3) & 3;
+            slot = top;
+            incoming = first;
+        } else {
+            first = first + 1 == total ? 0 : first + 1;
+            slot = top;
+            top = (top + 1) & 3;
+            incoming = first + 3;
+            if (incoming >= total) incoming -= total;
+        }
+        marker(slot, 0);
+        part = 1;
+        return;
+    }
+    if (selected != next) {
+        if (selected != 255) BOX(0,88 + 8*selected,2,7,INK);
+        BOX(0,88 + 8*next,2,7,CYAN);
+        selected = next;
+    }
+    list_dirty = 0;
+}
+
+static void backdrop(void)
+{
+    int lane, y, x, k, color;
+    BOX(0,0,160,120,INK);
+    BOX(2,2,2,13,CYAN);
+    TYPE(141,18,SKY,INK,"/",1);
+    number(146,18,makew(WHITE,INK),total);
+    for (lane = 0, y = 32; lane < 3; lane++, y += 18) {
+        color = lane_colors[lane];
+        lane_pages[lane] = videoTable[0] + y;
+        key_state[lane] = 0;
+        TYPE(7,y-6,color,INK,"ABC" + lane,1);
+        TYPE(16,y-6,SKY,INK,"LEVEL",5);
+        BOX(43,y-5,63,3,PANEL);
+        TYPE(118,y-6,SKY,INK,"C1 - B7",7);
+        BOX(1,y,3,10,color);
+        /* Seven octaves. Two lit columns per white key, one dark separator. */
+        for (x = 7, k = 0; k < 49; k++, x += 3) BOX(x,y,2,10,KEY);
+        for (x = 7; x < 154; x += 21) {
+            BOX(x+2,y,2,6,0); BOX(x+5,y,2,6,0);
+            BOX(x+11,y,2,6,0); BOX(x+14,y,2,6,0); BOX(x+17,y,2,6,0);
+        }
+    }
+    BOX(0,80,160,8,PANEL);
+    TYPE(34,81,WHITE,PANEL,"A:BUZZ  X",9);
+    TYPE(82,81,SKY,PANEL,"UP/DN LIST",10);
+    TYPE(132,81,CYAN,PANEL,"B:GO",4);
+    cache_list();
+    selected = playing = 255;
+    for (y = 0; y < 4 && y < total; y++)
+        for (k = 0; k < 4; k++) piece(y, y, k);
+}
+
+void show_song(int count)
+{
+    static int previous = -1;
+    int old;
+    if (!total) {
+        total = count;
+        backdrop();
+    }
+    if (previous != song_index) {
+        heading(titles[song_index]);
+        if (previous < 0 || strcmp(credits[previous], credits[song_index])) {
+            int end = 7 + 4 * strlen(credits[song_index]);
+            if (previous >= 0 && end < 107) {
+                int old_end = 7 + 4 * strlen(credits[previous]);
+                if (old_end > end) BOX(end,18,old_end-end,5,INK);
+            }
+            TYPE(7,18,CYAN,INK,credits[song_index],25);
+        }
+        if (previous < 0 || !songs[previous] != !songs[song_index])
+            TYPE(109,18,SKY,INK,songs[song_index] ? "PT3" : "PSG",3);
+        number(132,18,makew(WHITE,INK),song_index + 1);
+        previous = song_index;
+    }
+    show_mode();
+    old = locate(playing);
+    if (playing != 255 && old != 255) marker(old, 0);
+    list_dirty = 1;
+    while (list_dirty) list_step();
+    playing = song_index;
+    marker(locate(playing), 1);
 }

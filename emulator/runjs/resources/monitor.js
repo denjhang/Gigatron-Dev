@@ -90,7 +90,7 @@ export function attachMonitor(cpu, vga, loader, programName, audio) {
             text('timer', `soundTimer  ${cpu.ram[0x2c]}  ·  vIRQ  ${hex(cpu.ram[0x1f6] + 256 * cpu.ram[0x1f7])}`);
             const ahead = Math.max(0, Math.round((audio.tailTime - audio.context.currentTime) * 1000));
             text('audio-queue', audio.context.state !== 'running' ? '网页音频未启动 · 点击画面启用' :
-                `网页缓冲 ${ahead} ms · 欠载 ${audio.underruns} 次 · 丢弃 ${audio.droppedSamples} 样本`);
+                `网页缓冲 ${ahead} ms · 欠载 ${audio.underruns} 次 · 丢弃 ${audio.droppedSamples} 样本 · 最长间隔 ${Math.round(audio.maxInterval * 1000)} ms`);
         }
     }
 
