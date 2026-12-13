@@ -10,12 +10,12 @@
 
 | 分卷 | GT1 字节 | 曲目（按播放顺序） |
 |---|---:|---|
-| [pator.gt1](http://127.0.0.1:8765/?gt1=pator.gt1&watch=1) | 63,020 | She Stole My Cat、Detrimentum、Vertigo |
-| [pator-02.gt1](http://127.0.0.1:8765/?gt1=pator-02.gt1&watch=1) | 61,120 | Kizuna、Not Picking Up、Parallel Visions、Spectrumizer |
-| [pator-03.gt1](http://127.0.0.1:8765/?gt1=pator-03.gt1&watch=1) | 61,649 | Solitude、Digital Espresso、Add Astra (act 2, act 3) |
-| [pator-04.gt1](http://127.0.0.1:8765/?gt1=pator-04.gt1&watch=1) | 61,683 | Ascendant、Mizerna Cicha、Galaktika、Add Astra (prologue)、Whispers、Reko7、August Melancholy |
-| [pator-05.gt1](http://127.0.0.1:8765/?gt1=pator-05.gt1&watch=1) | 57,923 | ODULA、Lost Memories、Dalthonizm - part 3、Smutek、Dalthonizm - part 2 |
-| [pator-06.gt1](http://127.0.0.1:8765/?gt1=pator-06.gt1&watch=1) | 38,784 | Sick At Heart、It's Raining Outside |
+| [pator.gt1](http://127.0.0.1:8765/?gt1=pator.gt1&watch=1) | 63,269 | She Stole My Cat、Detrimentum、Vertigo |
+| [pator-02.gt1](http://127.0.0.1:8765/?gt1=pator-02.gt1&watch=1) | 61,370 | Kizuna、Not Picking Up、Parallel Visions、Spectrumizer |
+| [pator-03.gt1](http://127.0.0.1:8765/?gt1=pator-03.gt1&watch=1) | 61,897 | Solitude、Digital Espresso、Add Astra (act 2, act 3) |
+| [pator-04.gt1](http://127.0.0.1:8765/?gt1=pator-04.gt1&watch=1) | 61,936 | Ascendant、Mizerna Cicha、Galaktika、Add Astra (prologue)、Whispers、Reko7、August Melancholy |
+| [pator-05.gt1](http://127.0.0.1:8765/?gt1=pator-05.gt1&watch=1) | 58,176 | ODULA、Lost Memories、Dalthonizm - part 3、Smutek、Dalthonizm - part 2 |
+| [pator-06.gt1](http://127.0.0.1:8765/?gt1=pator-06.gt1&watch=1) | 39,035 | Sick At Heart、It's Raining Outside |
 
 用网页左侧「GT1 程序库」按文件名或曲名找卷。点击切换 GT1，从该卷第一首播放；不需要重载整个页面。下表及链接使用服务默认端口 8765，若使用 `--port` 则以终端显示的地址为准。
 
@@ -36,17 +36,17 @@ python -I emulator/runjs/serve.py pt3.gt1
 
 | 分卷 | GT1 字节 | 曲目（按播放顺序） |
 |---|---:|---|
-| [pt3.gt1](http://127.0.0.1:8765/?gt1=pt3.gt1&watch=1) | 53,144 | Fret、di-stream nom-nom、Dizzy desertv4 mod remmcmix、To Go Crazy、2016 mmcm rmx-dizzy-loadingamiga mod final spd 7644、DiHalt Fragment^19、Pull The Rubber、VeRvE...、Memories、Dizzy theme one remmcmix、Summer of Rain |
-| [pt3-02.gt1](http://127.0.0.1:8765/?gt1=pt3-02.gt1&watch=1) | 61,243 | 2015 mmcm rmx dizzy crystal kingdoom title、DeLiVeR、Winter Vacation、I Think You Sync Autumn、CAFe ReAlT!me、H4nd5Up |
-| [pt3-03.gt1](http://127.0.0.1:8765/?gt1=pt3-03.gt1&watch=1) | 59,706 | Warm days、MF Music Realtime...、d!-fr4gmEnt re4Lt!me、Fragment dh-2018、Time Wake Up、MF18 Realtime MuSic...、Dizzy seasidev4 mod remmcmix |
-| [pt3-04.gt1](http://127.0.0.1:8765/?gt1=pt3-04.gt1&watch=1) | 31,361 | Dizzy crystalv8 mod remmcmix、Not Yet Time、Nice Place(Realtime) |
+| [pt3.gt1](http://127.0.0.1:8765/?gt1=pt3.gt1&watch=1) | 53,393 | Fret、di-stream nom-nom、Dizzy desertv4 mod remmcmix、To Go Crazy、2016 mmcm rmx-dizzy-loadingamiga mod final spd 7644、DiHalt Fragment^19、Pull The Rubber、VeRvE...、Memories、Dizzy theme one remmcmix、Summer of Rain |
+| [pt3-02.gt1](http://127.0.0.1:8765/?gt1=pt3-02.gt1&watch=1) | 61,491 | 2015 mmcm rmx dizzy crystal kingdoom title、DeLiVeR、Winter Vacation、I Think You Sync Autumn、CAFe ReAlT!me、H4nd5Up |
+| [pt3-03.gt1](http://127.0.0.1:8765/?gt1=pt3-03.gt1&watch=1) | 59,960 | Warm days、MF Music Realtime...、d!-fr4gmEnt re4Lt!me、Fragment dh-2018、Time Wake Up、MF18 Realtime MuSic...、Dizzy seasidev4 mod remmcmix |
+| [pt3-04.gt1](http://127.0.0.1:8765/?gt1=pt3-04.gt1&watch=1) | 31,612 | Dizzy crystalv8 mod remmcmix、Not Yet Time、Nice Place(Realtime) |
 
 本次选择 `2017/`、`2018/`、`2019/` 下的 26 首，加 `2000/` 下单独指定的 Fret。**仓库不附音乐文件**。本机生成的 GT1 和录音也含第三方作品，勿未经许可分发。
 
 ## 128K 和绘制预算
 
 - 参考 `lb3361/gigatron-lcc` 的 `gigatron/map128k/map.py` 和 `libcon1/map128k_asm.s`。启动时上半区从载入银行复制到 bank 2，像素在 bank 1，vCPU 地址仍是 16 位。必须从 `videoTable[0]` 取起始页（本机 2.6.37 为 `$82`，上游 `bc2964f` 为 `$88`）。`video.s` 的切页代码固定在低 32K；临时选 bank 1 时不访问 C 栈或高窗数据，写完恢复原控制位。像素和波形不共用内存。
-- 参考 OLED 的三通道行与四行曲单。标题按长度用双宽双高、双高或双行，作者、时长和状态使用 3×5 小字。七八度键盘取**已提交**的实际相位增量，不是预读的下一音；超出 C1–B7 按八度折回。白键只涂下端，黑键涂键头，每路分五级颜色。音量条显示程序输出增益而非实测声压。
+- 参考 OLED 的三通道行与四行曲单。标题按长度用双宽双高、双高或双行，作者、时长和状态使用 3×5 小字。七八度键盘取**已提交**的实际相位增量，不是预读的下一音；超出 C1–B7 按八度折回。白键整键着色，黑键上下各保留一行黑边，中间 2×4 像素着色。由键底色渐变到通道色，增益分档起点为白键 0、1、12、40，黑键 0、1、12、60，64 色量化后相邻档可能同色。音量条显示程序输出增益而非实测声压。
 - 全屏背景只画一次。`pt_refresh` 在每拍解码后按扫描线余量轮转检查 0–3 路，每路最多一次。模式 1 计入垂直消隐的额外计算时间，模式 2/3 按可见区的双倍以上执行机会缩短预留。`pt_lane` 批量取上次的相位步长、键位、力度和配色；键位和亮度都不变时不重画琴键，音量只填变化的差额。列表条目缓存于 bank 1 不可见的列，滚动时轮换 32 行的行表，分四次复制新行的 36×5 区域；移动游标不重置音乐时钟。网页 VGA 在 16 物理行的带内记录脏矩形，静止帧不上传。声音启用后以音频设备时钟推动仿真，挂起时 GT1 仍能无声运行。
 
 ### 钢琴区刷新实测（2026-12-13）

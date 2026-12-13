@@ -216,16 +216,23 @@ function checkLanes() {
     // Read physical video bank 1 after drawing, before the next commit.
     for (let i = 0; i < 3; i++) {
         const p = laneData + i * 10;
-        const x = ram[p + 2], black = ram[p + 3], gain = ram[p + 4];
+        const x = ram[p + 2], shape = ram[p + 3], gain = ram[p + 4];
         const y = ram[p + 7];
         assert.equal(y, ram[0x100] + 32 + 18 * i);
-        assert(gain <= 63 && black <= 1);
+        assert(gain <= 63 && [0, 1, 64].includes(shape));
         const bar = ((y - 5) << 8) + 43;
         for (let j = 0; j < 63; j++) assert.equal(ram[bar + j], j < gain ? ram[p + 6] : 0x20);
         if (x) {
-            const key = ((y + (black ? 0 : 6)) << 8) + x;
-            assert.equal(ram[key], ram[p + 5]);
-            assert.equal(ram[key + 1], ram[p + 5]);
+            const black = shape === 64;
+            const shade = ram[p + 5];
+            if (!gain || gain >= (black ? 60 : 40)) assert.equal(shade, gain ? ram[p + 6] : black ? 0 : 63);
+            else if (black) assert(shade > 0 && shade !== ram[p + 6]);
+            for (let row = 0; row < (black ? 6 : 10); row++) {
+                const key = ((y + row) << 8) + x;
+                const face = black && (row === 0 || row === 5) ? 0 : shade;
+                assert.equal(ram[key], !shape && row < 6 ? 0 : face);
+                assert.equal(ram[key + 1], face);
+            }
         }
     }
 }

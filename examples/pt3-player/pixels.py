@@ -40,13 +40,19 @@ def emit(array):
     array('pitch_lo', [note(i) for i in range(512)], 'byte')
     array('pitch_mid', [note(i + 4) for i in range(0, 4096, 8)], 'byte')
     array('pitch_hi', [note(i + 32) for i in range(0, 32768, 64)], 'byte')
-    # Packed x + key type; white keys highlight their foot, black their head.
+    # High byte: narrow white stem, full white (C/F), or black palette offset.
     pitch_x = (0, 2, 3, 5, 6, 9, 11, 12, 14, 15, 17, 18)
+    shape = (1, 64, 0, 64, 0, 1, 64, 0, 64, 0, 64, 0)
     array('key_xy', [0] + [7 + 21 * (i // 12) + pitch_x[i % 12] +
-                          (256 if i % 12 in (1, 3, 6, 8, 10) else 0) for i in range(84)])
-    # Five shades, darkest to brightest, for each voice in BBGGRR.
-    for name, colors in [('a', [0x14, 0x24, 0x28, 0x2c, 0x3c]),
-                         ('b', [0x02, 0x03, 0x07, 0x0b, 0x0f]),
-                         ('c', [0x21, 0x22, 0x23, 0x33, 0x37])]:
-        array('shades_' + name, [colors[sum(g >= n for n in (4, 10, 21, 39))]
-                                 for g in range(64)], 'byte')
+                          256 * shape[i % 12] for i in range(84)])
+    # BBGGRR. Quantize offline, preserving a visible first step at low gain.
+    for name, ink in zip('abc', (0x3c, 0x0f, 0x37)):
+        shades = []
+        for base in (63, 0):
+            peak = 40 if base else 60
+            for gain in range(64):
+                level = 0 if not gain else 1 + (gain >= 12) + (gain >= peak)
+                shades.append(sum((((base >> b & 3) * (3 - level) +
+                                    (ink >> b & 3) * level + 1) // 3) << b
+                                  for b in (0, 2, 4)))
+        array('shades_' + name, shades, 'byte')
