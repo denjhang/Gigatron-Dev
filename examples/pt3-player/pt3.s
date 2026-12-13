@@ -206,7 +206,10 @@ def scope():
         LDW(R20);STXW(R8,28)
 
         label('.volume')
-        LDSB(R17);_BGE('.level')
+        LDSB(R17);_BLT('.gain_slide')
+        LDW(R16);_BNE('.level')
+        LD(R17+1);ANDI(15);_BRA('.gain_index')
+        label('.gain_slide')
         LD(R17);ANDI(64);_BEQ('.fade')
         LDW(R16);SUBI(15);_BGE('.level');ADDI(16);_BRA('.slide')
         label('.fade')
@@ -218,19 +221,29 @@ def scope():
         label('.floor')
         SUBI(15);_BLE('.ceiling');LDI(0)
         label('.ceiling')
-        ADDI(15);STW(R16);LD(R13+1);ADDW(R16);ADDWI('volume_table');PEEKA(R16)
+        ADDI(15)
+        label('.gain_index')
+        STW(R16);LD(R13+1);ADDW(R16);ADDWI('volume_table');PEEKA(R16)
         LD(R12+1);STW(R19)
         LD(R17);XORI(1);ANDW(R19);ST(R19)          # buzz = envelope && !(a & 1)
 
-        # Signed five-bit offset. Bit 7 of the mixer selects envelope vs noise.
-        LD(R17);ANDI(62);_BEQ('.delta');_SHRIU(1);XORI(16);SUBI(16)
-        label('.delta')
+        # A zero delta cannot change the accumulated offset even if the
+        # sample requests a store. The common zero-envelope path saves
+        # enough time to update another lane on some mode-1 ticks.
+        LD(R17);ANDI(62);_BNE('.offset_delta')
+        LDSB(R17+1);_BGE('.noise_zero')
+        LDXW(R8,24);_BEQ('.gate');STW(R15);_BRA('.env_add')
+        label('.noise_zero')
+        LDXW(R8,26);STW(R15);_BRA('.period')
+        label('.offset_delta')
+        _SHRIU(1);XORI(16);SUBI(16)
         STW(R15);LDSB(R17+1);_BGE('.noise')
         LDXW(R8,24);ADDW(R15);STW(R15)
         LD(R17+1);ANDI(32);_BEQ('.env')
         LDW(R15);STXW(R8,24)
         label('.env')
         LDW(R15);_BEQ('.gate')
+        label('.env_add')
         MOVIW('env_add',R20);DEEKV(R20);ADDW(R15);DOKE(R20);_BRA('.gate')
         label('.noise')
         LDXW(R8,26);ADDW(R15);STW(R15)
@@ -297,7 +310,11 @@ def scope():
         LD('frameCount');SUBW(R8);ST(T0);LDSB(T0)
         BLT('.poll');BGT('.due')
         LD('videoY');ST(T0);ANDI(1);BNE('.blank')
-        LD(T0);LSLW(2);ADDI(80);BRA('.test')
+        # Once visible, only the transition back to blanking can change
+        # frameCount. Keep the final poll short regardless of drawing time.
+        label('.visible')
+        LD(T0);LSLW(2);ADDI(80);SUBW(R9);BGE('.due')
+        LD('videoY');ST(T0);ANDI(1);BEQ('.visible');BRA('.poll')
         label('.blank')
         # During blanking COPYN runs much faster than in ABC-. Compensate
         # only for mode 1 (B visible, D blank) on the stock 128k7s8 raster.

@@ -10,12 +10,12 @@
 
 | 分卷 | GT1 字节 | 曲目（按播放顺序） |
 |---|---:|---|
-| [pator.gt1](http://127.0.0.1:8765/?gt1=pator.gt1&watch=1) | 62,464 | She Stole My Cat、Detrimentum、Vertigo |
-| [pator-02.gt1](http://127.0.0.1:8765/?gt1=pator-02.gt1&watch=1) | 60,563 | Kizuna、Not Picking Up、Parallel Visions、Spectrumizer |
-| [pator-03.gt1](http://127.0.0.1:8765/?gt1=pator-03.gt1&watch=1) | 61,091 | Solitude、Digital Espresso、Add Astra (act 2, act 3) |
-| [pator-04.gt1](http://127.0.0.1:8765/?gt1=pator-04.gt1&watch=1) | 61,129 | Ascendant、Mizerna Cicha、Galaktika、Add Astra (prologue)、Whispers、Reko7、August Melancholy |
-| [pator-05.gt1](http://127.0.0.1:8765/?gt1=pator-05.gt1&watch=1) | 57,370 | ODULA、Lost Memories、Dalthonizm - part 3、Smutek、Dalthonizm - part 2 |
-| [pator-06.gt1](http://127.0.0.1:8765/?gt1=pator-06.gt1&watch=1) | 38,230 | Sick At Heart、It's Raining Outside |
+| [pator.gt1](http://127.0.0.1:8765/?gt1=pator.gt1&watch=1) | 63,020 | She Stole My Cat、Detrimentum、Vertigo |
+| [pator-02.gt1](http://127.0.0.1:8765/?gt1=pator-02.gt1&watch=1) | 61,120 | Kizuna、Not Picking Up、Parallel Visions、Spectrumizer |
+| [pator-03.gt1](http://127.0.0.1:8765/?gt1=pator-03.gt1&watch=1) | 61,649 | Solitude、Digital Espresso、Add Astra (act 2, act 3) |
+| [pator-04.gt1](http://127.0.0.1:8765/?gt1=pator-04.gt1&watch=1) | 61,683 | Ascendant、Mizerna Cicha、Galaktika、Add Astra (prologue)、Whispers、Reko7、August Melancholy |
+| [pator-05.gt1](http://127.0.0.1:8765/?gt1=pator-05.gt1&watch=1) | 57,923 | ODULA、Lost Memories、Dalthonizm - part 3、Smutek、Dalthonizm - part 2 |
+| [pator-06.gt1](http://127.0.0.1:8765/?gt1=pator-06.gt1&watch=1) | 38,784 | Sick At Heart、It's Raining Outside |
 
 用网页左侧「GT1 程序库」按文件名或曲名找卷。点击切换 GT1，从该卷第一首播放；不需要重载整个页面。下表及链接使用服务默认端口 8765，若使用 `--port` 则以终端显示的地址为准。
 
@@ -36,10 +36,10 @@ python -I emulator/runjs/serve.py pt3.gt1
 
 | 分卷 | GT1 字节 | 曲目（按播放顺序） |
 |---|---:|---|
-| [pt3.gt1](http://127.0.0.1:8765/?gt1=pt3.gt1&watch=1) | 52,588 | Fret、di-stream nom-nom、Dizzy desertv4 mod remmcmix、To Go Crazy、2016 mmcm rmx-dizzy-loadingamiga mod final spd 7644、DiHalt Fragment^19、Pull The Rubber、VeRvE...、Memories、Dizzy theme one remmcmix、Summer of Rain |
-| [pt3-02.gt1](http://127.0.0.1:8765/?gt1=pt3-02.gt1&watch=1) | 60,686 | 2015 mmcm rmx dizzy crystal kingdoom title、DeLiVeR、Winter Vacation、I Think You Sync Autumn、CAFe ReAlT!me、H4nd5Up |
-| [pt3-03.gt1](http://127.0.0.1:8765/?gt1=pt3-03.gt1&watch=1) | 59,150 | Warm days、MF Music Realtime...、d!-fr4gmEnt re4Lt!me、Fragment dh-2018、Time Wake Up、MF18 Realtime MuSic...、Dizzy seasidev4 mod remmcmix |
-| [pt3-04.gt1](http://127.0.0.1:8765/?gt1=pt3-04.gt1&watch=1) | 30,810 | Dizzy crystalv8 mod remmcmix、Not Yet Time、Nice Place(Realtime) |
+| [pt3.gt1](http://127.0.0.1:8765/?gt1=pt3.gt1&watch=1) | 53,144 | Fret、di-stream nom-nom、Dizzy desertv4 mod remmcmix、To Go Crazy、2016 mmcm rmx-dizzy-loadingamiga mod final spd 7644、DiHalt Fragment^19、Pull The Rubber、VeRvE...、Memories、Dizzy theme one remmcmix、Summer of Rain |
+| [pt3-02.gt1](http://127.0.0.1:8765/?gt1=pt3-02.gt1&watch=1) | 61,243 | 2015 mmcm rmx dizzy crystal kingdoom title、DeLiVeR、Winter Vacation、I Think You Sync Autumn、CAFe ReAlT!me、H4nd5Up |
+| [pt3-03.gt1](http://127.0.0.1:8765/?gt1=pt3-03.gt1&watch=1) | 59,706 | Warm days、MF Music Realtime...、d!-fr4gmEnt re4Lt!me、Fragment dh-2018、Time Wake Up、MF18 Realtime MuSic...、Dizzy seasidev4 mod remmcmix |
+| [pt3-04.gt1](http://127.0.0.1:8765/?gt1=pt3-04.gt1&watch=1) | 31,361 | Dizzy crystalv8 mod remmcmix、Not Yet Time、Nice Place(Realtime) |
 
 本次选择 `2017/`、`2018/`、`2019/` 下的 26 首，加 `2000/` 下单独指定的 Fret。**仓库不附音乐文件**。本机生成的 GT1 和录音也含第三方作品，勿未经许可分发。
 
@@ -47,7 +47,20 @@ python -I emulator/runjs/serve.py pt3.gt1
 
 - 参考 `lb3361/gigatron-lcc` 的 `gigatron/map128k/map.py` 和 `libcon1/map128k_asm.s`。启动时上半区从载入银行复制到 bank 2，像素在 bank 1，vCPU 地址仍是 16 位。必须从 `videoTable[0]` 取起始页（本机 2.6.37 为 `$82`，上游 `bc2964f` 为 `$88`）。`video.s` 的切页代码固定在低 32K；临时选 bank 1 时不访问 C 栈或高窗数据，写完恢复原控制位。像素和波形不共用内存。
 - 参考 OLED 的三通道行与四行曲单。标题按长度用双宽双高、双高或双行，作者、时长和状态使用 3×5 小字。七八度键盘取**已提交**的实际相位增量，不是预读的下一音；超出 C1–B7 按八度折回。白键只涂下端，黑键涂键头，每路分五级颜色。音量条显示程序输出增益而非实测声压。
-- 全屏背景只画一次。按键、增益和文字保留上次数据；每次只给有空余的 tick 安排一路更新。列表条目缓存于 bank 1 不可见的列，滚动时轮换 32 行的行表，分四次复制新行的 36×5 区域；移动游标不重置音乐时钟。网页 VGA 在 16 物理行的带内记录脏矩形，静止帧不上传。声音启用后以音频设备时钟推动仿真，挂起时 GT1 仍能无声运行。
+- 全屏背景只画一次。`pt_refresh` 在每拍解码后按扫描线余量轮转检查 0–3 路，每路最多一次。模式 1 计入垂直消隐的额外计算时间，模式 2/3 按可见区的双倍以上执行机会缩短预留。`pt_lane` 批量取上次的相位步长、键位、力度和配色；键位和亮度都不变时不重画琴键，音量只填变化的差额。列表条目缓存于 bank 1 不可见的列，滚动时轮换 32 行的行表，分四次复制新行的 36×5 区域；移动游标不重置音乐时钟。网页 VGA 在 16 物理行的带内记录脏矩形，静止帧不上传。声音启用后以音频设备时钟推动仿真，挂起时 GT1 仍能无声运行。
+
+### 钢琴区刷新实测（2026-12-13）
+
+`node tests/pt3-replay.mjs --gt1 build/pator-02.gt1 --song 4 --mode 1 --frames 900 --visual --summary`。按每次 VSYNC 比较键盘和音量条区域（逻辑行 26–77），不计标题和曲单。`changeFps` 是每秒有像素变化的帧数，不是 VGA 约 60 Hz 的扫描频率；`checksPerLaneHz` 是三路平均每秒检查次数，长音无需每次重画。新布局在绘制结束后还检查显存中的键色和电平条。
+
+| 曲目 | 变化帧/秒，原版 → 多路 | 每路检查/秒，原版 → 多路 |
+|---|---:|---:|
+| She Stole My Cat | 20.39 → 35.66 | 7.06 → 16.91 |
+| Spectrumizer | 21.33 → 34.66 | 12.31 → 30.66 |
+| Solitude | 29.86 → 40.32 | 14.24 → 38.85 |
+| Fret | 24.66 → 40.72 | 8.13 → 19.24 |
+
+以上均为前 900 帧、未滚动曲单的定周期对照。两版每首都是 751 拍，同曲四声道寄存器摘要一致。猫曲仍有 4 个间隔偏离 20 ms 超过 1 ms，其他三首在该窗口均为零；不能据此推断整曲都无抖动。
 
 ## 为什么直接读 PT3 比反推音符可靠
 
@@ -112,6 +125,7 @@ node tests/pt3-replay.mjs --loop --controls --dump build/fret
 node tests/pt3-replay.mjs --song 2 --loop --dump build/di-stream
 node tests/pt3-replay.mjs --low --frames 900 --dump build/fret-low
 node tests/pt3-replay.mjs --scroll --frames 900 --controls --summary
+node tests/pt3-replay.mjs --gt1 build/pator-02.gt1 --song 4 --mode 1 --rapid --loop --summary
 python -I tests/pt3-albums.py 'X:/path/to/pator' --pator --mode 2 --jobs 3
 for mode in 0 1 2 3; do node tests/pt3-replay.mjs --mode "$mode" --frames 900 --summary; done
 python -I tests/pt3-albums.py 'X:/path/to/mmcm' --jobs 4
@@ -119,6 +133,8 @@ python -I tests/pt3-albums.py 'X:/path/to/mmcm' --jobs 4 --mode 2
 ```
 
 不加 `--mode` 测程序实际启动模式。指定模式时，测试在选曲完成的 VSYNC 边界将 RAM `$0A..0C` 设为原 ROM 对应的 B/C/D 行处理入口，逐帧检查，既不改 ROM 也不改 GT1。`--scroll` 以 30 帧为周期模拟上下滚动；`--controls` 验证暂停、切歌、浏览、确认、手动八度、Select 四档回转。`--summary` 的 `registerHash` 覆盖每拍四路的波形、增益、相位步长，不含自由运行的相位；比较摘要时要确保 `initialTicks` 和 `count` 都一致。
+
+`--rapid` 在正式计时前交替左右切歌，使用 6–30 帧的七种按键间隔，不等待每首就绪。逐次核对曲号，每组回到原曲后比较标题区像素，最后再中断一次切歌回到原曲。去掉 `--rapid` 用相同参数对照整曲 `registerHash`。切换期间播放器先静音，在列表、字形和每批 12 列标题之间继续读取左右键，不逐首排队试听。模式 1 从 Parallel Visions 切到 Spectrumizer 到第一拍实测约 404 ms，不含网页缓冲。
 
 时间报告以原生 CPU 周期换算毫秒：`gapMs` 在连续两次四路寄存器写完后用 `ticks` 低字节写入作标记，`outside1ms` 统计偏离 20 ms 超过 1 ms 的间隔数。`decodeMs` 从 `advance` 入口到首次回到 `main`，包括 ROM 在此间输出视频的时间，不包括等拍和显示更新。`--build` 可给 `pt3-albums.py` 指定另一份 GT1 与映射所在目录，方便同曲对照。短窗口 `tick 数 / 时间` 受首尾截断影响，不宜只看平均值。
 

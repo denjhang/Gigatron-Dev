@@ -93,6 +93,27 @@ test('music keeps up through repeated 150 ms renderer gaps without a burst or dr
     assert(Math.abs(a.tailTime - a.context.currentTime - .2) < 1e-9);
 });
 
+test('after a music underrun the new queue replaces, not adds to, catch-up time', () => {
+    const a = new Audio({hz: 44100, outx: 128}, 8, true);
+    a.context.state = 'running';
+    a.elapsed(0, true);
+    function step(delta) {
+        a.context.currentTime += delta;
+        const seconds = a.elapsed(a.context.currentTime, true);
+        for (let n = Math.round(a.rate * seconds); n > 0; n--) a.tick();
+        return seconds;
+    }
+    for (let i = 0; i < 100; i++) step(.008);
+    for (const stall of [.55, 60]) {
+        step(stall);
+        for (let i = 0; i < 62; i++) assert(Math.abs(step(.008) - .008) < 1e-9);
+        const lead = a.tailTime - a.context.currentTime;
+        assert(lead >= .18 && lead <= .22, `unexpected queue lead: ${lead}`);
+    }
+    assert.equal(a.underruns, 2);
+    assert.equal(a.droppedSamples, 0);
+});
+
 test('a full queue drops only the excess samples, not the next buffer', () => {
     const a = output();
     for (let i = 0; i < 8; i++) buffer(a);

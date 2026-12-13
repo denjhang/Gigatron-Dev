@@ -106,6 +106,9 @@ export class Audio {
         /* if the tail can't keep ahead of realtime, jump it to now */
         if (this.tailTime < currentTime) {
             this.underruns++;
+            // The new lead replaces the lost queue. Replaying the old time
+            // debt as well would run the CPU ahead and double input latency.
+            this.debt = 0;
             this.headTime = this.tailTime = currentTime + (this.music ? 8 : 3) * buffer.duration;
             this.headBufferIndex = tailBufferIndex;
             scheduled = 0;

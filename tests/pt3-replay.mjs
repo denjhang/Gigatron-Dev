@@ -1,5 +1,5 @@
 // Node 24: node tests/pt3-replay.mjs [--gt1 build/pt3-02.gt1] [--song 2] [--high | --low]
-//   [--frames N] [--mode 0..3] [--loop] [--dump DIR] [--controls] [--scroll]
+//   [--frames N] [--mode 0..3] [--loop] [--dump DIR] [--controls] [--scroll] [--rapid] [--visual]
 // --frames counts complete VSYNC periods after setup (600; --loop caps at 36000, or 120000 in mode 0).
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -10,12 +10,13 @@ import { parseArgs } from 'node:util';
 import { Gigatron } from '../emulator/runjs/resources/gigatron.js';
 import { Vga, HSYNC, VSYNC } from '../emulator/runjs/resources/vga.js';
 import { findSysExec, loadGt1 } from '../emulator/runjs/resources/gt1.js';
-import { ROM_128K7S8, validMap } from '../emulator/runjs/resources/profile.js';
+import { FrameMeter, ROM_128K7S8, validMap } from '../emulator/runjs/resources/profile.js';
 
 const { values } = parseArgs({ options: {
     gt1: { type: 'string' }, frames: { type: 'string' }, song: { type: 'string' },
     high: { type: 'boolean' }, low: { type: 'boolean' }, dump: { type: 'string' }, controls: { type: 'boolean' },
-    scroll: { type: 'boolean' }, loop: { type: 'boolean' }, summary: { type: 'boolean' }, mode: { type: 'string' },
+    scroll: { type: 'boolean' }, rapid: { type: 'boolean' }, loop: { type: 'boolean' },
+    visual: { type: 'boolean' }, summary: { type: 'boolean' }, mode: { type: 'string' },
 } });
 const lines = 521, lineCycles = 200, frameCycles = lines * lineCycles;
 const loopBudget = values.mode === '0' ? 120000 : 36000;
@@ -80,12 +81,23 @@ for (const f of map.fragments) {
     if (f.kind === 'CODE' && f.name === 'main') mainCode.fill(1, f.start, f.end);
 }
 const decodeCycles = [], gaps = [];
+const laneEntry = map.fragments.find(f => f.name === 'pt_lane')?.start;
+const waitEntry = map.fragments.find(f => f.name === 'pt_wait')?.start;
+let laneCalls = 0, pendingLanes = 0;
 let decodeStart = 0;
 function scan(measure = false, partial = false) {
     let line = 0, low = ram[ticks];
     for (let cycle = 1; cycle <= frameCycles; cycle++) {
         if (measure && cpu.pc === 0x307) {
             const pc = cpu.y * 256 + cpu.x;
+            if (values.visual && pc === laneEntry) {
+                laneCalls++;
+                assert(++pendingLanes <= 3, 'More than three lanes in a tick');
+            }
+            if (values.visual && pc === waitEntry && pendingLanes) {
+                if (laneData) checkLanes();
+                pendingLanes = 0;
+            }
             if (pc === entry) decodeStart = frames * frameCycles + cycle;
             else if (decodeStart && mainCode[pc]) {
                 decodeCycles.push(frames * frameCycles + cycle - decodeStart);
@@ -157,8 +169,66 @@ const raster = () => rasters.findIndex(r => r.every((v, i) => ram[10 + i] === v)
 if (values.mode !== undefined) ram.set(rasters[values.mode], 10);
 const mode = raster();
 assert.notEqual(mode, -1, 'Unknown raster');
+if (values.rapid) {
+    // Unlike tap(), never wait for setup between presses. A missed pair can
+    // land on the right song, so check every edge as well as the final title.
+    assert(map.tracks?.length > 1, '--rapid needs a multi-song album');
+    const header = () => picture().subarray(0, 24 * 160);
+    for (let n = 0; n < 10; n++) scan();
+    const original = header();
+    const steps = [7, 12, 9, 6, 15, 20, 30];
+    for (const period of steps) {
+        for (let i = 0; i < 12; i++) {
+            const direction = i % 2 ? RIGHT : LEFT;
+            const expected = i % 2 ? song - 1 : (song - 2 + map.tracks.length) % map.tracks.length;
+            for (let j = 0; j < period; j++) {
+                cpu.inReg = j < 4 ? 255 ^ direction : 255;
+                scan();
+            }
+            assert.equal(ram[index], expected, `Lost press ${i+1} at ${period}-frame spacing`);
+        }
+        waitFor(() => ram[ready] && tickWord() > 1, 100, 'No sound after rapid switches');
+        assert.deepEqual(header(), original, 'Stale header after rapid switches');
+    }
+    // End on an interrupted switch, before tick 1, for registerHash comparisons.
+    cpu.inReg = 255 ^ LEFT;
+    for (let n = 0; n < 9; n++) { if (n === 4) cpu.inReg = 255; scan(); }
+    tap(RIGHT, index, 'Return after rapid switches', true);
+    assert.equal(ram[index], song - 1);
+    assert.equal(tickWord(), 0);
+    console.log('Rapid switches OK', steps.length * 12 + 2);
+}
 const initialTicks = tickWord(), initialLoops = values.loop ? ram[loops] : 0;
 console.log('GT1', path, hash, { warmup, mode, song, high: ram[high], initialTicks, budget });
+
+// Count real VGA changes only in the three rows, excluding titles and
+// list scrolling. The original player has no packed cache; it can still
+// serve as a reference for rates and audio hashes.
+const laneData = values.visual && map.fragments.some(f => f.name === 'lanes') ? address('lanes', 30) : 0;
+const meter = values.visual && new FrameMeter(0);
+if (meter) {
+    assert(laneEntry && waitEntry, 'Need a keyboard player map');
+    const stride = 640 * 4 * 4;
+    vga.onFrame = pixels => meter.frame(pixels.subarray(26 * stride, 78 * stride));
+    vga.onFrame(vga.pixels);
+}
+function checkLanes() {
+    // Read physical video bank 1 after drawing, before the next commit.
+    for (let i = 0; i < 3; i++) {
+        const p = laneData + i * 10;
+        const x = ram[p + 2], black = ram[p + 3], gain = ram[p + 4];
+        const y = ram[p + 7];
+        assert.equal(y, ram[0x100] + 32 + 18 * i);
+        assert(gain <= 63 && black <= 1);
+        const bar = ((y - 5) << 8) + 43;
+        for (let j = 0; j < 63; j++) assert.equal(ram[bar + j], j < gain ? ram[p + 6] : 0x20);
+        if (x) {
+            const key = ((y + (black ? 0 : 6)) << 8) + x;
+            assert.equal(ram[key], ram[p + 5]);
+            assert.equal(ram[key + 1], ram[p + 5]);
+        }
+    }
+}
 
 function picture() {
     // One byte per 4x4 VGA cell: 160x120, 00BBGGRR, row-major.
@@ -279,6 +349,11 @@ if (values.scroll) {
     assert(moves >= Math.floor(frames / 30), 'Lost cursor presses');
 }
 const seconds = frames * frameCycles / cpu.hz;
+if (meter) {
+    console.log('Keyboard', {changedFrames: meter.changes, changeFps: +(meter.changes / seconds).toFixed(2),
+        laneCalls, checksPerLaneHz: +(laneCalls / (3 * seconds)).toFixed(2)});
+    vga.onFrame = null;
+}
 const tail = frames - lastCycle / frameCycles;
 if (tail > 2 + 4 / lines) anomaly(`no tick for final ${tail.toFixed(3)} frames`, frames);
 function timings(samples) {

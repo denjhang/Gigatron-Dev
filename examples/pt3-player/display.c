@@ -5,10 +5,12 @@
 extern void pt_strip(unsigned dst, unsigned src, unsigned size);
 extern void pt_box(unsigned pos, int ink, unsigned size);
 extern void pt_column(int colors, int bits, unsigned pos);
+extern void pt_title(unsigned dst, byte *last, const byte *next);
 extern const byte small_font[], stretch[], shades_a[], shades_b[], shades_c[];
 extern const char *titles[], *credits[], *lengths[];
 extern const byte *songs[];
-extern byte song_index, cursor, paused, high;
+extern byte song_index, cursor, paused, high, ready;
+extern int poll_song(void);
 #define AT(x,y) makew(videoTable[0] + (y), (x))
 #define BOX(x,y,w,h,c) pt_box(AT(x,y), c, makew(h,w))
 #define TYPE(x,y,fg,bg,s,n) small(AT(x,y), makew(fg,bg), s, n)
@@ -17,8 +19,9 @@ enum { INK = 0x10, PANEL = 0x20, SKY = 0x39, WHITE = 0x3f,
        CYAN = 0x3c, GOLD = 0x0f, ROSE = 0x37, KEY = 0x3f };
 const byte *palettes[] = {shades_a, shades_b, shades_c};
 const byte lane_colors[] = {CYAN, GOLD, ROSE};
-byte lane_pages[3], last_gain[3];
-unsigned key_state[3];
+/* Five words per lane (video.s): previous step, key position, gain/shade,
+   meter color/video page, palette address. One COPYN before bank switching. */
+unsigned lanes[3][5];
 static int total;
 
 static void small(unsigned dst, int colors, const char *s, int limit)
@@ -30,6 +33,7 @@ static void small(unsigned dst, int colors, const char *s, int limit)
         if (ch < 32 || ch > 95) ch = '?';
         glyph = small_font + 4 * (ch - 32);
         for (j = 0; j < 4; j++) pt_column(colors, *glyph++, dst++);
+        if (!ready && !(limit & 3)) poll_song();
     }
 }
 
@@ -43,6 +47,7 @@ static void heading(const char *s)
     memset(next, 0, sizeof(next));
     x = 0;
     for (i = 0; i < n; i++) {
+        if (!(i & 1) && poll_song()) return;
         ch = s[i];
         if (ch < 32 || ch > 126) ch = '?';
         addr = ch < 82 ? font32up + (ch - 32) * 5 : font82up + (ch - 82) * 5;
@@ -62,10 +67,10 @@ static void heading(const char *s)
         }
         x += wide ? 2 : 1;
     }
-    /* A zero glyph clears the old column without blanking the title first. */
-    for (i = 0; i < 288; i++) if (next[i] != last[i]) {
-        last[i] = next[i];
-        pt_column(makew(WHITE,INK), next[i], i < 144 ? AT(7+i,1) : AT(i-137,9));
+    /* Keep last in sync even if navigation interrupts a partial title. */
+    for (i = 0; i < 288; i += 12) {
+        if (poll_song()) return;
+        pt_title(i < 144 ? AT(7+i,1) : AT(i-137,9), last+i, next+i);
     }
 }
 
@@ -187,8 +192,8 @@ static void backdrop(void)
     number(146,18,makew(WHITE,INK),total);
     for (lane = 0, y = 32; lane < 3; lane++, y += 18) {
         color = lane_colors[lane];
-        lane_pages[lane] = videoTable[0] + y;
-        key_state[lane] = 0;
+        lanes[lane][3] = makew(videoTable[0] + y, color);
+        lanes[lane][4] = (unsigned)palettes[lane];
         TYPE(7,y-6,color,INK,"ABC" + lane,1);
         TYPE(16,y-6,SKY,INK,"LEVEL",5);
         BOX(43,y-5,63,3,PANEL);
@@ -219,8 +224,17 @@ void show_song(int count)
         total = count;
         backdrop();
     }
+    show_mode();
+    old = locate(playing);
+    if (playing != 255 && old != 255) marker(old, 0);
+    list_dirty = 1;
+    while (list_dirty) {
+        list_step();
+        poll_song();
+    }
+    playing = song_index;
+    marker(locate(playing), 1);
     if (previous != song_index) {
-        heading(titles[song_index]);
         if (previous < 0 || strcmp(credits[previous], credits[song_index])) {
             int end = 7 + 4 * strlen(credits[song_index]);
             if (previous >= 0 && end < 107) {
@@ -233,12 +247,6 @@ void show_song(int count)
             TYPE(109,18,SKY,INK,songs[song_index] ? "PT3" : "PSG",3);
         number(132,18,makew(WHITE,INK),song_index + 1);
         previous = song_index;
+        heading(titles[song_index]);
     }
-    show_mode();
-    old = locate(playing);
-    if (playing != 255 && old != 255) marker(old, 0);
-    list_dirty = 1;
-    while (list_dirty) list_step();
-    playing = song_index;
-    marker(locate(playing), 1);
 }

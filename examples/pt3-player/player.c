@@ -14,6 +14,7 @@ extern void show_mode(void);
 extern void list_step(void);
 extern byte list_dirty;
 extern int pt_spare(int frame, int line);
+extern int pt_refresh(int frame, int line, int bar);
 extern void pt_lane(int lane);
 #ifdef HAS_PSG
 extern void extra_begin(void);
@@ -186,7 +187,8 @@ static void init_module(void)
     version = song[13] >= '5' && song[13] <= '7' ? song[13] - '0' : 6;
     speed = song[100];
     position = countdown = 0;
-    shape = env_count = env_slide = env_base = sync_interval = slow_level = 0;
+    shape = attack = sync_interval = slow_level = env_count = env_delay = 0;
+    slow_phase = env_slide = env_base = env_step = 0;
     last_trigger = 0xff9c;
     /* Resolve the module's unaligned pointers once, not on every note. */
     for (i = 0; i < 32; i++) samples[i] = OBJECT(105 + 2 * i);
@@ -202,33 +204,59 @@ static void init_module(void)
     pt_cell(voices);
 }
 
+/* Keep the requested track separate from the one being painted. Never
+   restart the decoder recursively or let a held key count as another tap. */
+static byte held, requested;
+
+static void navigate(byte pressed)
+{
+    if (pressed & buttonRight) requested = requested + 1 == SONG_COUNT ? 0 : requested + 1;
+    else if (pressed & buttonLeft) requested = requested ? requested - 1 : SONG_COUNT - 1;
+    else if (pressed & buttonB) requested = cursor;
+}
+
+int poll_song(void)
+{
+    byte keys = ~buttonState & (buttonLeft | buttonRight);
+    byte pressed = keys & ~held;
+    held = (held & ~(buttonLeft | buttonRight)) | keys;
+    if (pressed) navigate(pressed);
+    return requested != song_index;
+}
+
 static void begin(void)
 {
     sound_all_off();
     if (ready) { pt_lane(0); pt_lane(1); pt_lane(2); }
     ready = 0;
-    cursor = song_index;
-    song = songs[song_index];
     ticks = loops = paused = 0;
+    for (;;) {
+        cursor = song_index = requested;
+        show_song(SONG_COUNT);
+        if (requested != song_index) continue;
+        song = songs[song_index];
 #ifdef HAS_PSG
-    if (!song) extra_begin();
-    else
+        if (!song) extra_begin();
+        else
 #endif
-        init_module();
-    show_song(SONG_COUNT);
-    advance();
+            init_module();
+        if (poll_song()) continue;
+        advance();
+        if (!poll_song()) break;
+    }
     ready = 1;
 }
 
 int main(void)
 {
-    byte last = 0, keys, pressed, frame, bar = 0;
+    byte last, keys, pressed, frame, bar = 0;
     unsigned line;
     high = 1;
     sound_enable_all_channels();
     sound_reset(2);
     SYS_SetMode(1);
     begin();
+    last = held;
     /* 625 scanlines per tick = one 521-line frame plus 104 lines. */
     frame = frameCount + 1;
     line = 104;
@@ -249,10 +277,11 @@ int main(void)
             pressed = keys & ~last;
             last = keys;
             if (pressed & (buttonRight | buttonLeft | buttonB)) {
-                if (pressed & buttonRight) song_index = song_index + 1 == SONG_COUNT ? 0 : song_index + 1;
-                else if (pressed & buttonLeft) song_index = song_index ? song_index - 1 : SONG_COUNT - 1;
-                else song_index = cursor;
+                navigate(pressed);
+                held = keys;
                 begin();
+                last = held;
+                bar = 0;
                 frame = frameCount + 1;
                 line = 104;
                 continue;
@@ -284,11 +313,8 @@ int main(void)
             continue;
         }
         advance();
-        /* The bank switch and keyboard repaint must fit before the next beat. */
-        if (pt_spare(frame, line)) {
-            if (list_dirty) { list_step(); continue; }
-            pt_lane(bar);
-            if (++bar == 3) bar = 0;
-        }
+        if (list_dirty) {
+            if (pt_spare(frame, line)) list_step();
+        } else bar = pt_refresh(frame, line, bar);
     }
 }

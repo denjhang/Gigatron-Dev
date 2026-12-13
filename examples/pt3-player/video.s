@@ -27,8 +27,25 @@ def scope():
         LD(R9);ST('sysArgs2');MOVW(R10,'sysArgs4');SYS(134)
         leave();RET()
 
+    def title():
+        # Copy both 12-column masks out of the program bank before switching.
+        # Update the cache in the same batch; C may cancel between batches.
+        nohop();label('pt_title')
+        MOVW(R10,T3);MOVQW(R16,T2);COPYN(12)
+        MOVW(R9,T3);MOVQW(R10,T2);COPYN(12)
+        MOVQW(R16,T3);MOVW(R9,T2);COPYN(12)
+        enter()
+        MOVIW('SYS_VDrawBits_134','sysFn')
+        MOVQW(R10,R22);MOVQW(R16,R9)
+        label('.compare')
+        PEEKV(R22);STW(T0);PEEKV(R9);ST('sysArgs2');SUBW(T0);BEQ('.unchanged')
+        MOVIW(0x3f10,'sysArgs0');MOVW(R8,'sysArgs4');SYS(134)
+        label('.unchanged')
+        INCV(R8);INCV(R22);INCV(R9);LD(R9);SUBI(R22);BNE('.compare')
+        leave();RET()
+
     def spare():
-        # Return true only if at least 184 lines remain before the deadline.
+        # Keep the list's original budget for a 36x5 strip or table swap.
         nohop();label('pt_spare')
         LD('frameCount');SUBW(R8);ST(T0);LDSB(T0);BGT('.no')
         BEQ('.same');ADDI(1);BLT('.yes');LDWI(521);ADDV(R9)
@@ -44,60 +61,105 @@ def scope():
         label('.no')
         LDI(0);RET()
 
+    def refresh():
+        # R22 = deadline frame / lanes left. R9 is the latest safe start
+        # line, relative to that frame. pt_lane preserves R8/R9/R22.
+        nohop();label('pt_refresh');PUSH()
+        MOVW(R8,R22);MOVQB(3,R22+1);MOVW(R10,R8)
+        LD(0x0a);XORI(10);BEQ('.dense')
+        LDW(R9);SUBI(84);BRA('.deadline')
+        label('.dense')
+        LDW(R9);SUBI(146)
+        label('.deadline')
+        STW(R9)
+        label('.budget')
+        LD('frameCount');SUBW(R22);ST(T0);LDSB(T0);BGT('.stop');BEQ('.current_frame')
+        # Before the deadline frame, a full vertical blank yields extra
+        # vCPU slots in ABC-. Don't credit a partial blank or mode 2/3.
+        ADDI(1);BLT('.draw');LDW(R9);BGE('.draw');ADDI(105);BLT('.prior')
+        LD(0x0a);XORW(0x0c);ANDI(255);BEQ('.prior')
+        LDW(R9);ADDI(64);BGE('.draw');ADDWI(521);BRA('.test')
+        label('.prior')
+        LDW(R9);ADDWI(521);BRA('.test')
+        label('.current_frame')
+        LDW(R9)
+        label('.test')
+        STW(R10);LD('videoY');ST(T0);ANDI(1);BNE('.blank')
+        LD(T0);LSLW();ADDI(44);BRA('.compare_time')
+        label('.blank')
+        LD(0x0a);XORW(0x0c);ANDI(255);BNE('.credit')
+        LDI(41);BRA('.compare_time')
+        label('.credit')
+        # In ABC- one blank line provides over three visible lines of
+        # work. videoY advances by two from $b3, including the wrap.
+        LD(T0);SUBI(179);ANDI(255);STW(T1);_SHRIU(1);ADDW(T1);SUBI(76)
+        label('.compare_time')
+        SUBW(R10);BGT('.stop')
+        label('.draw')
+        CALLI('pt_lane');INC(R8);LD(R8);XORI(3);BNE('.more');MOVQB(0,R8)
+        label('.more')
+        DBNE(R22+1,'.budget')
+        label('.stop')
+        LDW(R8);POP();RET()
+
     def lane():
-        # One lane per opportunity, using committed wavA/key, never the next
-        # decoded note. The high byte of a stored key coordinate is its color.
+        # R8 = lane; keep R9/R22 free for the deadline loop. Read the
+        # oscillator that was committed, not the next decoded packet.
         label('pt_lane');PUSH()
-        LD(R8);ADDI(1);ST(R9+1);MOVQB(250,R9)
-        PEEKV(R9);STW(R11);LDI(127);SUBW(R11);STW(R11)
-        LDXW(R9,2);STW(R12);_BNE('.audible')
+        LD(R8);ADDI(1);ST(R13+1);MOVQB(250,R13)
+        PEEKV(R13);STW(R11);LDI(127);SUBW(R11);STW(R11)
+        LDXW(R13,2);STW(R12);_BNE('.audible')
         MOVQW(0,R11)
         label('.audible')
-        LD(R12+1);STW(R13)
-        LD(R12);STW(R14);LDW(R13);LSLW(7);ADDW(R14);STW(R14)
-        LD(R13);SUBI(4);_BGE('.larger')
-        LDW(R14);ADDWI('pitch_lo');_BRA('.position')
+        # R17..21 = previous step, xy, gain/shade, color/page, palette.
+        LDW(R8);LSLW(2);ADDW(R8);LSLW();ADDWI('lanes');STW(R10);STW(T3)
+        MOVQW(R17,T2);COPYN(10)
+        LDW(R12);SUBW(R17);_BNE('.pitch')
+        LD(R19);SUBW(R11);_BEQ('.done')
+        MOVW(R18,R15);_BRA('.gain')
+        label('.pitch')
+        LDWI(0);STW(R15);LDW(R12);_BEQ('.gain')
+        # The GT low byte only has 7 bits. Encoded key + low byte is
+        # exactly 2*step, so one shift both unpacks and selects the bucket.
+        LD(R12+1);SUBI(4);_BGE('.larger')
+        LD(R12);ADDW(R12);_SHRIU(1);ADDWI('pitch_lo');_BRA('.position')
         label('.larger')
         SUBI(28);_BGE('.top')
-        LDW(R14);_SHRIU(3);ADDWI('pitch_mid');_BRA('.position')
+        LD(R12);ADDW(R12);_SHRIU(4);ADDWI('pitch_mid');_BRA('.position')
         label('.top')
-        LDW(R14);_SHRIU(6);ADDWI('pitch_hi')
+        LD(R12);ADDW(R12);_SHRIU(7);ADDWI('pitch_hi')
         label('.position')
         PEEK();LSLW();LDXW(vAC,'key_xy');STW(R15)
-        LDWI('last_gain');ADDW(R8);STW(R17);PEEK();STW(R20);LDW(R11);POKE(R17)
-        LDW(R8);LSLW();LDXW(vAC,'palettes');STW(R10);ADDW(R11);PEEKA(R16)
-        LDW(R10);ADDW(R20);PEEKA(R21)
-        LDWI('lane_colors');ADDW(R8);PEEKA(R22)
-        LDWI('key_state');STW(R17);LDW(R8);LSLW();ADDW(R17);STW(R17);DEEKA(R18)
-        LDW(R15);DOKE(R17);SUBW(R18);_BNE('.changed')
-        # Same key: don't flash its base color or even switch banks on a hold.
-        LDW(R11);SUBW(R20);_BEQ('.done')
-        MOVQW(0,R18);LD(R16);XORW(R21);ANDI(255);_BNE('.changed')
+        label('.gain')
+        LDW(R11);ST(R16);ADDW(R21);PEEKA(R16+1)
+        LDW(R10);DOKEA(R12);ADDI(2);DOKEA(R15);ADDI(2);DOKEA(R16)
+        LDW(R15);SUBW(R18);_BNE('.changed')
+        LD(R19);SUBW(R11);_BEQ('.done')
+        MOVQW(0,R18);LD(R16+1);XORW(R19+1);ANDI(255);_BNE('.changed')
         MOVQW(0,R15)
         label('.changed')
-        LDWI('lane_pages');ADDW(R8);PEEKA(R19+1)
-        MOVQB(0,R19)
+        LD(R19);STW(R14)
         enter()
         for key, clear, end in [(R18,True,'.paint'), (R15,False,'.meter')]:
             LD(key);_BEQ(end);ST(T2)
             LD(key+1);_BNE(end+'Black')
-            LD(R19+1);ADDI(6);ST(T2+1)
+            LD(R20+1);ADDI(6);ST(T2+1)
             if clear: MOVQW(0x3f,T3)
-            else: LD(R16);STW(T3)
+            else: LD(R16+1);STW(T3)
             LDWI(0x0402);FILL();_BRA(end)
             label(end+'Black')
-            LD(R19+1);ST(T2+1)
+            LD(R20+1);ST(T2+1)
             if clear: MOVQW(0,T3)
-            else: LD(R16);STW(T3)
+            else: LD(R16+1);STW(T3)
             LDWI(0x0602);FILL()
             label(end)
         # Paint only [min(old,new), max(old,new)), in a fixed lane color.
-        LDW(R11);SUBW(R20);_BEQ('.painted');_BLT('.shrink')
-        STW(R13);LD(R22);STW(T3);LDW(R20);_BRA('.bar')
+        LDW(R11);SUBW(R14);_BEQ('.painted');_BLT('.shrink')
+        STW(R13);LD(R20);STW(T3);LDW(R14);_BRA('.bar')
         label('.shrink')
-        LDW(R20);SUBW(R11);STW(R13);MOVQW(0x20,T3);LDW(R11)
+        LDW(R14);SUBW(R11);STW(R13);MOVQW(0x20,T3);LDW(R11)
         label('.bar')
-        ADDI(43);ST(T2);LD(R19+1);SUBI(5);ST(T2+1)
+        ADDI(43);ST(T2);LD(R20+1);SUBI(5);ST(T2+1)
         LD(R13);ADDHI(3);FILL()
         label('.painted')
         leave()
@@ -105,8 +167,8 @@ def scope():
         tryhop(2);POP();RET()
 
     code = [('IMPORT', name) for name in ('pitch_lo', 'pitch_mid', 'pitch_hi',
-            'key_xy', 'key_state', 'palettes', 'lane_pages', 'last_gain', 'lane_colors')]
-    for name, fn in [('pt_box',box),('pt_column',column),('pt_strip',strip),('pt_spare',spare),('pt_lane',lane)]:
+            'key_xy', 'lanes')]
+    for name, fn in [('pt_title', title), ('pt_box',box),('pt_column',column),('pt_strip',strip),('pt_spare',spare),('pt_refresh',refresh),('pt_lane',lane)]:
         code.extend([('EXPORT',name), ('CODE',name,fn), ('PLACE',name,0x0200,0x7fff)])
     module(name='video.s', code=code)
 
