@@ -160,14 +160,19 @@ def emit(work, files, *, archive=False):
     if kinds.count('psg') > 1:
         raise ValueError('only one PSG stream per volume')
     with (work / 'album.h').open('w', encoding='ascii') as out:
-        # Dense single-version albums already carry titles and credits.
+        # Dense albums already carry titles and credits.
         # Omit the duplicate PT3 text, retaining the table at byte 99.
         trim = 0
-        if sum(f.stat().st_size for f in files) > 43000 and all(f.suffix.lower() == '.pt3' for f in files):
-            versions = {f.read_bytes()[13] for f in files}
-            if len(versions) == 1 and 51 <= min(versions) <= 56:
-                trim = 99
+        if sum(f.stat().st_size for f in files) > 42900 and all(f.suffix.lower() == '.pt3' for f in files):
+            trim = 99
+            versions = [f.read_bytes()[13] for f in files]
+            if len(set(versions)) == 1 and 51 <= min(versions) <= 56:
                 print('#define ALBUM_VERSION', min(versions)-48, file=out)
+            else:
+                # Match init_module's fallback for Vortex Tracker headers.
+                values = [v - 48 if 51 <= v <= 56 else 6 for v in versions]
+                print('const byte album_versions[] = {', ','.join(map(str, values)), '};', file=out)
+                print('#define ALBUM_VERSION album_versions[song_index]', file=out)
         print('#define PT_TRIM', trim, file=out)
         def array(name, values, kind='unsigned'):
             # In a large six-track volume the largest two modules may not

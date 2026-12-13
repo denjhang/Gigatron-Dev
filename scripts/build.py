@@ -1,6 +1,7 @@
 """Build from the project root or any other directory. Never modify source inputs."""
 import argparse
 import hashlib
+import itertools
 import json
 import os
 from pathlib import Path, PureWindowsPath
@@ -187,6 +188,35 @@ def build_volumes(cc, demo, pack, volumes, target):
                 number += 1
 
 
+def place_album_tracks(header):
+    """Reserve contiguous module blocks before glink places smaller fragments."""
+    text = header.read_text(encoding='ascii')
+    # pack.py emits decimal bytes, with a trailing comma for every byte.
+    pattern = re.compile(r'(const byte track\d+\[\])(?: __himem)? = \{([^}]*)\};')
+    sizes = {m[1]: m[2].count(',') for m in pattern.finditer(text)}
+    if not 2 <= len(sizes) <= 11:
+        return False
+    # Leave the lower bank room for player code and tables. The upper
+    # bank starts at 0x8240. The linker still checks the actual fit.
+    total = sum(sizes.values())
+    choices = []
+    for count in range(1, len(sizes)):
+        for low in itertools.combinations(sizes, count):
+            used = sum(sizes[name] for name in low)
+            if used <= 15000 and total - used <= 0x10000 - 0x8240:
+                choices.append((abs(used - 11600), low))
+    if not choices:
+        return False
+    low = min(choices)[1]
+
+    def place(match):
+        attr = '__attribute__((place(0x0800,0x7fff)))' if match[1] in low else '__himem'
+        return match[1] + ' ' + attr + ' = {' + match[2] + '};'
+
+    header.write_text(pattern.sub(place, text), encoding='ascii')
+    return True
+
+
 def compile_gt1(cc, work, name, overlay, sources, music=False, tracks=None):
     filename = name + '.gt1'
     opts = ['-map=64k,./' + overlay, '--no-runtime-bss'] if overlay else ['-map=64k']
@@ -194,10 +224,20 @@ def compile_gt1(cc, work, name, overlay, sources, music=False, tracks=None):
         opts = ['-map=128k', '--no-runtime-bss']
     # On Windows glcc's os.execv can return control before lcc exits.
     # Drain the inherited pipe to EOF before removing the build directory.
-    result = subprocess.run([sys.executable, '-B', cc, '-o', filename, '-rom=dev7', *opts,
-                             '--fragments', *sources], cwd=work,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    command = [sys.executable, '-B', cc, '-o', filename, '-rom=dev7', *opts,
+               '--fragments', *sources]
     gt1 = work / filename
+    header = work / 'album.h'
+    # glink 2.6.37 oscillates instead of reporting a fit error for these
+    # volumes. Use the same placement pass before starting the linker.
+    preplace = name in {'fatalsnipe-unknown-72', 'kuvo-2020-01', 'mmcm-2015-01'}
+    placed = preplace and header.is_file() and place_album_tracks(header)
+    result = subprocess.run(command, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if ((result.returncode or not gt1.is_file()) and tracks is not None
+            and b"cannot fit DATA fragment 'track" in result.stdout
+            and not placed and header.is_file() and place_album_tracks(header)):
+        print(f'{name}: retrying with contiguous track placement', flush=True)
+        result = subprocess.run(command, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if result.returncode or not gt1.is_file():
         sys.stdout.buffer.write(result.stdout)
         raise SystemExit(f'GLCC failed to produce {filename}')

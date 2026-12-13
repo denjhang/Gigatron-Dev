@@ -166,3 +166,7 @@ DEATHRIDE 默认改为三排键盘，汇编合并换键绘制。768 行显存检
 ## 2026-12-14 Oisee 多周期 WT 试听版
 
 仅替换 oisee-2002-01.gt1，整曲模拟器和 tests/ay-envelope.py 通过，试听文件位于 build/godzilla/WT-*.wav。性能记录见 docs/audio/ay-performance.md。等用户确认还原后再全量转换。
+
+## 2026-12-14 全量更新本地 AY 曲库
+
+推送 39ff635 后按原有曲目单重建 497 卷，修复 7 卷的布局问题，保留 2354 项及曲序。验证记录见 docs/audio/ay-performance.md。旧版备份在本地 build/wt-full-39ff635/previous。其他独立播放引擎未变更。
