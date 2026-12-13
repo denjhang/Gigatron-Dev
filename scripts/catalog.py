@@ -64,7 +64,8 @@ def tracks(folder, artist, kind):
             except ValueError as exc:
                 print('Unsupported module:', part, exc, file=sys.stderr)
                 continue
-            groups[song.version <= 4, min(song.table, 2)].append(part)
+            bank = 2 if song.table == 3 else song.table
+            groups[song.version <= 4, bank, song.version==3 and bank==0].append(part)
     return plan_volumes(groups, logs)
 
 

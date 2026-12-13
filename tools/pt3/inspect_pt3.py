@@ -18,6 +18,26 @@ OLD_PT = (
     0x0030, 0x002d, 0x002b, 0x0028, 0x0026, 0x0024, 0x0022, 0x0020, 0x001e, 0x001c, 0x001b, 0x0019,
     0x0018, 0x0016, 0x0015, 0x0014, 0x0013, 0x0012, 0x0011, 0x0010, 0x000f, 0x000e, 0x000d, 0x000c,
 )
+NEW_PT = (
+    3106, 2931, 2767, 2611, 2465, 2327, 2196, 2073, 1956, 1847, 1743, 1645,
+    1553, 1466, 1383, 1306, 1232, 1163, 1098, 1036, 978, 923, 871, 823,
+    776, 733, 692, 653, 616, 582, 549, 518, 489, 462, 436, 411,
+    388, 366, 346, 326, 308, 291, 274, 259, 245, 231, 218, 206,
+    194, 183, 173, 163, 154, 145, 137, 130, 122, 115, 109, 103,
+    97, 92, 86, 82, 77, 73, 69, 65, 61, 58, 54, 51,
+    49, 46, 43, 41, 39, 36, 34, 32, 31, 29, 27, 26,
+    24, 23, 22, 20, 19, 18, 17, 16, 15, 14, 13, 12,
+)
+NATURAL = (
+    2880, 2700, 2560, 2400, 2304, 2160, 2025, 1920, 1800, 1728, 1620, 1536,
+    1440, 1350, 1280, 1200, 1152, 1080, 1013, 960, 900, 864, 810, 768,
+    720, 675, 640, 600, 576, 540, 506, 480, 450, 432, 405, 384,
+    360, 338, 320, 300, 288, 270, 253, 240, 225, 216, 203, 192,
+    180, 169, 160, 150, 144, 135, 127, 120, 113, 108, 101, 96,
+    90, 84, 80, 75, 72, 68, 63, 60, 56, 54, 51, 48,
+    45, 42, 40, 38, 36, 34, 32, 30, 28, 27, 25, 24,
+    23, 21, 20, 19, 18, 17, 16, 15, 14, 14, 13, 12,
+)
 ST = (
     0x0EF8, 0x0E10, 0x0D60, 0x0C80, 0x0BD8, 0x0B28, 0x0A88, 0x09F0, 0x0960, 0x08E0, 0x0858, 0x07E0,
     0x077C, 0x0708, 0x06B0, 0x0640, 0x05EC, 0x0594, 0x0544, 0x04F8, 0x04B0, 0x0470, 0x042C, 0x03FD,
@@ -136,6 +156,8 @@ def _stream(data, start, end, samples, ornaments, archive=False):
                 cell.envelope = (0, 0)
             elif cmd == 0xb1:
                 gap = take()
+                if archive and not gap:
+                    gap = 256  # byte countdown reloads as 255
                 _check(gap, 'zero row distance')
             elif cmd == 0xc0:
                 cell.note = -1
@@ -163,14 +185,14 @@ def _stream(data, start, end, samples, ornaments, archive=False):
                 _check(cell.note != -1 and (archive or cell.note is not None or not distance),
                        'missing portamento target')
             if fx in (3, 4):
-                _check(delay < (64 if fx == 3 else 128), 'instrument offset out of range')
+                _check(archive or delay < (64 if fx == 3 else 128), 'instrument offset out of range')
             if fx == 5:
                 step = take()  # on/off durations; zero stops the countdown
-                _check(delay or not step, 'gate with no on duration')
+                _check(archive or delay or not step, 'gate with no on duration')
             else:
                 step = take(2, signed=True) if fx in (1, 2, 8) else 0
             cell.effects.append((fx, delay, step))
-        _check(len(rows) + gap <= 128, f'overlong stream at {start}')
+        _check(len(rows) + gap <= (256 if archive else 128), f'overlong stream at {start}')
         rows.append(cell)
         rows.extend([None] * (gap - 1))
     _check(rows and (archive or offset == end), f'bad stream terminator at {offset - 1}')
@@ -186,8 +208,8 @@ def validate(data: bytes, *, archive=False) -> Song:
         _check(data.startswith(b'ProTracker 3.') and data[13] in (b'345678' if archive else b'567'), 'unsupported PT3 version')
         version = data[13] - 48
     mode, table, speed, count, loop, base = unpack_from('<5BH', data, 98)
-    _check(mode == 32 and not data.endswith(b'02TS') and (table in (2, 3) or archive and (table == 1 or table == 0 and version == 3)),
-           'expected single-chip PT3, ASM or REAL table')
+    _check(mode == 32 and not data.endswith(b'02TS') and (table in (2, 3) or archive and table in (0, 1, 4)),
+           'unsupported PT3 chip mode or frequency table')
     _check(speed and loop < count, 'invalid speed, length or loop')
     _check(base == 202 + count and base < len(data) and data[base - 1] == 255, 'bad positions boundary')
     order = data[201:base - 1]
@@ -208,7 +230,7 @@ def validate(data: bytes, *, archive=False) -> Song:
         # Some exporters append one silent, uncounted line to samples.
         # Keep it out of the loop and reject all other gaps and overlaps.
         padded = i < 32 and end + 4 == boundary and data[end:boundary] == b'\x01\x90\0\0'
-        _check(loop_at < size <= (64 if i < 32 else 128) and (end == boundary or padded or (archive and end < boundary)),
+        _check(loop_at < size <= (255 if archive else (64 if i < 32 else 128)) and (end == boundary or padded or (archive and end < boundary)),
                f'invalid instrument loop/size at {offset}')
         payload = data[offset + 2:end]
         if i < 32:
@@ -342,7 +364,7 @@ class Voice:
                 if not delay and player.song.version >= 7:
                     self.slide.remaining = 1  # first step only, reload zero
             elif fx == 2:
-                _check(self.active, 'portamento without an active note')
+                _check(self.active or (None in player.song.samples and cell.note is None), 'portamento without an active note')
                 self.gate_count = 0
                 self.target = self.note if cell.note is None else cell.note
                 if player.song.version >= 6:
@@ -430,7 +452,7 @@ class Player:
 
     def __init__(self, song):
         self.song = song
-        self.periods = (OLD_PT, ST, ASM, REAL)[song.table]
+        self.periods = (OLD_PT if song.version<=3 else NEW_PT, ST, ASM, REAL, NATURAL)[song.table]
         self.voices = [Voice() for _ in range(3)]
         self.noise_base = self.noise_period = 0
         self.env_base = self.env_period = self.shape = 0

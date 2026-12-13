@@ -201,7 +201,7 @@ def emit(work, files, *, archive=False):
         primary = next((f for f,k in zip(files,kinds) if k == 'pt3'), files[0])
         header = primary.read_bytes()[:100] if archive else None
         legacy = archive and header[13] in b'34' and header.startswith(b'ProTracker')
-        bank = {0:'OLD_PT', 1:'ST'}.get(header[99], 'ASM') if archive else 'ASM'
+        bank = {0:'OLD_PT' if header[13]==51 else 'NEW_PT', 1:'ST', 4:'NATURAL'}.get(header[99], 'ASM') if archive else 'ASM'
         imported = kinds[0] if len(set(kinds)) == 1 else ''
         if 'pt3' in kinds:
             for kind in ('pt2','stc'):

@@ -153,3 +153,7 @@ python -I tests/pt3-albums.py 'X:/path/to/mmcm' --jobs 4 --mode 2
 日常只重建 MmcM 和 Pator。其他作者由 `python -I scripts/catalog.py 作者名` 显式指定，按作者、年份选卷。PT3 在该年和目标卷中都超过半数时，优先把可容纳的 PT2、STC 和至多一个 PSG 合入 PT3 卷。纯 PT2 或 STC 分卷，PT2 与 STC 导入时保留乐器和乐句。指定单一种类构建只用于独立检查，改变分卷策略时不要沿用旧的 --resume 结果。自定义 PCM 实验与可执行 .ay 不走批量模块构建。
 
 [分卷开销与格式调查](../../docs/audio/ay-performance.md)
+
+### 已选作者补卷
+
+运行 `python -I scripts/pt3_complete.py` 可以按现有本地 GT1 和曲目单补齐已选作者的 PT3 曲目。MmcM 从 1998 年开始，已有卷按作者、年份和曲名计数，补卷编号从 701 开始。双 AY 分轨独听。非标准文件头、损坏或缺失乐器的兼容记录见本地 `build/pt3-supplement.json`。补卷不会刷新已有的同名曲目。

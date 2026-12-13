@@ -29,3 +29,21 @@ with TemporaryDirectory() as temp:
                                  {**sizes,base/'other.psg':100})
     assert len(logs)==1 and len(volumes[0])==5
     print('Catalog planning OK')
+
+# A shared PT3 pattern bank can encode the second chip in reverse order.
+from pt3_complete import channels
+from catalog import PACK
+
+header=bytearray(208)
+header[98]=48
+header[101]=3
+header[201:204]=bytes([141,120,63])
+one,two=channels(bytes(header),'mirror')
+assert one[1][98]==two[1][98]==32
+assert one[1][201:204]==bytes([141,120,63])
+assert two[1][201:204]==bytes([0,21,78])
+reader=PACK['reader']
+assert len(reader['NEW_PT'])==len(reader['NATURAL'])==96
+assert reader['NEW_PT'][0]==3106 and reader['NATURAL'][0]==2880
+assert len(reader['_stream'](bytes([0xb1,0,0xc0,0]),0,4,{}, {},True))==256
+print('PT3 mirrored orders, tuning and byte countdown OK')
