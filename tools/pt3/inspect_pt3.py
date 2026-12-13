@@ -7,6 +7,28 @@ from pathlib import Path
 from struct import iter_unpack, unpack_from
 
 
+# PT3.3 standard and SoundTracker periods from local libzxtune.
+OLD_PT = (
+    0x0c21, 0x0b73, 0x0ace, 0x0a33, 0x09a0, 0x0916, 0x0893, 0x0818, 0x07a4, 0x0736, 0x06ce, 0x066d,
+    0x0610, 0x05b9, 0x0567, 0x0519, 0x04d0, 0x048b, 0x0449, 0x040c, 0x03d2, 0x039b, 0x0367, 0x0336,
+    0x0308, 0x02dc, 0x02b3, 0x028c, 0x0268, 0x0245, 0x0224, 0x0206, 0x01e9, 0x01cd, 0x01b3, 0x019b,
+    0x0184, 0x016e, 0x0159, 0x0146, 0x0134, 0x0122, 0x0112, 0x0103, 0x00f4, 0x00e6, 0x00d9, 0x00cd,
+    0x00c2, 0x00b7, 0x00ac, 0x00a3, 0x009a, 0x0091, 0x0089, 0x0081, 0x007a, 0x0073, 0x006c, 0x0066,
+    0x0061, 0x005b, 0x0056, 0x0051, 0x004d, 0x0048, 0x0044, 0x0040, 0x003d, 0x0039, 0x0036, 0x0033,
+    0x0030, 0x002d, 0x002b, 0x0028, 0x0026, 0x0024, 0x0022, 0x0020, 0x001e, 0x001c, 0x001b, 0x0019,
+    0x0018, 0x0016, 0x0015, 0x0014, 0x0013, 0x0012, 0x0011, 0x0010, 0x000f, 0x000e, 0x000d, 0x000c,
+)
+ST = (
+    0x0EF8, 0x0E10, 0x0D60, 0x0C80, 0x0BD8, 0x0B28, 0x0A88, 0x09F0, 0x0960, 0x08E0, 0x0858, 0x07E0,
+    0x077C, 0x0708, 0x06B0, 0x0640, 0x05EC, 0x0594, 0x0544, 0x04F8, 0x04B0, 0x0470, 0x042C, 0x03FD,
+    0x03BE, 0x0384, 0x0358, 0x0320, 0x02F6, 0x02CA, 0x02A2, 0x027C, 0x0258, 0x0238, 0x0216, 0x01F8,
+    0x01DF, 0x01C2, 0x01AC, 0x0190, 0x017B, 0x0165, 0x0151, 0x013E, 0x012C, 0x011C, 0x010A, 0x00FC,
+    0x00EF, 0x00E1, 0x00D6, 0x00C8, 0x00BD, 0x00B2, 0x00A8, 0x009F, 0x0096, 0x008E, 0x0085, 0x007E,
+    0x0077, 0x0070, 0x006B, 0x0064, 0x005E, 0x0059, 0x0054, 0x004F, 0x004B, 0x0047, 0x0042, 0x003F,
+    0x003B, 0x0038, 0x0035, 0x0032, 0x002F, 0x002C, 0x002A, 0x0027, 0x0025, 0x0023, 0x0021, 0x001F,
+    0x001D, 0x001C, 0x001A, 0x0019, 0x0017, 0x0016, 0x0015, 0x0013, 0x0012, 0x0011, 0x0010, 0x000F,
+)
+
 # PT3 table 2 (ASM, v3.4+): periods in chromatic order, C through B.
 ASM = (
     3344, 3157, 2980, 2812, 2655, 2506, 2365, 2232, 2107, 1989, 1877, 1772,
@@ -72,7 +94,7 @@ def _check(ok, reason):
         raise ValueError(reason)
 
 
-def _stream(data, start, end, samples, ornaments):
+def _stream(data, start, end, samples, ornaments, archive=False):
     """Decode a shared pattern column; B1 gives the distance to the next cell."""
     offset = start
     gap = 1
@@ -132,13 +154,13 @@ def _stream(data, start, end, samples, ornaments):
         # portamento distance is redundant: the target is the cell's note.
         for fx in reversed(pending):
             delay = take()
-            if fx in (8, 9):
+            if fx == 9 or (fx == 8 and not archive):
                 _check(delay, f'zero speed/delay for effect {fx}')
             if fx == 2:
                 distance = take(2)
                 # A hold with no encoded distance can target the current
                 # sounding note. Its presence is checked on the order walk.
-                _check(cell.note != -1 and (cell.note is not None or not distance),
+                _check(cell.note != -1 and (archive or cell.note is not None or not distance),
                        'missing portamento target')
             if fx in (3, 4):
                 _check(delay < (64 if fx == 3 else 128), 'instrument offset out of range')
@@ -151,20 +173,20 @@ def _stream(data, start, end, samples, ornaments):
         _check(len(rows) + gap <= 128, f'overlong stream at {start}')
         rows.append(cell)
         rows.extend([None] * (gap - 1))
-    _check(rows and offset == end, f'bad stream terminator at {offset - 1}')
+    _check(rows and (archive or offset == end), f'bad stream terminator at {offset - 1}')
     return rows
 
 
-def validate(data: bytes) -> Song:
+def validate(data: bytes, *, archive=False) -> Song:
     """Return parsed, bounded PT3 data or raise ValueError for unsupported input."""
     _check(203 <= len(data) <= 0xc000, 'invalid PT3 size')
     if data.startswith(b'Vortex Tracker II 1.0 module:'):
         version = 6
     else:
-        _check(data.startswith(b'ProTracker 3.') and data[13] in b'567', 'unsupported PT3 version')
+        _check(data.startswith(b'ProTracker 3.') and data[13] in (b'345678' if archive else b'567'), 'unsupported PT3 version')
         version = data[13] - 48
     mode, table, speed, count, loop, base = unpack_from('<5BH', data, 98)
-    _check(mode == 32 and not data.endswith(b'02TS') and table in (2, 3),
+    _check(mode == 32 and not data.endswith(b'02TS') and (table in (2, 3) or archive and (table == 1 or table == 0 and version == 3)),
            'expected single-chip PT3, ASM or REAL table')
     _check(speed and loop < count, 'invalid speed, length or loop')
     _check(base == 202 + count and base < len(data) and data[base - 1] == 255, 'bad positions boundary')
@@ -186,7 +208,7 @@ def validate(data: bytes) -> Song:
         # Some exporters append one silent, uncounted line to samples.
         # Keep it out of the loop and reject all other gaps and overlaps.
         padded = i < 32 and end + 4 == boundary and data[end:boundary] == b'\x01\x90\0\0'
-        _check(loop_at < size <= (64 if i < 32 else 128) and (end == boundary or padded),
+        _check(loop_at < size <= (64 if i < 32 else 128) and (end == boundary or padded or (archive and end < boundary)),
                f'invalid instrument loop/size at {offset}')
         payload = data[offset + 2:end]
         if i < 32:
@@ -196,10 +218,13 @@ def validate(data: bytes) -> Song:
         boundary = offset
     _check(samples and 0 in ornaments, 'missing sample bank or default ornament')
 
+    if archive:
+        # init_module starts each lane on a one-step silent instrument.
+        samples[None] = (0, ((1, 0x90, 0),))
     triples = {n: unpack_from('<3H', data, base + 6 * n) for n in set(positions)}
     starts = sorted({p for triple in triples.values() for p in triple})
-    _check(starts[0] == first and starts[-1] < boundary, 'invalid pattern column offset')
-    streams = {p: _stream(data, p, end, samples, ornaments)
+    _check((starts[0] >= first if archive else starts[0] == first) and starts[-1] < boundary, 'invalid pattern column offset')
+    streams = {p: _stream(data, p, end, samples, ornaments, archive)
                for p, end in zip(starts, starts[1:] + [boundary])}
     patterns = {}
     for n, triple in triples.items():
@@ -371,7 +396,7 @@ class Voice:
         if flags & 128:
             self.vol_add = max(-15, min(15, self.vol_add + (1 if flags & 64 else -1)))
         level = max(0, min(15, (mix & 15) + self.vol_add))
-        self.amplitude = (self.volume * level + 7) // 15  # PT3.5+ rounding
+        self.amplitude = ((self.volume + 1) * level // 16 if player.song.version <= 4 else (self.volume * level + 7) // 15)
         if self.envelope and not flags & 1:
             self.amplitude |= 16
 
@@ -405,7 +430,7 @@ class Player:
 
     def __init__(self, song):
         self.song = song
-        self.periods = REAL if song.table == 3 else ASM
+        self.periods = (OLD_PT, ST, ASM, REAL)[song.table]
         self.voices = [Voice() for _ in range(3)]
         self.noise_base = self.noise_period = 0
         self.env_base = self.env_period = self.shape = 0

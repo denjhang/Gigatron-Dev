@@ -95,7 +95,7 @@ def prepare_music(work, song, seconds, piano_accuracy):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('target', choices=['game', 'music', 'scrolling', 'harbor', 'pt3', 'pator'])
+    parser.add_argument('target', choices=['game', 'music', 'scrolling', 'harbor', 'pt3', 'pator', 'mmcm'])
     parser.add_argument('--library', type=Path, help='MmcM or Pator year-folder root')
     parser.add_argument('--song', type=Path, help='trusted local .mid, .gbas or generated .gbas.c')
     parser.add_argument('--time', type=float, help='pass a positive time limit to the MIDI converter')
@@ -111,35 +111,27 @@ def main():
     if not cc.is_file():
         raise SystemExit('Set GLCC_ROOT or restore the local toolchain; see toolchain/README.md.')
     BUILD.mkdir(exist_ok=True)
-    if args.target in ('pt3', 'pator'):
+    if args.target in ('pt3', 'pator', 'mmcm'):
         demo = ROOT / 'examples/pt3-player'
         pack = runpy.run_path(str(demo / 'pack.py'))
         config = ROOT / '.local/pt3-library.txt'
         library = args.library or os.environ.get('PT3_ROOT')
         if not library:
             library = config.read_text(encoding='utf-8').strip() if config.is_file() else ROOT / '.local/mmcm'
+        if args.target == 'mmcm':
+            with tempfile.TemporaryDirectory(dir=BUILD) as scratch:
+                volumes = pack['by_year'](Path(library), Path(scratch))
+                build_volumes(cc, demo, pack, volumes, args.target)
+            return
         if args.target == 'pator':
             root = args.library or os.environ.get('PATOR_ROOT') or Path(library).parent / 'pator'
             volumes = pack['pator'](Path(root))
         else:
             volumes = pack['albums'](Path(library), pack['MODULE_BUDGET'])
-        for i, volume in enumerate(volumes, 1):
-            with tempfile.TemporaryDirectory(dir=BUILD) as folder:
-                work = Path(folder)
-                pack['emit'](work, volume)
-                sources = ['player.c', 'pt3.s', 'display.c', 'video.s']
-                if (work / 'extra.h').exists():
-                    sources.append('ay_extra.c')
-                for src in [*sources, 'voice.h']:
-                    shutil.copyfile(demo / src, work / src)
-                shutil.copyfile(ROOT / 'sdk/audio/sound.s', work / 'sound.s')
-                name = args.target if i == 1 else f'{args.target}-{i:02d}'
-                print(name, [pack['title'](f) for f in volume], flush=True)
-                compile_gt1(cc, work, name, None, [*sources, 'sound.s'],
-                            tracks=[pack['title'](f) for f in volume])
+        build_volumes(cc, demo, pack, volumes, args.target)
         return
     if args.library:
-        parser.error('--library requires pt3 or pator')
+        parser.error('--library requires pt3, mmcm or pator')
     with tempfile.TemporaryDirectory(dir=BUILD) as folder:
         work = Path(folder)
         if args.target == 'music':
@@ -168,6 +160,31 @@ def main():
             shutil.copyfile(ROOT / 'examples/scrolling-test/scrolling.c', work / 'scrolling.c')
             name, overlay, sources = 'scrolling', None, ['scrolling.c']
         compile_gt1(cc, work, name, overlay, sources, args.target == 'music')
+
+
+def build_volumes(cc, demo, pack, volumes, target):
+    year = None
+    for i, volume in enumerate(volumes, 1):
+        if target == 'mmcm':
+            if year != volume[0].parent.name:
+                year, number = volume[0].parent.name, 1
+            name = f'mmcm-{year}-{number:02d}'
+        else:
+            name = target if i == 1 else f'{target}-{i:02d}'
+        with tempfile.TemporaryDirectory(dir=BUILD) as folder:
+            work = Path(folder)
+            pack['emit'](work, volume, archive=target == 'mmcm')
+            sources = ['player.c', 'pt3.s', 'display.c', 'video.s']
+            if (work / 'extra.h').exists():
+                sources.append('ay_extra.c')
+            for src in [*sources, 'voice.h']:
+                shutil.copyfile(demo / src, work / src)
+            shutil.copyfile(ROOT / 'sdk/audio/sound.s', work / 'sound.s')
+            print(name, [pack['title'](f) for f in volume], flush=True)
+            compile_gt1(cc, work, name, None, [*sources, 'sound.s'],
+                        tracks=[pack['title'](f) for f in volume])
+            if target == 'mmcm':
+                number += 1
 
 
 def compile_gt1(cc, work, name, overlay, sources, music=False, tracks=None):

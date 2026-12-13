@@ -57,6 +57,12 @@ def main():
                     psg.extend([7,63 ^ (((1<<gates)-1)<<3),8,vol,9,vol,10,vol,
                                 11,255,12,255,13,8])
                 checks.append(noise(level0*gates))
+    # Four sustained detunes. Each runs over a full table, advancing
+    # by both one and two bins. The 2:1 case has two mirrored gates.
+    cases = [(20,321), (20,319), (40,322), (40,318)]
+    for period, tone in cases:
+        psg.extend([255,0,tone&255,1,tone>>8,7,62,8,16,9,0,10,0,11,period,12,0,13,12])
+        psg.extend([255]*95)
     psg.append(253)
     with tempfile.TemporaryDirectory(dir=ROOT/'build') as folder:
         work = Path(folder)
@@ -76,7 +82,7 @@ def main():
                     sources+['sound.s'],tracks=['Shapes'])
         trace = work/'registers.json'
         subprocess.run(['node','tests/pt3-replay.mjs','--gt1',str(dest/'shapes.gt1'),
-                        '--frames','2450','--visual','--trace',str(trace)],cwd=ROOT,check=True,
+                        '--frames','2900','--visual','--edges',str(work/'edges.json'),'--trace',str(trace)],cwd=ROOT,check=True,
                        stdout=subprocess.DEVNULL)
         actual = json.loads(trace.read_text())
         assert len(actual) >= len(expected)+len(checks)
@@ -86,6 +92,16 @@ def main():
                 assert channels[i][0] == value, (ref,i,channels)
         for value, channels in zip(checks, actual[len(expected):]):
             assert channels[3][0] == value, (value,channels)
+        edges = json.loads((work/'edges.json').read_text())
+        for i, (period, tone) in enumerate(cases):
+            start = len(expected)+len(checks)+96*i
+            samples = [(m,e) for tick,m,e in edges if start+10 <= tick < start+96]
+            assert len(samples) == 86, (period,tone,len(samples))
+            direction = 1 if tone > 320 else -1
+            steps = [(direction*(b-a))%64 for (_,a),(_,b) in zip(samples,samples[1:])]
+            assert set(steps) == {1,2} and sum(steps) > 64, (period,tone,steps)
+            assert all(m == (32 if period == 20 else 16) for m,_ in samples)
+        print('Forward and reverse two-bin wraps OK on both gate masks')
         print(len(checks), 'shared noise ticks OK')
         print(len(expected), 'envelope ticks OK on both tone and noise')
 

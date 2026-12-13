@@ -1,4 +1,4 @@
-// Node 24: node tests/pt3-replay.mjs [--gt1 build/pt3-02.gt1] [--song 2] [--high | --low] [--classic | --buzz wt|saw|wa|wx|ax] [--trace FILE]
+// Node 24: node tests/pt3-replay.mjs [--gt1 build/pt3-02.gt1] [--song 2] [--high | --low] [--classic | --buzz wt|saw|wa|wx|ax] [--trace FILE] [--edges FILE]
 //   [--frames N] [--mode 0..3] [--loop] [--dump DIR] [--controls] [--scroll] [--rapid] [--visual]
 // --frames counts complete VSYNC periods after setup (600; --loop caps at 36000, or 120000 in mode 0).
 import assert from 'node:assert/strict';
@@ -14,7 +14,7 @@ import { FrameMeter, ROM_128K7S8, validMap } from '../emulator/runjs/resources/p
 
 const { values } = parseArgs({ options: {
     gt1: { type: 'string' }, frames: { type: 'string' }, song: { type: 'string' },
-    buzz: { type: 'string' }, trace: { type: 'string' }, classic: { type: 'boolean' }, high: { type: 'boolean' }, low: { type: 'boolean' }, dump: { type: 'string' }, controls: { type: 'boolean' },
+    edges: { type: 'string' }, buzz: { type: 'string' }, trace: { type: 'string' }, classic: { type: 'boolean' }, high: { type: 'boolean' }, low: { type: 'boolean' }, dump: { type: 'string' }, controls: { type: 'boolean' },
     scroll: { type: 'boolean' }, rapid: { type: 'boolean' }, loop: { type: 'boolean' },
     visual: { type: 'boolean' }, summary: { type: 'boolean' }, mode: { type: 'string' },
 } });
@@ -84,16 +84,32 @@ const decodeCycles = [], gaps = [];
 const laneEntry = map.fragments.find(f => f.name === 'pt_lane')?.start;
 const waitEntry = map.fragments.find(f => f.name === 'pt_wait')?.start;
 let laneCalls = 0, pendingLanes = 0;
+// Current player splits preparation, painting and digits across raster slots.
+// Charge scheduler overhead up to the next slot or wait, including blanking.
+const stageAddr = values.visual && map.fragments.some(f => f.name === 'draw_stage') ? address('draw_stage') : 0;
+const stageCosts = [[], [], []], paintLag = [];
+let stage = -1, stageStart = 0, preparedAt = null;
+
 let decodeStart = 0;
 function scan(measure = false, partial = false) {
     let line = 0, low = ram[ticks];
     for (let cycle = 1; cycle <= frameCycles; cycle++) {
         if (measure && cpu.pc === 0x307) {
             const pc = cpu.y * 256 + cpu.x;
+            if (stageAddr && (pc === laneEntry || pc === waitEntry)) {
+                const stamp = frames * frameCycles + cycle;
+                if (stage >= 0) stageCosts[stage].push(stamp - stageStart);
+                stage = pc === laneEntry ? ram[stageAddr] : -1;
+                if (stage === 0) preparedAt = stamp;
+                if (stage === 1 && preparedAt !== null) paintLag.push(stamp - preparedAt);
+                if (stage >= stageCosts.length) stage = -1; // synchronous clear during pause
+                stageStart = stamp;
+            }
             if (values.visual && pc === laneEntry) {
                 laneCalls++;
                 assert(++pendingLanes <= 3, 'More than three lanes in a tick');
             }
+            if (liveBase && pc === waitEntry && count) sampleNoise();
             if (values.visual && pc === waitEntry && pendingLanes) {
                 if (laneData) checkLanes();
                 pendingLanes = 0;
@@ -219,10 +235,41 @@ const periodsBase = map.fragments.some(f => f.name === 'shown_period') && addres
 const tne = map.fragments.some(f => f.name === 'live');
 const laneData = values.visual && map.fragments.some(f => f.name === 'lanes') ? address('lanes', tne ? 36 : 30) : 0;
 const meter = values.visual && new FrameMeter(0);
+const nVisible = [false,false,false];
+let visibleHits = 0, gateHits = 0;
 if (meter) {
     assert(laneEntry && waitEntry, 'Need a keyboard player map');
     const stride = 640 * 4 * 4;
-    vga.onFrame = pixels => meter.frame(pixels.subarray(26 * stride, 78 * stride));
+    // Check the scanned image too. A glyph drawn after the keyboard can
+    // wipe the top two rows even if the cached lane state looks correct.
+    const borders = [], gaps = [], faces = [];
+    if (map.fragments.some(f => f.name === 'n_last')) {
+        for (const y of [32,50,68]) for (let r=0;r<10;r++) for (let x=7;x<153;x++) {
+            const dx=(x-7)%21, pos=(y+r)*stride+x*16;
+            if (r<6 && [2,3,5,6,11,12,14,15,17,18].includes(dx)) {
+                if (r===0 || r===5) borders.push(pos);
+            } else (dx%3===2 ? gaps : faces).push(pos);
+        }
+    }
+    function checkScan(pixels, points, expected) {
+        for (const p of points) {
+            const color = (pixels[p]+4*pixels[p+1]+16*pixels[p+2])/85;
+            if (expected === null ? color===0 || color===16 : color!==expected)
+                assert.fail(`VGA keyboard x=${(p%stride)/16} y=${Math.floor(p/stride)} color=${color}`);
+        }
+    }
+    vga.onFrame = pixels => {
+        checkScan(pixels,borders,0);
+        checkScan(pixels,gaps,16);
+        checkScan(pixels,faces,null);
+        meter.frame(pixels.subarray(26 * stride, 78 * stride));
+        if (tne) for (let i=0;i<3;i++) {
+            const pos = (26+18*i)*stride + 37*16;
+            const lit = pixels[pos]===170 && pixels[pos+1]===170 && pixels[pos+2]===170;
+            if (lit && !nVisible[i]) visibleHits++;
+            nVisible[i] = lit;
+        }
+    };
     vga.onFrame(vga.pixels);
 }
 function checkLanes() {
@@ -232,19 +279,41 @@ function checkLanes() {
             const p = laneData + i * 12, y = ram[p+9], gain = ram[p+7], flags = ram[p+6];
             assert.equal(y, ram[0x100]+32+18*i);
             assert(gain <= 63 && !(flags & ~13));
-            for (let j=0; j<10; j++)
-                assert.equal(ram[((y+j)<<8)+1], j >= 10-Math.ceil(gain*5/32) ? ram[p+10] : 32);
+            for (let j=0; j<10; j++) for (let x=1;x<=3;x++)
+                assert.equal(ram[((y+j)<<8)+x], j >= 10-Math.ceil(gain*5/32) ? ram[p+10] : 32);
             for (const [j,mask] of [1,8,4].entries()) {
+                if (fastNoise && j===1) continue;
                 assert.equal(!!ram[p+2*j],!!(flags&mask));
                 assert([0,1,64].includes(ram[p+2*j+1]));
                 assert.equal(ram[((y-6)<<8)+33+[0,4,16][j]], flags&mask ? [60,42,51][j] : 21);
+            }
+            if (fastNoise) for (let row=0; row<10; row++) {
+                for (let x=7; x<153; x++) {
+                    const dx=(x-7)%21;
+                    const black=row<6 && [2,3,5,6,11,12,14,15,17,18].includes(dx);
+                    let expected=black ? 0 : dx%3===2 ? 16 : 63;
+                    for (const j of [0,4]) {
+                        const offset=x-ram[p+j];
+                        if (offset<0 || offset>1) continue;
+                        const shape=ram[p+j+1];
+                        if (shape===64 ? row<1 || row>4 : !shape && !offset && row<6) continue;
+                        let level=gain===0 ? 0 : gain<=8 ? 1 : gain<=36 ? 2 : 3;
+                        if (j && level===3 && ram[p+11]) level--;
+                        const ink=j ? 51 : ram[p+10];
+                        expected=0;
+                        for (const b of [0,2,4])
+                            expected |= Math.floor(((black ? 0 : 3)*(3-level)+((ink>>b)&3)*level+1)/3)<<b;
+                    }
+                    const actual=ram[((y+row)<<8)+x];
+                    if (actual!==expected) assert.fail(`lane ${i} x ${x} row ${row}: ${actual} expected ${expected}, data ${ram.slice(p,p+12).join(',')}`);
+                }
             }
             const n = ram[p+11] >> 1;
             if (flags & 8) {
                 const k = 83-Math.round(n*83/31);
                 assert.equal(ram[p+2],7+21*Math.floor(k/12)+[0,2,3,5,6,9,11,12,14,15,17,18][k%12]);
             }
-            for (let c=0;c<2;c++) for (let r=0;r<5;r++) for (let j=0;j<3;j++) {
+            if (!fastNoise) for (let c=0;c<2;c++) for (let r=0;r<5;r++) for (let j=0;j<3;j++) {
                 const digit = c ? n%10 : Math.floor(n/10);
                 const src = flags&8 ? 100+5*(digit>=5) : 95;
                 assert.equal(ram[((y-6+r)<<8)+41+4*c+j],ram[((ram[0x100]+src+r)<<8)+232+4*(digit%5)+j]);
@@ -253,11 +322,11 @@ function checkLanes() {
             const digits = (period ? String(period) : '').padStart(5);
             for (let c=0;c<5;c++) for (let r=0;r<5;r++) for (let j=0;j<3;j++) {
                 const digit = digits[c];
-                const pixel = digit===' ' ? ram[((ram[0x100]+95+r)<<8)+232+j] : ram[((ram[0x100]+85+5*(digit>=5)+r)<<8)+232+4*(digit%5)+j];
+                const pixel = fastNoise ? ram[((ram[0x100]+110)<<8)+256*r+(digit===' '?200:160+4*Number(digit))+j] : digit===' ' ? ram[((ram[0x100]+95+r)<<8)+232+j] : ram[((ram[0x100]+85+5*(digit>=5)+r)<<8)+232+4*(digit%5)+j];
                 assert.equal(ram[((y-6+r)<<8)+134+4*c+j],pixel,'period '+period+' row '+i);
             }
             for (let r=0;r<5;r++) for (let j=0;j<10;j++)
-                assert.equal(ram[((y-6+r)<<8)+87+j],ram[((ram[0x100]+ram[p+8]+r)<<8)+232+j]);
+                assert.equal(ram[((y-6+r)<<8)+87+j],ram[((ram[0x100]+(ram[p+8]&127)+r)<<8)+232+(ram[p+8]>>7)*10+j]);
             continue;
         }
         const p = laneData + i * 10;
@@ -308,6 +377,43 @@ const key = base => (ram[base + 2] & 127) + 128 * ram[base + 3]; // base = chann
 const noiseOn = () => ram[0x2c] && (ram[0x21] & 3) === 3 && key(0x4fa) &&
     (ram[0x4fb] & 3) === 0 && ram[0x4fa] < 127;
 let frames = 0, count = 0, noiseTicks = 0, noiseFrames = 0, audioFrames = 0;
+const fastNoise = map.fragments.some(f => f.name === 'n_last');
+const liveBase = tne && values.visual ? address('live',16) : 0;
+let sampledTick = 0, noiseSamples = 0, noiseMiss = 0, noiseFalse = 0, noiseShort = 0, noiseShortMiss = 0;
+const pulses = [0,0,0], seen = [false,false,false];
+function sampleNoise() {
+    if (sampledTick === count) return;
+    sampledTick = count;
+    for (let i=0;i<3;i++) {
+        const gate = ram[liveBase+6+4*i] & (fastNoise ? 128 : 8);
+        const on = ram[((ram[0x100]+26+i*18)<<8)+37] === 42;
+        if (fastNoise) {
+            assert.equal(on, !!gate, 'stale noise gate');
+            const n = gate ? ram[liveBase+2] : 32;
+            const y = ram[0x100]+26+i*18;
+            for (let row=0; row<5; row++) for (let x=0;x<11;x++)
+                assert.equal(ram[((y+row)<<8)+37+x],ram[((ram[0x100]+5*(n>>1)+row)<<8)+232+12*(n&1)+x]);
+            const k = 83-Math.round(n*83/31);
+            const pos = gate ? 7+21*Math.floor(k/12)+[0,2,3,5,6,9,11,12,14,15,17,18][k%12] : -3;
+            for (let x=7;x<154;x++) assert.equal(ram[((y+16)<<8)+x], x===pos||x===pos+1 ? 42 : 16);
+        }
+        if (gate) {
+            if (!pulses[i]) gateHits++;
+            noiseSamples++;
+            if (!on) noiseMiss++;
+            pulses[i]++;
+            seen[i] ||= on;
+        } else {
+            if (on) noiseFalse++;
+            if (pulses[i]===1) {
+                noiseShort++;
+                if (!seen[i]) noiseShortMiss++;
+            }
+            pulses[i] = 0;
+            seen[i] = false;
+        }
+    }
+}
 let lastCycle = 0, maxGap = 0, anomalies = 0;
 const bySecond = Array(10).fill(0), examples = [];
 function anomaly(reason, frame = frames + 1) {
@@ -324,6 +430,7 @@ function checkWave() {
     const offset = base >= 32768 ? 32768 : 0;
     const e = ram[edge], m = ram[mask];
     if (m) gateTicks++;
+    if (edges) edges.push([count-1,m,e]);
     if (e && e !== oldEdge) gateChanges++;
     oldEdge = e;
     for (let x=0; x<64; x++) {
@@ -332,6 +439,7 @@ function checkWave() {
         assert.equal(ram[0x701+4*x], target, 'Incorrect gate at tick '+count+' bin '+x);
     }
 }
+const edges = values.edges ? [] : null;
 const trace = values.trace ? [] : null;
 function recordTick(cycle) {
     if (trace) trace.push([0x1fa,0x2fa,0x3fa,0x4fa].map(b => Array.from(ram.slice(b,b+4))));
@@ -430,7 +538,7 @@ if (values.scroll) {
 const seconds = frames * frameCycles / cpu.hz;
 if (meter) {
     console.log('Keyboard', {changedFrames: meter.changes, changeFps: +(meter.changes / seconds).toFixed(2),
-        laneCalls, checksPerLaneHz: +(laneCalls / (3 * seconds)).toFixed(2)});
+        laneCalls, checksPerLaneHz: +((stageAddr ? stageCosts[0].length : laneCalls) / (3 * seconds)).toFixed(2)});
     vga.onFrame = null;
 }
 const tail = frames - lastCycle / frameCycles;
@@ -449,9 +557,12 @@ console.log('Playback', {
     maxGapFrames: +(maxGap / frameCycles).toFixed(4), maxGapMs: +(maxGap * 1000 / cpu.hz).toFixed(3),
     noiseTicks, noiseFrames, audioFrames, anomalies, examples, ...(values.loop && { looped }),
 });
+if (edges) writeFileSync(values.edges, JSON.stringify(edges));
 if (trace) writeFileSync(values.trace, JSON.stringify(trace));
 if (values.summary) console.log(JSON.stringify({song, mode, scheme, high: ram[high], initialTicks, count, frames, audioFrames,
     buzzTicks, tableTicks, gateTicks, gateChanges, gapMs, decodeMs, late, maxGapMs: maxGap * 1000 / cpu.hz,
+    ...(stageAddr && {visual: {gateHits, visibleHits, noiseSamples, noiseMiss, noiseFalse, noiseShort, noiseShortMiss, changes: meter.changes, stageCalls: stageCosts.map(a => a.length),
+        stageMs: stageCosts.map(timings), paintLagMs: timings(paintLag)}}),
     pitchHash: pitches.digest('hex'), registerHash: registers.digest('hex')}));
 assert(count || frames < 3, 'No music ticks');
 if (values.loop) assert(looped, `No loop within ${budget} frames; increase --frames`);

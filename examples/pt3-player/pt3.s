@@ -118,8 +118,40 @@ def scope():
         LDWI('buzz_period');DOKEA(R10)
         LDWI('high');PEEK();_BNE('.index');LDW(R10);LSLW();STW(R10)
         label('.index')
+        # A WT hit returns the already packed key, without another table
+        # division or a round trip through C. The lane is the first user
+        # of the shared envelope, even if its tone gate is disabled.
+        LDWI('classic');PEEK();_BNE('.retune')
+        LDWI('retrigger');PEEK();_BNE('.retune')
+        LDWI('last_p');DEEK();_BEQ('.retune');STW(R11)
+        LDWI('buzz_period');DEEK();SUBW(R11);_BNE('.retune')
+        for i in range(3):
+            MOVIW(v('voices')+38*i,R11);LDXW(R11,34);ANDI(255);_BNE('.voice')
+        _BRA('.retune')
+        label('.voice')
+        XORI(1);_BNE('.pure');LDXW(R11,32);_BRA('.check_tone')
+        label('.pure')
+        LDI(0)
+        label('.check_tone')
+        STW(R11);LDWI('last_t');DEEK();SUBW(R11);_BNE('.retune')
+        LDWI('slow_live');POKEQ(0);LDWI('wt_left');PEEK();_BNE('.pending')
+        LDWI('cached_word');DEEKA(R11);LDWI('buzz_word');DOKEA(R11)
+        LDWI('drift');DEEK();_BEQ('.cached')
+        STW(R8);LDWI('fraction');DEEK();ADDW(R8);STW(R8)
+        CALLI('pt_gate');STW(R8);LDWI('fraction');DOKEA(R8)
+        label('.cached')
+        LDWI('cached_key');DEEK();_BRA('.done')
+        label('.pending')
         LDW(R10);_SHRIU(4);LSLW();LDXW(vAC,'buzz_keys');STW(R9)
-        LD(R10);ANDI(15);LSLW();ADDW(R9);DEEK();_BRA('.done')
+        LD(R10);ANDI(15);LSLW();ADDW(R9);DEEK();STW(R8)
+        LDWI('shape');PEEK();XORI(8);_BNE('.normal_ramp')
+        LDWI('buzz_word');DOKEI(0xff40);LDW(R8);_BRA('.done')
+        label('.normal_ramp')
+        LDWI('buzz_word');DOKEI(0x0340);LDW(R8);_BRA('.done')
+        label('.retune')
+        LDW(R10);_SHRIU(4);LSLW();LDXW(vAC,'buzz_keys');STW(R9)
+        LD(R10);ANDI(15);LSLW();ADDW(R9);DEEK();STW(R8)
+        ALLOC(-2);CALLI('resolve_buzz');ALLOC(2);_BRA('.done')
         label('.transition')
         LDWI('classic');PEEK();XORI(1);_BEQ('.legacy')
         LDWI('high');PEEK();XORI(2);_BNE('.slow_env')
@@ -134,7 +166,8 @@ def scope():
         LDWI('last_trigger');DEEKA(R10);LDWI('ticks');DEEK();SUBW(R10)
         _BLT('.slow_env');SUBI(5);_BGT('.slow_env')
         LD(R9);SUBI(1);LSLW();STW(R9);LDWI('high');PEEK();ANDI(1);ADDW(R9)
-        LSLW();LDXW(vAC,'sync_keys');_BRA('.done')
+        LSLW();LDXW(vAC,'sync_keys');STW(R8)
+        LDWI('slow_live');POKEQ(0);LDWI('buzz_word');DOKEI(0x0348);LDW(R8);_BRA('.done')
         label('.slow_env')
         ALLOC(-2);CALLI('pt_slow');ALLOC(2)
         label('.done')
@@ -271,8 +304,10 @@ def scope():
         label('.fixed_noise')
         MOVIW('noise_gain',R20);PEEKV(R20);ADDW(R16);POKE(R20)
         label('.gate')
-        # Mirror mixer bits before masking tone amplitude (T=1, N=8, E=4).
-        LD(R17+1);XORI(144);ANDI(144);_SHRIU(4);STW(R20)
+        # Mirror mixer bits before masking tone amplitude (T=16, N=128, E=4).
+        # Retain native PT3 T/N bit positions in the packet. The
+        # keyboard can normalize T on demand, outside the mixer.
+        LD(R17+1);XORI(144);ANDI(144);STW(R20)
         LD(R19);LSLW(2);ADDW(R20);ST(R20);LD(R16);ST(R20+1)
         LDW(R20);STXW(R8,36)
         # Buzz flags: 1 with tone gate open, 2 closed, 0 ordinary pulse.
@@ -291,6 +326,10 @@ def scope():
         # R8 = shared Buzz key. Resolve only after all three envelope adds.
         label('pt_output');PUSH()
         LDW(R8);_BNE('.fast_gain')
+        # Don't read the DAC table if no lane is using the envelope.
+        LDWI('slow_live');PEEK();_BNE('.slow_mix')
+        LDWI('classic');PEEK();XORI(1);_BEQ('.slow_mix');LDI(0);_BRA('.no_env_noise')
+        label('.slow_mix')
         LDWI('slow_level');PEEK();LSLW();STW(R14)
         LDWI('classic');PEEK();XORI(1);_BEQ('.store_gain')
         LDWI('slow_sample');PEEK();LSLW();ADDWI('ay_saw');PEEKA(R14)
@@ -302,25 +341,28 @@ def scope():
         label('.env_noise')
         # The same noise source reaches each enabled DAC. Sum levels
         # before compressing the top of the range into one GT oscillator.
-        LDWI('env_noise');PEEK();MULW(R14);STW(R14)
+        LDWI('env_noise');PEEK();_BEQ('.no_env_noise');MULW(R14)
+        label('.no_env_noise');STW(R14)
         LDWI('noise_gain');PEEK();ADDW(R14);STW(R14);SUBI(32);_BLE('.noise_ready')
         _SHRIU(2);ADDI(32);STW(R14);SUBI(63);_BLE('.noise_ready')
         MOVQW(63,R14)
         label('.noise_ready')
-        LDWI('noise_gain');POKEA(R14)
+        MOVW(R14,R20)
         label('.voices')
         LDWI('noise_period');PEEKA(R18);LDWI('shape');PEEKA(R18+1)
-        LDWI('preview');ADDI(2);DOKEA(R18);ADDI(2);STW(R18)
+        LDWI(v('preview')+2);DOKEA(R18);ADDI(2);STW(R18)
         MOVIW('voices',R9);MOVIW('packet',R10);MOVQW(3,R11);MOVQW(0,R12)
         label('.channel')
-        LDXW(R9,34);STW(R13)                 # buzz, gain
-        LDXW(R9,32);DOKE(R18);ADDSV(2,R18)
-        LDXW(R9,36);STW(R19);LD(R13);_BEQ('.snapshot')
+        LDXW(R9,32);STW(R15);DOKE(R18)
+        LDXW(R9,34);STW(R13)
+        LD(R13);_BNE('.enveloped')
+        LDXW(R9,36);STXW(R18,2);ADDSV(4,R18);_BRA('.pulse')
+        label('.enveloped')
+        LDXW(R9,36);STW(R19)
         MOVQB(63,R19+1);LDW(R8);_BNE('.snapshot')
         LDWI('slow_gain');PEEKA(R19+1)
         label('.snapshot')
-        LDW(R19);DOKE(R18);ADDSV(2,R18)
-        LD(R13);_BEQ('.pulse')
+        LDW(R19);STXW(R18,2);ADDSV(4,R18)
         LDW(R8);_BEQ('.slow')
         LDW(R12);_BNE('.used')
         MOVQW(1,R12);LDWI('buzz_word');DEEK();DOKE(R10);LDW(R8);_BRA('.key')
@@ -332,7 +374,7 @@ def scope():
         label('.pulse')
         LD(R13+1);STW(R14);LDWI(0x027f);SUBW(R14);DOKE(R10)
         LDW(R14);_BEQ('.key')
-        LDXW(R9,32);STW(R15);LD(R15+1);SUBI(2);_BLT('.lookup')
+        LD(R15+1);SUBI(2);_BLT('.lookup')
         # Linear steps above 511 fit in 10 bits. Recover the two high
         # bits from the period, then repack into the GT 7+8 format.
         SUBI(2);_BLT('.exact')
@@ -359,8 +401,8 @@ def scope():
         label('.key')
         STXW(R10,2);ADDSV(4,R10);ADDSV(38,R9)
         DEC(R11);LD(R11);_BNE('.channel')
-        LDWI('noise_gain');PEEK();STW(R14);LDI(127);SUBW(R14);DOKE(R10)
-        LDW(R14);_BEQ('.silent')
+        LDI(127);SUBW(R20);DOKE(R10)
+        LDW(R20);_BEQ('.silent')
         LDWI('noise_period');DEEK();LSLW();LDXW(vAC,'noise_keys')
         label('.silent')
         STXW(R10,2);tryhop(2);POP();RET()
@@ -392,6 +434,46 @@ def scope():
         label('.due')
         RET()
 
+    def gate():
+        # R8 = signed displacement in 1/64 bins. Advance the silent
+        # window by changing only the outgoing and incoming samples.
+        nohop();label('pt_gate')
+        LDW(R8);SUBI(64);BGE('.setup')
+        ADDI(127);BGE('.remainder')
+        label('.setup')
+        LDWI('edge');PEEK();STW(R9)
+        LDWI('wt_mask');PEEK();STW(R10)
+        LDWI('wt_curve');DEEKA(R11);LDWI('wt_stride');PEEK();STW(R12)
+        label('.move')
+        LDW(R8);BLT('.backward')
+        SUBI(64);STW(R8)
+        MOVW(R9,R13);LDW(R9);ADDW(R10);ANDI(63);STW(R14)
+        LDW(R9);ADDI(1);ANDI(63);STW(R9);BRA('.write')
+        label('.backward')
+        ADDI(64);STW(R8)
+        LDW(R9);SUBI(1);ANDI(63);STW(R9);STW(R14)
+        ADDW(R10);ANDI(63);STW(R13)
+        label('.write')
+        # R13 opens, R14 closes. Slot 1 has four-byte spacing.
+        LDW(R13);LSLW(2);ADDWI(0x701);STW(R15)
+        LDW(R14);LSLW(2);ADDWI(0x701);STW(R16)
+        # Unit-stride waves need no multiply or wrap.
+        LD(R12);XORI(1);BEQ('.unit')
+        LDW(R13);MULW(R12);ANDI(63);BRA('.sample_at')
+        label('.unit');LDW(R13)
+        label('.sample_at');ADDW(R11);PEEK();POKE(R15)
+        LDI(0);POKE(R16)
+        LD(R10);XORI(16);BNE('.next_bin')
+        # Two square cycles per table: mirror both edges half a turn away.
+        LD(R15);XORI(128);ST(R15);LD(R16);XORI(128);ST(R16)
+        LD(R13);XORI(32);ADDW(R11);PEEK();POKE(R15)
+        LDI(0);POKE(R16)
+        label('.next_bin')
+        LDW(R8);SUBI(64);BGE('.move');ADDI(127);BLT('.move')
+        LDWI('edge');POKEA(R9)
+        label('.remainder')
+        LDW(R8);RET()
+
     def scatter():
         nohop();label('scatter')
         MOVQW(0,R12)
@@ -417,12 +499,12 @@ def scope():
         RET()
 
     module(name='pt3.s', code=[('IMPORT', name) for name in (
-        'live', 'preview', 'periods', 'volume_table', 'env_add', 'noise_base', 'noise_period',
+        'last_p','last_t','cached_word','cached_key','drift','fraction','resolve_buzz','edge', 'wt_mask', 'wt_curve', 'wt_stride', 'live', 'preview', 'periods', 'volume_table', 'env_add', 'noise_base', 'noise_period',
         'samples', 'ornaments', 'shape', 'fx', 'speed', 'env_base', 'env_slide', 'env_count',
         'attack', 'slow_phase', 'sync_interval', 'last_trigger', 'row_tick', 'pt_effects',
         'env_step', 'env_delay', 'high', 'buzz_keys', 'sync_keys', 'ticks', 'pt_slow',
         'retrigger', 'buzz_word', 'buzz_period', 'classic', 'slow_live', 'slow_half', 'slow_sample', 'ay_saw', 'slow_gain', 'env_noise', 'restart_lane', 'wt_left', 'step_lo', 'noise_gain', 'voices', 'packet', 'slow_level', 'tone_keys', 'noise_keys')]
-        + [('EXPORT','scatter'), ('CODE','scatter',scatter), ('EXPORT', 'pt_buzz'), ('CODE', 'pt_buzz', buzz),
+        + [('EXPORT','pt_gate'), ('CODE','pt_gate',gate), ('EXPORT','scatter'), ('CODE','scatter',scatter), ('EXPORT', 'pt_buzz'), ('CODE', 'pt_buzz', buzz),
            ('EXPORT', 'pt_cell'), ('CODE', 'pt_cell', cell),
            ('EXPORT', 'pt_steps'), ('CODE', 'pt_steps', steps),
            ('EXPORT', 'pt_instrument'), ('CODE', 'pt_instrument', instrument),

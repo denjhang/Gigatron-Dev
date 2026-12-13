@@ -9,7 +9,7 @@ extern const byte volume_table[];
 extern byte loops, shape, attack, slow_level, sync_interval, env_count, noise_gain;
 extern unsigned slow_phase;
 extern int env_base, env_slide, env_add, noise_period;
-extern unsigned pt_buzz(void), resolve_buzz(unsigned key);
+extern unsigned pt_buzz(void);
 extern byte retrigger, env_noise, slow_half, slow_live;
 extern void pt_output(unsigned buzz);
 
@@ -99,7 +99,7 @@ void extra_tick(void)
             gain = volume_table[240 + (*volume & 15)];
         }
         v->level = gain;
-        v->gates = ((~mixer & 9) | (v->buzz ? 4 : 0));
+        v->gates = (((~mixer & 9) << 4) | (v->buzz ? 4 : 0));
         if (!(mixer & 8)) {
             if (v->buzz) env_noise++;
             else noise_gain += gain;
@@ -109,5 +109,5 @@ void extra_tick(void)
         volume++;
     }
     gain = (voices[0].buzz || voices[1].buzz || voices[2].buzz || slow_live) ? pt_buzz() : 0;
-    pt_output(gain ? resolve_buzz(gain) : 0);
+    pt_output(gain);
 }

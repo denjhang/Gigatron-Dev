@@ -90,7 +90,58 @@ def albums(root, capacity):
     return volumes
 
 
-def emit(work, files):
+def by_year(root, scratch):
+    """Keep the player's volume curve and tuning bank uniform per GT1."""
+    for folder in sorted(root.iterdir(), reverse=True):
+        if not folder.is_dir() or not re.fullmatch(r'[0-9]{4}', folder.name) or int(folder.name) < 1998:
+            continue
+        groups = {}
+        for path in sorted(folder.iterdir()):
+            if path.suffix.lower() not in ('.pt3', '.ts', '.mt3', '.c'):
+                continue
+            data = path.read_bytes()
+            # Spectrum CODE exports can embed a module after the Z80 player.
+            if path.suffix.lower() == '.c':
+                offset = data.find(b'Vortex Tracker II 1.0 module:')
+                if offset < 0:
+                    continue
+                data = data[offset:]
+                path = scratch / folder.name / path.with_suffix('.pt3').name
+                path.parent.mkdir(exist_ok=True)
+                path.write_bytes(data)
+            parts = [path]
+            if data.endswith(b'02TS'):
+                cut = int.from_bytes(data[-12:-10], 'little')
+                if data[-16:-12] != b'PT3!' or data[-10:-6] != b'PT3!' or cut + int.from_bytes(data[-6:-4], 'little') != len(data)-16:
+                    raise ValueError(path.name)
+                parts = []
+                dest = scratch / folder.name
+                dest.mkdir(exist_ok=True)
+                for chip, payload in enumerate((data[:cut], data[cut:-16]), 1):
+                    part = dest / f'MmcM_-_AY{chip}_{title(path)}.pt3'
+                    if part.exists():
+                        raise ValueError(part.name)
+                    part.write_bytes(payload)
+                    parts.append(part)
+            for part in parts:
+                try:
+                    song = reader['validate'](part.read_bytes(), archive=True)
+                except ValueError as error:
+                    raise ValueError(f'{folder.name}/{part.name}: {error}') from error
+                groups.setdefault((song.version <= 4, min(song.table, 2)), []).append(part)
+        for files in groups.values():
+            volumes = []
+            for path in sorted(files, key=lambda p: -p.stat().st_size):
+                for vol in volumes:
+                    if len(vol) < TRACK_LIMIT and sum(f.stat().st_size for f in vol) + path.stat().st_size <= 39000:
+                        vol.append(path)
+                        break
+                else:
+                    volumes.append([path])
+            yield from volumes
+
+
+def emit(work, files, *, archive=False):
     # Eleven rows x ten invisible scanlines, plus glyph descenders, fit in 120.
     if not 1 <= len(files) <= TRACK_LIMIT:
         raise ValueError(f'Expected 1..{TRACK_LIMIT} tracks per GT1')
@@ -99,6 +150,11 @@ def emit(work, files):
             # In a large six-track volume the largest two modules may not
             # fit below the bank boundary together. Keep track order intact.
             high = len(values) > 16000 or (name in ('track0', 'track1') and len(files) == 6 and len(values) > 7400)
+            # Balance six-track PT3 volumes across the bank boundary.
+            if len(files) == 6 and all(f.suffix.lower() == '.pt3' for f in files):
+                sizes = [f.stat().st_size for f in files]
+                if sum(sizes) > 42000:
+                    high = name in {f'track{i}' for i in sorted(range(6), key=sizes.__getitem__, reverse=True)[:3]}
             place = ' __himem' if name.startswith('track') and high else ''
             print(f'const {kind} {name}[]{place} = {{', file=out)
             for i in range(0, len(values), 32):
@@ -111,7 +167,10 @@ def emit(work, files):
         array('ay_saw', saw, 'byte')
         array('ay_triangle', tri, 'byte')
         array('ay_down', tri[32:] + tri[:32], 'byte')
-        array('asm_periods', reader['ASM'])
+        header = files[0].read_bytes()[:100] if archive else None
+        legacy = archive and header[13] in b'34' and header.startswith(b'ProTracker')
+        bank = {0:'OLD_PT', 1:'ST'}.get(header[99], 'ASM') if archive else 'ASM'
+        array('asm_periods', reader[bank])
         array('real_periods', reader['REAL'])
         # Use exact divisors up to 1023, then four-period bins (< 0.2% error).
         divs = list(range(512))
@@ -140,7 +199,7 @@ def emit(work, files):
         array('noise_keys', [key(3600 / (1 + p / 6)) for p in range(32)])
         array('sync_keys', [key(hz) for hz in [50, 100, 25, 50]])
         gains = [0, 2, 3, 4, 5, 7, 9, 11, 14, 17, 21, 26, 32, 39, 48, 58]
-        array('volume_table', [gains[(a * b + 7) // 15] for a in range(16) for b in range(16)], 'byte')
+        array('volume_table', [gains[(a+1)*b//16 if legacy else (a * b + 7) // 15] for a in range(16) for b in range(16)], 'byte')
         pointers, labels, credits, lengths = [], [], [], []
         for i, path in enumerate(files):
             data = path.read_bytes()
@@ -153,7 +212,7 @@ def emit(work, files):
             else:
                 array(f'track{i}', data, 'byte')
                 pointers.append(f'track{i}')
-                ticks = sum(row[2] for row in reader['validate'](data).rows())
+                ticks = sum(row[2] for row in reader['validate'](data, archive=archive).rows())
             author = path.stem.split('_-_')[0].replace('_', ' ')
             if data[66:98].lower().startswith(b'mch & pator'):
                 author = 'MCH & Pator'

@@ -35,16 +35,17 @@ def emit(array):
     icons = [down+[8]*5, up+reset+[8]*4, down+reset+down[1:], down+up,
              down+reset+[128]*4, up+reset+up[1:], up+[128]*5, up+down]
     array('env_icons', sum(icons, []), 'byte')
-    array('env_row', [40+5*i for i in [0]*4+[1]*4+[2,0,3,4,5,6,7,1]], 'byte')
+    array('env_row', [85+5*(i//2)+128*(i%2) for i in [0]*4+[1]*4+[2,0,3,4,5,6,7,1]], 'byte')
     # High byte: narrow white stem, full white (C/F), or black palette offset.
     pitch_x = (0, 2, 3, 5, 6, 9, 11, 12, 14, 15, 17, 18)
     shape = (1, 64, 0, 64, 0, 1, 64, 0, 64, 0, 64, 0)
-    array('noise_note', [84-round(83*i/31) for i in range(32)], 'byte')
+    array('noise_x', [7+21*(k//12)+pitch_x[k%12] for k in
+                      (83-round(83*i/31) for i in range(32))]+[0], 'byte')
     array('key_xy', [0] + [7 + 21 * (i // 12) + pitch_x[i % 12] +
                           256 * shape[i % 12] for i in range(84)])
     # BBGGRR. Quantize offline, preserving a visible first step at low gain.
     array('key_level', [min(3,1+(i>=3)+(i>=10)) if i else 0 for i in range(17)], 'byte')
-    for name, ink in zip('abcne', (0x3c, 0x0f, 0x37, 0x2a, 0x33)):
+    for name, ink in zip('abce', (0x3c, 0x0f, 0x37, 0x33)):
         shades = []
         for base in (63, 0):
             for level in range(4):

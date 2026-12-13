@@ -17,11 +17,12 @@ extern int poll_song(void);
 
 enum { INK = 0x10, PANEL = 0x20, SKY = 0x39, WHITE = 0x3f,
        CYAN = 0x3c, GOLD = 0x0f, ROSE = 0x37, KEY = 0x3f };
-extern const byte env_icons[], shades_n[], shades_e[];
-const byte *palettes[] = {shades_a, shades_b, shades_c, shades_n, shades_e};
+extern const byte env_icons[], shades_e[];
+const byte *palettes[] = {shades_a, shades_b, shades_c};
 const byte lane_colors[] = {CYAN, GOLD, ROSE};
 /* T/N/E key positions, flags and level, icon and page, ink and scan. */
 unsigned lanes[3][6], shown_period[3];
+byte n_last[3];
 static int total;
 
 static void small(unsigned dst, int colors, const char *s, int limit)
@@ -195,12 +196,14 @@ static void backdrop(void)
     number(146,18,makew(WHITE,INK),total);
     for (lane = 0, y = 32; lane < 3; lane++, y += 18) {
         color = lane_colors[lane];
-        lanes[lane][4] = makew(videoTable[0]+y, 80);
+        lanes[lane][4] = makew(videoTable[0]+y, 105);
         lanes[lane][5] = color;
         TYPE(7,y-6,color,INK,"ABC" + lane,1);
         TYPE(13,y-6,SKY,INK,"MODE:",5);
         TYPE(55,y-6,SKY,INK,"ENV WAV:",8);
         TYPE(104,y-6,SKY,INK,"PERIOD:",7);
+        /* VDrawBits writes eight rows, including two rows of key faces. */
+        TYPE(33,y-6,0x15,INK,"TN00E",5);
         BOX(1,y,3,10,PANEL);
         /* Seven octaves. Two lit columns per white key, one dark separator. */
         for (x = 7, k = 0; k < 49; k++, x += 3) BOX(x,y,2,10,KEY);
@@ -209,34 +212,31 @@ static void backdrop(void)
             BOX(x+11,y,2,6,0); BOX(x+14,y,2,6,0); BOX(x+17,y,2,6,0);
         }
     }
-    /* Right of the playlist cache, only 24 invisible columns remain. */
-    BOX(232,0,24,40,INK);
-    for (k = 0; k < 8; k++) {
-        y = 5*k;
-        TYPE(232,y,(k&1)?CYAN:0x15,INK,"T",1);
-        TYPE(236,y,(k&2)?0x2a:0x15,INK,"N",1);
-        TYPE(240,y,0x15,INK,"00",2);
-        TYPE(248,y,(k&4)?0x33:0x15,INK,"E",1);
+    /* Two cached Nxx strips per line in the hidden right margin. */
+    cache_list();
+    for (k = 0; k < 32; k++) {
+        x = (k & 1) ? 244 : 232;
+        y = 5*(k >> 1);
+        TYPE(x,y,0x2a,INK,"N",1);
+        number(x+4,y,0x2a10,k);
     }
+    TYPE(232,80,0x15,INK,"N00",3);
     for (k = 0; k < 80; k++)
-        pt_column(0x3310,env_icons[k],AT(232+k%10,40+5*(k/10)));
-    BOX(232,80,10,5,INK);
-    BOX(232,82,10,1,0x15);
-    TYPE(232,85,0x3b,INK,"01234",5);
-    TYPE(232,90,0x3b,INK,"56789",5);
-    TYPE(232,95,0x15,INK,"00000",5);
-    TYPE(232,100,0x2a,INK,"01234",5);
-    TYPE(232,105,0x2a,INK,"56789",5);
+        pt_column(0x3310,env_icons[k],AT(232+k%20,85+5*(k/20)));
+    BOX(232,105,10,5,INK);
+    BOX(232,107,10,1,0x15);
+    TYPE(160,110,0x3b,INK,"0123456789",10);
+    TYPE(200,110,0x15,INK,"00000TE",7);
+    TYPE(228,110,CYAN,INK,"T",1);
+    TYPE(232,110,0x33,INK,"E",1);
     for (y=32;y<80;y+=18) {
-        pt_strip(AT(33,y-6),AT(232,0),0x0513);
-        pt_strip(AT(87,y-6),AT(232,80),0x050a);
-        pt_strip(AT(134,y-6),AT(232,95),0x0514);
+        pt_strip(AT(87,y-6),AT(232,105),0x050a);
+        pt_strip(AT(134,y-6),AT(200,110),0x0514);
     }
     BOX(0,80,160,8,PANEL);
     TYPE(42,81,WHITE,PANEL,"A:",2);
     TYPE(82,81,SKY,PANEL,"UP/DN LIST",10);
     TYPE(125,81,CYAN,PANEL,"B:GO/II",7);
-    cache_list();
     selected = playing = 255;
     for (y = 0; y < 4 && y < total; y++)
         for (k = 0; k < 4; k++) piece(y, y, k);

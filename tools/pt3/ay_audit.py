@@ -36,6 +36,23 @@ def stream(path):
                     (v.amplitude, v.tone, v.noise, v.period) for v in player.voices]
 
 
+def gate_reason(d, t, max_steps=1):
+    """WT AUTO eligibility before build latency. One bin is the a1b5804 baseline."""
+    if t < 64 or t >= 4096:
+        return 'range'
+    unit = 16*d
+    double = t < unit - unit//4
+    n = min(8, max(1, (t+unit//2-1)//unit))
+    delta = t - (unit//2 if double else unit*n)
+    if abs(delta) > 24:
+        return 'ratio'
+    slope = min(255, round(16*4096*pack['CLOCK']/(256*50*(16*(t>>4)+8)**2)))
+    drift = abs(delta)*slope // (2 if double else 1)
+    if drift > 64*max_steps:
+        return 'drift'
+    return 'eligible'
+
+
 def audit(path):
     c = Counter()
     last = None
@@ -68,6 +85,24 @@ def audit(path):
             c['oneshot'] += 1
         else:
             d = max(1, period) * (2 if shape in (10, 14) else 1)
+            if d <= 346:
+                if len(env) > 1:
+                    c['fast_shared'] += 1
+                if env[0][1]:
+                    reason = gate_reason(d, env[0][3])
+                    c['wt_'+reason] += 1
+                    if gate_reason(d, env[0][3], 2) == 'eligible':
+                        c['two_bin_eligible'] += 1
+                    if reason == 'drift':
+                        for steps in (2, 4, 8):
+                            if gate_reason(d, env[0][3], steps) == 'eligible':
+                                c[f'drift_within_{steps}'] += 1
+                else:
+                    c['wt_no_tone'] += 1
+                    if any(v[1] for v in env[1:]):
+                        c['secondary_tone'] += 1
+            elif d <= 692:
+                c['slow_10_20hz'] += 1
             if d > 346:
                 c['auto_slow'] += 1
             elif d > 288:

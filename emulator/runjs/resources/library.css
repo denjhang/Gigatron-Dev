@@ -40,3 +40,11 @@
     #library { position: static; width: 640px; margin: 10px auto; max-height: 230px; }
     #gt-files button { display: inline-grid; width: 49%; }
 }
+
+#gt-files summary { cursor: pointer; padding: 7px 9px; font: 600 13px/1.5 system-ui, sans-serif;
+    color: #c4d4ea; border-radius: 6px; }
+#gt-files summary::marker { color: #7893b8; }
+#gt-files summary small { float: right; font-weight: 400; }
+#gt-files summary:hover, #gt-files details[open] > summary { background: #213048; }
+#gt-files details:has([aria-current=true]) summary { color: #91f5db; }
+#gt-files details button { padding-left: 20px; }
