@@ -1,0 +1,94 @@
+"""Exercise all sixteen R13 shapes in the real GT1/ROM via synthetic PSG writes."""
+import json
+from pathlib import Path
+import runpy
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+DEMO = ROOT / 'examples/pt3-player'
+build = runpy.run_path(str(ROOT / 'scripts/build.py'))
+pack = runpy.run_path(str(DEMO / 'pack.py'))
+dac = [0,1,1,2,3,4,5,8,10,16,22,28,36,45,53,63]
+
+
+def level(shape, step):
+    rising = bool(shape & 4)
+    if step >= 32:
+        if shape in (11, 13):
+            return 31
+        if shape not in (8,10,12,14):
+            return 0
+        if shape in (10,14) and step & 32:
+            rising = not rising
+    return step % 32 if rising else 31-step%32
+
+
+def noise(gain):
+    return 127 - (gain if gain <= 32 else min(63, 32+(gain-32)//4))
+
+
+def main():
+    expected = []
+    psg = bytearray(b'PSG' + bytes([26]) + bytes(12))
+    for shape in range(16):
+        for period, duration in [(4434, 80), (4434, 5), (65535, 35)]:
+            for tick in range(duration):
+                psg.append(255)
+                if not tick:
+                    # A tone, B noise, shared envelope. Repeated R13 resets.
+                    psg.extend([0, 200, 1, 1, 6, 4, 7, 46, 8, 16, 9, 16,
+                                11, period & 255, 12, period >> 8, 13, shape])
+                if tick == 9:
+                    psg.extend([8, 0, 9, 0])
+                if tick == 18:
+                    psg.extend([8, 16, 9, 16])
+                pos = tick * 8867 // (2 * period)
+                expected.append((shape, period, tick, 127 if 9 <= tick < 18 else 127-dac[level(shape,pos)//2]))
+    # Same generator routed to one, two and three DACs, including
+    # ordinary+envelope combinations at the top of the dynamic range.
+    checks = []
+    for vol, level0 in [(10,21),(15,58),(16,63)]:
+        for gates in range(1,4):
+            for tick in range(12):
+                psg.append(255)
+                if not tick:
+                    psg.extend([7,63 ^ (((1<<gates)-1)<<3),8,vol,9,vol,10,vol,
+                                11,255,12,255,13,8])
+                checks.append(noise(level0*gates))
+    psg.append(253)
+    with tempfile.TemporaryDirectory(dir=ROOT/'build') as folder:
+        work = Path(folder)
+        fixture = work/'shapes.psg'
+        fixture.write_bytes(psg)
+        pack['emit'](work, [fixture])
+        sources = ['player.c','pt3.s','display.c','video.s','ay_extra.c']
+        for src in sources + ['voice.h']:
+            shutil.copyfile(DEMO/src,work/src)
+        shutil.copyfile(ROOT/'sdk/audio/sound.s',work/'sound.s')
+        # Keep the fixture outside the program catalog.
+        dest = work/'out'
+        dest.mkdir()
+        compile_gt1 = build['compile_gt1']
+        compile_gt1.__globals__['BUILD'] = dest
+        compile_gt1(build['GLCC']/'lib/gigatron-lcc/glcc',work,'shapes',None,
+                    sources+['sound.s'],tracks=['Shapes'])
+        trace = work/'registers.json'
+        subprocess.run(['node','tests/pt3-replay.mjs','--gt1',str(dest/'shapes.gt1'),
+                        '--frames','2450','--visual','--trace',str(trace)],cwd=ROOT,check=True,
+                       stdout=subprocess.DEVNULL)
+        actual = json.loads(trace.read_text())
+        assert len(actual) >= len(expected)+len(checks)
+        for ref, channels in zip(expected,actual):
+            for i in (0,3):
+                value = ref[-1] if i == 0 else noise(127-ref[-1])
+                assert channels[i][0] == value, (ref,i,channels)
+        for value, channels in zip(checks, actual[len(expected):]):
+            assert channels[3][0] == value, (value,channels)
+        print(len(checks), 'shared noise ticks OK')
+        print(len(expected), 'envelope ticks OK on both tone and noise')
+
+
+if __name__ == '__main__':
+    main()

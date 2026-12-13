@@ -5,7 +5,7 @@
 extern void pt_strip(unsigned dst, unsigned src, unsigned size);
 extern void pt_box(unsigned pos, int ink, unsigned size);
 extern void pt_column(int colors, int bits, unsigned pos);
-extern void pt_title(unsigned dst, byte *last, const byte *next);
+extern void pt_title(unsigned dst, const byte *next);
 extern const byte small_font[], stretch[], shades_a[], shades_b[], shades_c[];
 extern const char *titles[], *credits[], *lengths[];
 extern const byte *songs[];
@@ -17,11 +17,11 @@ extern int poll_song(void);
 
 enum { INK = 0x10, PANEL = 0x20, SKY = 0x39, WHITE = 0x3f,
        CYAN = 0x3c, GOLD = 0x0f, ROSE = 0x37, KEY = 0x3f };
-const byte *palettes[] = {shades_a, shades_b, shades_c};
+extern const byte env_icons[], shades_n[], shades_e[];
+const byte *palettes[] = {shades_a, shades_b, shades_c, shades_n, shades_e};
 const byte lane_colors[] = {CYAN, GOLD, ROSE};
-/* Five words per lane (video.s): previous step, key position, gain/shade,
-   meter color/video page, palette address. One COPYN before bank switching. */
-unsigned lanes[3][5];
+/* T/N/E key positions, flags and level, icon and page, ink and scan. */
+unsigned lanes[3][6], shown_period[3];
 static int total;
 
 static void small(unsigned dst, int colors, const char *s, int limit)
@@ -40,7 +40,7 @@ static void small(unsigned dst, int colors, const char *s, int limit)
 /* 10x14 for short titles, 5x14 for medium, two 5x7 lines for long titles. */
 static void heading(const char *s)
 {
-    static byte last[288], next[288];
+    static byte next[288];
     int n, i, j, ch, addr, bits, x, wide;
     for (n = 0; n < 48 && s[n]; n++);
     wide = n <= 12;
@@ -67,10 +67,10 @@ static void heading(const char *s)
         }
         x += wide ? 2 : 1;
     }
-    /* Keep last in sync even if navigation interrupts a partial title. */
+    /* Poll navigation between 12-column batches. */
     for (i = 0; i < 288; i += 12) {
         if (poll_song()) return;
-        pt_title(i < 144 ? AT(7+i,1) : AT(i-137,9), last+i, next+i);
+        pt_title(i < 144 ? AT(7+i,1) : AT(i-137,9), next+i);
     }
 }
 
@@ -86,10 +86,11 @@ static void number(int x, int y, int colors, int value)
 
 void show_mode(void)
 {
+    static const char *modes[] = {"WT ", "SAW", "WA ", "WX ", "AX "};
     static byte old_pause = 255, old_high = 255, old_classic = 255;
     if (old_pause != paused) TYPE(5,81,GOLD,PANEL,paused ? "HOLD" : "PLAY",4);
     if (old_high != high) TYPE(50,81,WHITE,PANEL,high == 2 ? "AUTO" : high ? "2X  " : "1X  ",4);
-    if (old_classic != classic) TYPE(27,81,CYAN,PANEL,classic ? "SAW" : "WT ",3);
+    if (old_classic != classic) TYPE(27,81,CYAN,PANEL,modes[classic],3);
     old_classic = classic;
     old_pause = paused;
     old_high = high;
@@ -98,18 +99,18 @@ void show_mode(void)
 /* Four visible rows form a ring. Cache each line as two 72x5 strips in
    bank 1's invisible columns. Scrolling rotates the video table, not pixels. */
 static byte first, top, selected, playing, slot, part;
-static byte windows[4][64];
+/* Four 32-row views overlap by 24 rows. */
+static byte windows[112];
 byte list_dirty;
 
 static void cache_list(void)
 {
     int i, j, y;
     char text[28];
-    for (i = 0; i < 4; i++)
-        for (j = 0; j < 32; j++) {
-            windows[i][j*2] = videoTable[0] + 88 + ((8*i + j) & 31);
-            windows[i][j*2+1] = 0;
-        }
+    for (j = 0; j < 56; j++) {
+        windows[j*2] = videoTable[0] + 88 + (j & 31);
+        windows[j*2+1] = 0;
+    }
     for (i = 0, y = 0; i < total; i++, y += 10) {
         BOX(160,y,72,10,INK);
         number(160,y,makew(CYAN,INK),i+1);
@@ -154,7 +155,7 @@ void list_step(void)
             if (incoming == song_index) marker(slot, 1);
             part++;
         } else {
-            memcpy(videoTable + 176, windows[top], 64);
+            memcpy(videoTable + 176, windows+16*top, 64);
             part = 0;
         }
         return;
@@ -194,19 +195,42 @@ static void backdrop(void)
     number(146,18,makew(WHITE,INK),total);
     for (lane = 0, y = 32; lane < 3; lane++, y += 18) {
         color = lane_colors[lane];
-        lanes[lane][3] = makew(videoTable[0] + y, color);
-        lanes[lane][4] = (unsigned)palettes[lane];
+        lanes[lane][4] = makew(videoTable[0]+y, 80);
+        lanes[lane][5] = color;
         TYPE(7,y-6,color,INK,"ABC" + lane,1);
-        TYPE(16,y-6,SKY,INK,"LEVEL",5);
-        BOX(43,y-5,63,3,PANEL);
-        TYPE(118,y-6,SKY,INK,"C1 - B7",7);
-        BOX(1,y,3,10,color);
+        TYPE(13,y-6,SKY,INK,"MODE:",5);
+        TYPE(55,y-6,SKY,INK,"ENV WAV:",8);
+        TYPE(104,y-6,SKY,INK,"PERIOD:",7);
+        BOX(1,y,3,10,PANEL);
         /* Seven octaves. Two lit columns per white key, one dark separator. */
         for (x = 7, k = 0; k < 49; k++, x += 3) BOX(x,y,2,10,KEY);
         for (x = 7; x < 154; x += 21) {
             BOX(x+2,y,2,6,0); BOX(x+5,y,2,6,0);
             BOX(x+11,y,2,6,0); BOX(x+14,y,2,6,0); BOX(x+17,y,2,6,0);
         }
+    }
+    /* Right of the playlist cache, only 24 invisible columns remain. */
+    BOX(232,0,24,40,INK);
+    for (k = 0; k < 8; k++) {
+        y = 5*k;
+        TYPE(232,y,(k&1)?CYAN:0x15,INK,"T",1);
+        TYPE(236,y,(k&2)?0x2a:0x15,INK,"N",1);
+        TYPE(240,y,0x15,INK,"00",2);
+        TYPE(248,y,(k&4)?0x33:0x15,INK,"E",1);
+    }
+    for (k = 0; k < 80; k++)
+        pt_column(0x3310,env_icons[k],AT(232+k%10,40+5*(k/10)));
+    BOX(232,80,10,5,INK);
+    BOX(232,82,10,1,0x15);
+    TYPE(232,85,0x3b,INK,"01234",5);
+    TYPE(232,90,0x3b,INK,"56789",5);
+    TYPE(232,95,0x15,INK,"00000",5);
+    TYPE(232,100,0x2a,INK,"01234",5);
+    TYPE(232,105,0x2a,INK,"56789",5);
+    for (y=32;y<80;y+=18) {
+        pt_strip(AT(33,y-6),AT(232,0),0x0513);
+        pt_strip(AT(87,y-6),AT(232,80),0x050a);
+        pt_strip(AT(134,y-6),AT(232,95),0x0514);
     }
     BOX(0,80,160,8,PANEL);
     TYPE(42,81,WHITE,PANEL,"A:",2);

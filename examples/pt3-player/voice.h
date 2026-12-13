@@ -4,6 +4,6 @@ typedef struct {
     int offset, gain_slide, sliding, step, limit, env_offset, noise_offset;
     byte delay, counter, target;
     unsigned period;
-    byte buzz, gain;
+    byte buzz, gain, gates, level;
 } Voice;
 extern Voice voices[3];

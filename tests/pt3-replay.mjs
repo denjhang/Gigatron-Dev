@@ -1,4 +1,4 @@
-// Node 24: node tests/pt3-replay.mjs [--gt1 build/pt3-02.gt1] [--song 2] [--high | --low] [--classic]
+// Node 24: node tests/pt3-replay.mjs [--gt1 build/pt3-02.gt1] [--song 2] [--high | --low] [--classic | --buzz wt|saw|wa|wx|ax] [--trace FILE]
 //   [--frames N] [--mode 0..3] [--loop] [--dump DIR] [--controls] [--scroll] [--rapid] [--visual]
 // --frames counts complete VSYNC periods after setup (600; --loop caps at 36000, or 120000 in mode 0).
 import assert from 'node:assert/strict';
@@ -14,7 +14,7 @@ import { FrameMeter, ROM_128K7S8, validMap } from '../emulator/runjs/resources/p
 
 const { values } = parseArgs({ options: {
     gt1: { type: 'string' }, frames: { type: 'string' }, song: { type: 'string' },
-    classic: { type: 'boolean' }, high: { type: 'boolean' }, low: { type: 'boolean' }, dump: { type: 'string' }, controls: { type: 'boolean' },
+    buzz: { type: 'string' }, trace: { type: 'string' }, classic: { type: 'boolean' }, high: { type: 'boolean' }, low: { type: 'boolean' }, dump: { type: 'string' }, controls: { type: 'boolean' },
     scroll: { type: 'boolean' }, rapid: { type: 'boolean' }, loop: { type: 'boolean' },
     visual: { type: 'boolean' }, summary: { type: 'boolean' }, mode: { type: 'string' },
 } });
@@ -160,7 +160,14 @@ for (let i = 1; i < song; i++) {
 assert(!(values.high && values.low), 'Use --high or --low, not both');
 const hasTables = map.fragments.some(f => f.name === 'classic');
 const classic = hasTables ? address('classic') : 0;
-if (hasTables && values.classic) tap(START, classic, 'Start');
+const schemes = ['wt', 'saw', 'wa', 'wx', 'ax'];
+const schemeCount = map.fragments.some(f => f.name === 'slow_sample') ? 5 : hasTables ? 2 : 1;
+const scheme = values.buzz ?? (values.classic || !hasTables ? 'saw' : 'wt');
+assert(schemes.includes(scheme) && (!hasTables ? scheme === 'saw' : schemes.indexOf(scheme) < schemeCount));
+if (hasTables) {
+    for (let i=0; i<schemes.indexOf(scheme); i++) tap(START, classic, 'Start');
+    assert.equal(schemes[ram[classic]], scheme);
+}
 const octaveTarget = values.low ? 0 : values.high || !hasTables ? 1 : 2;
 for (let j=0; j<2 && ram[high] !== octaveTarget; j++) tap(A, high, 'A');
 assert.equal(ram[high], octaveTarget, 'Unexpected octave');
@@ -208,7 +215,9 @@ console.log('GT1', path, hash, { warmup, mode, song, high: ram[high], initialTic
 // Count real VGA changes only in the three rows, excluding titles and
 // list scrolling. The original player has no packed cache; it can still
 // serve as a reference for rates and audio hashes.
-const laneData = values.visual && map.fragments.some(f => f.name === 'lanes') ? address('lanes', 30) : 0;
+const periodsBase = map.fragments.some(f => f.name === 'shown_period') && address('shown_period',6);
+const tne = map.fragments.some(f => f.name === 'live');
+const laneData = values.visual && map.fragments.some(f => f.name === 'lanes') ? address('lanes', tne ? 36 : 30) : 0;
 const meter = values.visual && new FrameMeter(0);
 if (meter) {
     assert(laneEntry && waitEntry, 'Need a keyboard player map');
@@ -219,6 +228,38 @@ if (meter) {
 function checkLanes() {
     // Read physical video bank 1 after drawing, before the next commit.
     for (let i = 0; i < 3; i++) {
+        if (tne) {
+            const p = laneData + i * 12, y = ram[p+9], gain = ram[p+7], flags = ram[p+6];
+            assert.equal(y, ram[0x100]+32+18*i);
+            assert(gain <= 63 && !(flags & ~13));
+            for (let j=0; j<10; j++)
+                assert.equal(ram[((y+j)<<8)+1], j >= 10-Math.ceil(gain*5/32) ? ram[p+10] : 32);
+            for (const [j,mask] of [1,8,4].entries()) {
+                assert.equal(!!ram[p+2*j],!!(flags&mask));
+                assert([0,1,64].includes(ram[p+2*j+1]));
+                assert.equal(ram[((y-6)<<8)+33+[0,4,16][j]], flags&mask ? [60,42,51][j] : 21);
+            }
+            const n = ram[p+11] >> 1;
+            if (flags & 8) {
+                const k = 83-Math.round(n*83/31);
+                assert.equal(ram[p+2],7+21*Math.floor(k/12)+[0,2,3,5,6,9,11,12,14,15,17,18][k%12]);
+            }
+            for (let c=0;c<2;c++) for (let r=0;r<5;r++) for (let j=0;j<3;j++) {
+                const digit = c ? n%10 : Math.floor(n/10);
+                const src = flags&8 ? 100+5*(digit>=5) : 95;
+                assert.equal(ram[((y-6+r)<<8)+41+4*c+j],ram[((ram[0x100]+src+r)<<8)+232+4*(digit%5)+j]);
+            }
+            const a = periodsBase+2*i, period = ram[a]+256*ram[a+1];
+            const digits = (period ? String(period) : '').padStart(5);
+            for (let c=0;c<5;c++) for (let r=0;r<5;r++) for (let j=0;j<3;j++) {
+                const digit = digits[c];
+                const pixel = digit===' ' ? ram[((ram[0x100]+95+r)<<8)+232+j] : ram[((ram[0x100]+85+5*(digit>=5)+r)<<8)+232+4*(digit%5)+j];
+                assert.equal(ram[((y-6+r)<<8)+134+4*c+j],pixel,'period '+period+' row '+i);
+            }
+            for (let r=0;r<5;r++) for (let j=0;j<10;j++)
+                assert.equal(ram[((y-6+r)<<8)+87+j],ram[((ram[0x100]+ram[p+8]+r)<<8)+232+j]);
+            continue;
+        }
         const p = laneData + i * 10;
         const x = ram[p + 2], shape = ram[p + 3], gain = ram[p + 4];
         const y = ram[p + 7];
@@ -291,7 +332,9 @@ function checkWave() {
         assert.equal(ram[0x701+4*x], target, 'Incorrect gate at tick '+count+' bin '+x);
     }
 }
+const trace = values.trace ? [] : null;
 function recordTick(cycle) {
+    if (trace) trace.push([0x1fa,0x2fa,0x3fa,0x4fa].map(b => Array.from(ram.slice(b,b+4))));
     count++;
     let saw = false;
     for (let i = 0; i < 3; ++i) {
@@ -299,6 +342,11 @@ function recordTick(cycle) {
         const k = key(addr);
         chord.writeUInt16LE(k, i * 2);
         if (k && (ram[addr + 1] & 1)) saw = true;
+        if (k && (ram[addr+1] & 1) && scheme !== 'wt') {
+            assert.equal(ram[addr+1] & 3, 3, 'Unexpected wave slot in '+scheme);
+            if (scheme === 'wa') assert([3,255].includes(ram[addr+1]));
+            if (scheme === 'wx') assert.equal(ram[addr],72);
+        }
         if (hasTables && k && (ram[addr+1] & 3) === 1) {
             tableTicks++;
             assert.equal(ram[left], 0, 'Selected unfinished wave');
@@ -401,7 +449,8 @@ console.log('Playback', {
     maxGapFrames: +(maxGap / frameCycles).toFixed(4), maxGapMs: +(maxGap * 1000 / cpu.hz).toFixed(3),
     noiseTicks, noiseFrames, audioFrames, anomalies, examples, ...(values.loop && { looped }),
 });
-if (values.summary) console.log(JSON.stringify({song, mode, high: ram[high], initialTicks, count, frames, audioFrames,
+if (trace) writeFileSync(values.trace, JSON.stringify(trace));
+if (values.summary) console.log(JSON.stringify({song, mode, scheme, high: ram[high], initialTicks, count, frames, audioFrames,
     buzzTicks, tableTicks, gateTicks, gateChanges, gapMs, decodeMs, late, maxGapMs: maxGap * 1000 / cpu.hz,
     pitchHash: pitches.digest('hex'), registerHash: registers.digest('hex')}));
 assert(count || frames < 3, 'No music ticks');
@@ -410,10 +459,19 @@ if (values.loop) assert(looped, `No loop within ${budget} frames; increase --fra
 if (values.controls) {
     if (hasTables) {
         const original = ram[classic];
-        tap(START, classic, 'Start (Buzz)');
-        assert.equal(ram[classic], original ^ 1);
-        tap(START, classic, 'Start (Buzz restore)');
+        for (let i=1; i<=schemeCount; i++) {
+            tap(START, classic, 'Start (Buzz)');
+            assert.equal(ram[classic], (original+i)%schemeCount);
+        }
         assert.equal(ram[classic], original);
+    }
+    // Scrolling leaves the cursor on a different song. B confirms that
+    // choice unless the current track is highlighted first.
+    if (hasTables && values.scroll) {
+        for (let i=0; ram[cursor] !== ram[index] && i<map.tracks.length; i++)
+            tap(DOWN, cursor, 'Return to current track');
+        assert.equal(ram[cursor],ram[index]);
+        waitFor(() => !ram[dirty], 150, 'List failed to settle');
     }
     tap(hasTables ? B : START, paused, 'Pause');
     assert.equal(ram[paused], 1);

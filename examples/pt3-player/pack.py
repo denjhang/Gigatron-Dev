@@ -96,13 +96,16 @@ def emit(work, files):
         raise ValueError(f'Expected 1..{TRACK_LIMIT} tracks per GT1')
     with (work / 'album.h').open('w', encoding='ascii') as out:
         def array(name, values, kind='unsigned'):
-            place = ' __himem' if name.startswith('track') and len(values) > 16000 else ''
+            # In a large six-track volume the largest two modules may not
+            # fit below the bank boundary together. Keep track order intact.
+            high = len(values) > 16000 or (name in ('track0', 'track1') and len(files) == 6 and len(values) > 7400)
+            place = ' __himem' if name.startswith('track') and high else ''
             print(f'const {kind} {name}[]{place} = {{', file=out)
             for i in range(0, len(values), 32):
                 print(','.join(map(str, values[i:i+32])) + ',', file=out)
             print('};', file=out)
         runpy.run_path(str(Path(__file__).with_name('pixels.py')))['emit'](array)
-        levels = [0, 1, 1, 2, 3, 4, 5, 9, 10, 16, 22, 28, 36, 45, 53, 63]
+        levels = [0, 1, 1, 2, 3, 4, 5, 8, 10, 16, 22, 28, 36, 45, 53, 63]
         saw = [v for v in levels for _ in range(4)]
         tri = saw[::2] + saw[::2][::-1]
         array('ay_saw', saw, 'byte')

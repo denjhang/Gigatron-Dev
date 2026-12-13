@@ -22,7 +22,7 @@ def _frames(data):
             reg = data[i]
             if i + 1 == len(data) or (1 << reg) <= mask:
                 raise ValueError(f'truncated or unordered PSG write at {i}')
-            if reg == 13 and data[i + 1] not in (8, 10, 12, 14):
+            if reg == 13 and data[i + 1] > 15:
                 raise ValueError(f'unsupported PSG envelope at {i}')
             mask |= 1 << reg
             values.append(data[i + 1])

@@ -10,7 +10,7 @@ extern byte loops, shape, attack, slow_level, sync_interval, env_count, noise_ga
 extern unsigned slow_phase;
 extern int env_base, env_slide, env_add, noise_period;
 extern unsigned pt_buzz(void), resolve_buzz(unsigned key);
-extern byte retrigger;
+extern byte retrigger, env_noise, slow_half, slow_live;
 extern void pt_output(unsigned buzz);
 
 /* Even a reference offset can straddle $xxff, where DEEK wraps. */
@@ -62,11 +62,11 @@ static void read_frame(void)
         mask >>= 1;
     }
     if (r == regs + 14) {
-        retrigger = 1;
+        retrigger = slow_live = 1;
         shape = regs[13];
         attack = shape & 4;
         slow_level = attack ? 0 : 31;
-        slow_phase = 0;
+        slow_phase = slow_half = 0;
     }
     cursor = copied && !--copied ? resume : p;
 }
@@ -82,7 +82,7 @@ void extra_tick(void)
     }
     remaining--;
     read_frame();
-    noise_gain = 0;
+    env_noise = noise_gain = 0;
     noise_period = regs[6] & 31;
     env_base = LE(regs + 11);
     mixer = regs[7];
@@ -90,7 +90,7 @@ void extra_tick(void)
         v->period = makew(period[1] & 15, period[0]);
         period += 2;
         /* Same gate flags as pt_instrument: 1 = envelope with tone,
-           2 = envelope without tone. Shared noise uses the loudest gate. */
+           2 = envelope without tone. Sum all gates of the shared noise. */
         if (*volume & 16) {
             v->buzz = (mixer & 1) + 1;
             gain = 38;
@@ -98,11 +98,16 @@ void extra_tick(void)
             v->buzz = 0;
             gain = volume_table[240 + (*volume & 15)];
         }
-        if (!(mixer & 8) && gain > noise_gain) noise_gain = gain;
+        v->level = gain;
+        v->gates = ((~mixer & 9) | (v->buzz ? 4 : 0));
+        if (!(mixer & 8)) {
+            if (v->buzz) env_noise++;
+            else noise_gain += gain;
+        }
         v->gain = mixer & 1 ? 0 : gain;
         mixer >>= 1;
         volume++;
     }
-    gain = (voices[0].buzz || voices[1].buzz || voices[2].buzz) ? pt_buzz() : 0;
+    gain = (voices[0].buzz || voices[1].buzz || voices[2].buzz || slow_live) ? pt_buzz() : 0;
     pt_output(gain ? resolve_buzz(gain) : 0);
 }

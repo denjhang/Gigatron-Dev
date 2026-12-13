@@ -25,13 +25,23 @@ extern void extra_tick(void);
 #define LE(p) makew((p)[1], (p)[0])
 #define OBJECT(i) (song + LE(song + (i)))
 
-unsigned int ticks, packet[8];
+unsigned int ticks, packet[8], preview[8], live[8], draw_regs[12];
+byte draw_stage;
+static void clear_lanes(void)
+{
+    memset(live, 0, sizeof(live));
+    draw_stage = 3;
+    pt_lane(0); pt_lane(1); pt_lane(2);
+    draw_stage = 0;
+}
+/* Keep the legacy symbol for replay maps: WT, SAW, WA, WX, AX. */
 byte ready, song_index, cursor, paused, high, loops, classic;
 unsigned buzz_period, buzz_word;
+byte env_noise, slow_gain, slow_sample, slow_half, slow_live;
 byte retrigger, wt_left, wt_mask, wt_stride, restart_lane;
 const byte *wt_curve;
 
-unsigned periods[96];
+const unsigned *periods;
 static const byte *song;
 const byte *samples[32], *ornaments[16];
 static byte position, countdown, version, wrapped, read_b;
@@ -46,7 +56,7 @@ byte noise_base, noise_gain, slow_level;
 
 #include "voice.h"
 /* pt3.s uses even word offsets and paired byte loads. */
-typedef char check_layout[sizeof(Voice) == 36 && offsetof(Voice, enabled) == 8 &&
+typedef char check_layout[sizeof(Voice) == 38 && offsetof(Voice, enabled) == 8 &&
     offsetof(Voice, offset) == 14 && offsetof(Voice, counter) == 29 &&
     offsetof(Voice, period) == 32 && offsetof(Voice, buzz) == 34 ? 1 : -1];
 Voice voices[3];
@@ -136,20 +146,26 @@ static void next_row(void)
 unsigned pt_slow(unsigned p)
 {
     /* Slow envelopes only: tick-rate amplitude, no high-rate AM. */
-    if (p < 70) slow_level = 0;
+    slow_live = classic != 1;
+    slow_sample = slow_level; /* emit the trigger level before advancing */
+    if (classic != 1 && attack == 2) return 0; /* B/D hold maximum */
+    if (p < 70 && classic == 1) slow_level = 0;
     else {
         /* Fold a complete slow-envelope span in constant time. Avoid two
            long divisions and up to 63 individual volume steps per tick. */
-        int steps = pt_steps(p), pos;
+        unsigned steps = pt_steps(p), pos;
         if (shape == 10 || shape == 14) {
             pos = ((attack ? slow_level : 63 - slow_level) + steps) & 63;
             attack = pos < 32 ? 4 : 0;
             slow_level = attack ? pos : 63 - pos;
         } else if (shape == 8 || shape == 12) {
-            slow_level = (slow_level + (attack ? steps : -steps)) & 31;
+            slow_level = (slow_level + (attack ? steps : -(int)steps)) & 31;
         } else if (steps > (attack ? 31 - slow_level : slow_level)) {
-            slow_level = attack = 0;
-        } else slow_level += attack ? steps : -steps;
+            if (shape == 11 || shape == 13) {
+                slow_level = 31;
+                attack = 2;
+            } else slow_level = attack = 0;
+        } else slow_level += attack ? steps : -(int)steps;
     }
     return 0;
 }
@@ -164,7 +180,8 @@ static const byte ramp[64] = {
     48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63
 };
 extern void scatter(const byte *curve, unsigned stride, unsigned dst, unsigned count);
-static byte loaded, edge;
+static byte loaded;
+byte edge, scan_level;
 static unsigned last_p, last_t, cached_key, cached_word;
 static int drift, fraction;
 static const byte *curve;
@@ -172,7 +189,7 @@ static byte stride;
 
 static void reset_buzz(void)
 {
-    last_p = loaded = wt_left = restart_lane = 0;
+    last_p = loaded = wt_left = restart_lane = slow_live = 0;
     retrigger = 1;
     scatter(classic ? ramp : ay_saw, 1, 0x703, 64);
 }
@@ -204,19 +221,22 @@ static void move_gate(void)
 
 unsigned resolve_buzz(unsigned key)
 {
-    unsigned p = buzz_period, t, unit, n, div, original = key;
+    unsigned p = buzz_period, t, unit, n, div, k, original = key;
     int delta;
     Voice *v;
     byte id, reverse;
+    slow_live = 0;
     buzz_word = 0x0348;
-    if (classic || !(shape == 8 || shape == 12 || shape == 10 || shape == 14)) return key;
+    if (classic == 1 || !(shape == 8 || shape == 12 || shape == 10 || shape == 14)) return key;
     v = voices;
     if (!v->buzz) v++;
     if (!v->buzz) v++;
+    if (!v->buzz) return key; /* effect 08 can run with no envelope channel */
     t = v->buzz == 1 ? v->period : 0;
     reverse = shape == 8 ? 252 : 0;
     if (retrigger) restart_lane = v == voices ? 1 : v == voices + 1 ? 2 : 3;
     if (p == last_p && t == last_t && !retrigger) {
+        if (classic > 1) goto modulate;
         if (wt_left) {
             buzz_word = makew(3 ^ reverse, 64);
             return key;
@@ -225,7 +245,7 @@ unsigned resolve_buzz(unsigned key)
         if (drift) move_gate();
         return cached_key;
     }
-    if (retrigger) fraction = 0;
+    if (retrigger || !t) fraction = 0;
     last_p = p;
     last_t = t;
     drift = 0;
@@ -248,12 +268,28 @@ unsigned resolve_buzz(unsigned key)
             /* d = (fEnv/N - fTone)*4096/50. Linearize around the
                locked period. Two gates per cycle move half as far. */
             drift = delta * slope[t >> 4];
-            if (!n) drift /= 2;
+            if (!n && !classic) drift /= 2;
             if (!high) drift /= 2;
-            if (drift > 64 || drift < -64) { drift = 0; t = 0; }
+            if (!classic && (drift > 64 || drift < -64)) { drift = 0; t = 0; }
         }
     } else t = 0;
     if (reverse) drift = -drift;
+    if (classic > 1) {
+        /* Use the same relative detune as WT. Outside the lock window
+           approximate the beat from the two independent periods. */
+        if (!t && last_t)
+            drift = (int)(((35468u / last_t) << 8) - ((8867u / p) << 6));
+        retrigger = 0;
+modulate:
+        fraction = (fraction + drift) & 4095;
+        k = fraction >> 6;
+        if (k > 31) k = 63 - k;
+        /* Keep the two byte expressions separate for GLCC's makew idiom. */
+        buzz_word = makew(3 ^ reverse, 64);
+        if (classic != 2) buzz_word ^= k << 10;
+        buzz_word += classic == 3 ? 8 : k;
+        return key;
+    }
     curve = shape == 10 ? ay_down : shape == 14 ? ay_triangle : ay_saw;
     buzz_word = makew(3 ^ reverse, 64);
     if (t || (shape & 2)) {
@@ -290,11 +326,11 @@ unsigned resolve_buzz(unsigned key)
 static void mix(void)
 {
     unsigned buzz = 0;
-    noise_gain = env_add = 0;
+    env_noise = noise_gain = env_add = 0;
     pt_instrument(voices);
     pt_instrument(voices + 1);
     pt_instrument(voices + 2);
-    if (voices[0].buzz || voices[1].buzz || voices[2].buzz || env_count) buzz = pt_buzz();
+    if (voices[0].buzz || voices[1].buzz || voices[2].buzz || env_count || slow_live) buzz = pt_buzz();
     pt_output(buzz ? resolve_buzz(buzz) : 0);
 }
 
@@ -320,11 +356,12 @@ static void advance(void)
 static void init_module(void)
 {
     int i;
-    memcpy(periods, song[99] == 3 ? real_periods : asm_periods, sizeof(periods));
+    periods = song[99] == 3 ? real_periods : asm_periods;
     version = song[13] >= '5' && song[13] <= '7' ? song[13] - '0' : 6;
     speed = song[100];
     position = countdown = 0;
     shape = attack = sync_interval = slow_level = env_count = env_delay = 0;
+    slow_half = 0;
     slow_phase = env_slide = env_base = env_step = 0;
     last_trigger = 0xff9c;
     /* Resolve the module's unaligned pointers once, not on every note. */
@@ -364,11 +401,11 @@ int poll_song(void)
 static void begin(void)
 {
     sound_all_off();
-    if (ready) { pt_lane(0); pt_lane(1); pt_lane(2); }
+    if (ready) clear_lanes();
     ready = 0;
     ticks = loops = paused = 0;
     for (;;) {
-        last_p = loaded = wt_left = restart_lane = 0;
+        last_p = loaded = wt_left = restart_lane = slow_live = 0;
         cursor = song_index = requested;
         show_song(SONG_COUNT);
         if (requested != song_index) continue;
@@ -402,6 +439,7 @@ int main(void)
     for (;;) {
         pt_wait(frame, line * 2);
         if (!paused) {
+            scan_level = ((classic ? fraction >> 6 : edge) >> 3) & 1;
             pt_commit(packet);
             ticks++;
             soundTimer = 255;
@@ -435,14 +473,15 @@ int main(void)
                 last_p = 0;
             }
             if (pressed & buttonStart) {
-                classic ^= 1;
-                reset_buzz();
+                if (++classic == 5) classic = 0;
+                if (classic < 2) reset_buzz();
+                else last_p = fraction = 0;
             }
             if (pressed & buttonB) {
                 paused ^= 1;
                 if (paused) {
                     sound_all_off();
-                    pt_lane(0); pt_lane(1); pt_lane(2);
+                    clear_lanes();
                     advance();
                 }
                 show_mode();

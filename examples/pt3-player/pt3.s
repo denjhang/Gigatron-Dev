@@ -4,7 +4,7 @@
 #   0 stream, 2 sample, 4 ornament, 6 skip/distance, 8 enabled/envelope,
 #   10 note/volume bank, 12 sp/op, 14 tone offset, 16 gain slide,
 #   18 slide, 20 step, 22 limit, 24 env offset, 26 noise offset,
-#   28 delay/counter, 30 target, 32 period, 34 buzz/gain; stride 36.
+#   28 delay/counter, 30 target, 32 period, 34 buzz/gain; 36 gates/level; stride 38.
 def scope():
     def cell():
         # R8 = voice, R12 = raw stream, R9 = pending effect count. Only
@@ -54,11 +54,11 @@ def scope():
         LDWI('fx');ADDW(R9);POKEA(R13);INCV(R9);_BRA('.next')
 
         label('.envelope')
-        STW(R14);LDWI('shape');POKEA(R14);LDWI('retrigger');POKEQ(1)
+        STW(R14);LDWI('shape');POKEA(R14);LDWI('retrigger');POKEQ(1);LDWI('slow_live');POKEQ(1)
         LDW(R8);ADDI(9);POKEQ(1);LDW(R8);ADDI(13);POKEQ(0)
         LDW(R12);PEEKA(R15+1);ADDI(1);PEEKA(R15);ADDSV(2,R12)
         LDWI('env_base');DOKEA(R15);LDWI('env_slide');DOKEQ(0)
-        LDWI('env_count');POKEQ(0);LDWI('slow_phase');DOKEQ(0)
+        LDWI('env_count');POKEQ(0);LDWI('slow_phase');DOKEQ(0);LDWI('slow_half');POKEQ(0)
         LD(R14);ANDI(4);ST(R15);LDWI('attack');POKEA(R15)
         LD(R15);_BEQ('.decay');LDWI('slow_level');POKEQ(0);_BRA('.sync')
         label('.decay')
@@ -100,14 +100,17 @@ def scope():
         LDWI('env_base');DEEKA(R9);LDWI('env_slide');DEEKA(R10)
         LDWI('env_add');DEEK();ADDW(R9);ADDW(R10);_BNE('.nonzero');LDI(1)
         label('.nonzero')
-        STW(R8);MOVIW('env_count',R11);PEEKV(R11);_BEQ('.shape')
+        STW(R8);LDWI('preview');DOKEA(R8);MOVIW('env_count',R11);PEEKV(R11);_BEQ('.shape')
         SUBI(1);POKE(R11);_BNE('.shape')
         LDWI('env_step');DEEK();ADDW(R10);STW(R10);LDWI('env_slide');DOKEA(R10)
         LDWI('env_delay');PEEK();POKE(R11)
         label('.shape')
         LDWI('shape');PEEK();STW(R9);SUBI(8);_BLT('.oneshot')
+        LD(R9);ANDI(1);_BEQ('.periodic')
+        LDWI('classic');PEEK();XORI(1);_BNE('.slow_env')
+        label('.periodic')
         LD(R9);ANDI(11);XORI(10);_BNE('.saw')
-        LDW(R8);_BLT('.silent_env');LSLW();_BRA('.scale')
+        LDW(R8);_BLT('.slow_env');LSLW();_BRA('.scale')
         label('.saw')
         LDW(R8)
         label('.scale')
@@ -118,7 +121,12 @@ def scope():
         LDW(R10);_SHRIU(4);LSLW();LDXW(vAC,'buzz_keys');STW(R9)
         LD(R10);ANDI(15);LSLW();ADDW(R9);DEEK();_BRA('.done')
         label('.transition')
-        SUBI(115);_BGT('.slow_env');LDWI('slow_level');POKEQ(24)
+        LDWI('classic');PEEK();XORI(1);_BEQ('.legacy')
+        LDWI('high');PEEK();XORI(2);_BNE('.slow_env')
+        LDW(R10);ADDWI(-346);_BGT('.slow_env')
+        LDWI('buzz_period');DOKEA(R10);_BRA('.index')
+        label('.legacy')
+        LDW(R10);ADDWI(-288);_BGT('.slow_env');LDWI('slow_level');POKEQ(24)
         label('.silent_env')
         LDI(0);_BRA('.done')
         label('.oneshot')
@@ -136,7 +144,12 @@ def scope():
         # RDIVU returns both quotient and remainder. Fold the 17th bit before
         # dividing when the unsigned phase addition wraps.
         nohop();label('pt_steps')
-        LDWI('slow_phase');DEEK();STW(R9);ADDWI(4433);STW(R10)
+        LDWI('slow_phase');DEEKA(R9)
+        LDWI('classic');PEEK();XORI(1);BEQ('.whole')
+        LDWI('slow_half');PEEK();STW(R10);XORI(1);ST(R11)
+        LDWI('slow_half');POKEA(R11);LDW(R10)
+        label('.whole')
+        ADDW(R9);ADDWI(4433);STW(R10)
         MOVQW(0,R11);CMPWU(R9);BGE('.divide')
         LDW(R10);SUBW(R8);STW(R10);MOVQW(1,R11)
         label('.divide')
@@ -165,7 +178,7 @@ def scope():
         STXW(R8,22)
         label('.enabled')
         LD(R12);_BNE('.active')
-        LDI(0);STXW(R8,34);tryhop(2);POP();RET()
+        LDI(0);STXW(R8,34);LDI(0);STXW(R8,36);tryhop(2);POP();RET()
         label('.active')
         # COPYN carries through $xxff, including either half of the offset.
         LD(R14);LSLW(2);ADDI(2);ADDW(R9);STW(T3);MOVQW(R17,T2);COPYN(4)
@@ -183,7 +196,7 @@ def scope():
         label('.plain')
         LD(R13)
         label('.note_period')
-        LSLW();LDXW(vAC,'periods');ADDW(R18);STW(R11)
+        LSLW();STW(R11);LDWI('periods');DEEK();ADDW(R11);DEEK();ADDW(R18);STW(R11)
         LDXW(R8,18);ADDW(R11);MOVIW(4095,R20);ANDW(R20);STXW(R8,32)
 
         # Advance slide after emitting the current period. Portamento uses
@@ -253,11 +266,15 @@ def scope():
         label('.period')
         LDWI('noise_base');PEEK();ADDW(R15);ANDI(31);STW(R20)
         LDWI('noise_period');DOKEA(R20)
-        LD(R19);_BEQ('.loudest');MOVQW(38,R16)
-        label('.loudest')
-        LDWI('noise_gain');PEEK();SUBW(R16);_BGE('.gate')
-        LDWI('noise_gain');POKEA(R16)
+        LD(R19);_BEQ('.fixed_noise')
+        MOVIW('env_noise',R20);PEEKV(R20);ADDI(1);POKE(R20);_BRA('.gate')
+        label('.fixed_noise')
+        MOVIW('noise_gain',R20);PEEKV(R20);ADDW(R16);POKE(R20)
         label('.gate')
+        # Mirror mixer bits before masking tone amplitude (T=1, N=8, E=4).
+        LD(R17+1);XORI(144);ANDI(144);_SHRIU(4);STW(R20)
+        LD(R19);LSLW(2);ADDW(R20);ST(R20);LD(R16);ST(R20+1)
+        LDW(R20);STXW(R8,36)
         # Buzz flags: 1 with tone gate open, 2 closed, 0 ordinary pulse.
         LD(R17+1);ANDI(16);_BEQ('.tone')
         MOVQB(0,R16);LD(R19);LSLW();ST(R19)
@@ -273,9 +290,36 @@ def scope():
     def output():
         # R8 = shared Buzz key. Resolve only after all three envelope adds.
         label('pt_output');PUSH()
+        LDW(R8);_BNE('.fast_gain')
+        LDWI('slow_level');PEEK();LSLW();STW(R14)
+        LDWI('classic');PEEK();XORI(1);_BEQ('.store_gain')
+        LDWI('slow_sample');PEEK();LSLW();ADDWI('ay_saw');PEEKA(R14)
+        label('.store_gain')
+        LDWI('slow_gain');POKEA(R14)
+        LDWI('classic');PEEK();XORI(1);_BNE('.env_noise')
+        label('.fast_gain')
+        MOVQW(38,R14)
+        label('.env_noise')
+        # The same noise source reaches each enabled DAC. Sum levels
+        # before compressing the top of the range into one GT oscillator.
+        LDWI('env_noise');PEEK();MULW(R14);STW(R14)
+        LDWI('noise_gain');PEEK();ADDW(R14);STW(R14);SUBI(32);_BLE('.noise_ready')
+        _SHRIU(2);ADDI(32);STW(R14);SUBI(63);_BLE('.noise_ready')
+        MOVQW(63,R14)
+        label('.noise_ready')
+        LDWI('noise_gain');POKEA(R14)
+        label('.voices')
+        LDWI('noise_period');PEEKA(R18);LDWI('shape');PEEKA(R18+1)
+        LDWI('preview');ADDI(2);DOKEA(R18);ADDI(2);STW(R18)
         MOVIW('voices',R9);MOVIW('packet',R10);MOVQW(3,R11);MOVQW(0,R12)
         label('.channel')
         LDXW(R9,34);STW(R13)                 # buzz, gain
+        LDXW(R9,32);DOKE(R18);ADDSV(2,R18)
+        LDXW(R9,36);STW(R19);LD(R13);_BEQ('.snapshot')
+        MOVQB(63,R19+1);LDW(R8);_BNE('.snapshot')
+        LDWI('slow_gain');PEEKA(R19+1)
+        label('.snapshot')
+        LDW(R19);DOKE(R18);ADDSV(2,R18)
         LD(R13);_BEQ('.pulse')
         LDW(R8);_BEQ('.slow')
         LDW(R12);_BNE('.used')
@@ -284,7 +328,7 @@ def scope():
         LDWI(0x037f);DOKE(R10);LDI(0);_BRA('.key')
         label('.slow')
         LD(R13);SUBI(1);_BNE('.pulse')
-        LDWI('slow_level');PEEK();LSLW();ST(R13+1)
+        LDWI('slow_gain');PEEKA(R13+1)
         label('.pulse')
         LD(R13+1);STW(R14);LDWI(0x027f);SUBW(R14);DOKE(R10)
         LDW(R14);_BEQ('.key')
@@ -313,7 +357,7 @@ def scope():
         LDW(R15);_SHRIU(4);LSLW();LDXW(vAC,'tone_keys');STW(R16)
         LD(R15);ANDI(15);LSLW();ADDW(R16);DEEK()
         label('.key')
-        STXW(R10,2);ADDSV(4,R10);ADDSV(36,R9)
+        STXW(R10,2);ADDSV(4,R10);ADDSV(38,R9)
         DEC(R11);LD(R11);_BNE('.channel')
         LDWI('noise_gain');PEEK();STW(R14);LDI(127);SUBW(R14);DOKE(R10)
         LDW(R14);_BEQ('.silent')
@@ -366,17 +410,18 @@ def scope():
         LDWI('wt_left');PEEK();XORI(72);BNE('.publish')
         LDWI('wt_left');POKEQ(64)
         label('.publish')
+        MOVIW('preview',T3);MOVIW('live',T2);COPYN(16)
         MOVW(R8,T3)
         for ch in range(4):
             MOVIW(0x1fa + ch * 256,T2);COPYN(4)
         RET()
 
     module(name='pt3.s', code=[('IMPORT', name) for name in (
-        'periods', 'volume_table', 'env_add', 'noise_base', 'noise_period',
+        'live', 'preview', 'periods', 'volume_table', 'env_add', 'noise_base', 'noise_period',
         'samples', 'ornaments', 'shape', 'fx', 'speed', 'env_base', 'env_slide', 'env_count',
         'attack', 'slow_phase', 'sync_interval', 'last_trigger', 'row_tick', 'pt_effects',
         'env_step', 'env_delay', 'high', 'buzz_keys', 'sync_keys', 'ticks', 'pt_slow',
-        'retrigger', 'buzz_word', 'buzz_period', 'restart_lane', 'wt_left', 'step_lo', 'noise_gain', 'voices', 'packet', 'slow_level', 'tone_keys', 'noise_keys')]
+        'retrigger', 'buzz_word', 'buzz_period', 'classic', 'slow_live', 'slow_half', 'slow_sample', 'ay_saw', 'slow_gain', 'env_noise', 'restart_lane', 'wt_left', 'step_lo', 'noise_gain', 'voices', 'packet', 'slow_level', 'tone_keys', 'noise_keys')]
         + [('EXPORT','scatter'), ('CODE','scatter',scatter), ('EXPORT', 'pt_buzz'), ('CODE', 'pt_buzz', buzz),
            ('EXPORT', 'pt_cell'), ('CODE', 'pt_cell', cell),
            ('EXPORT', 'pt_steps'), ('CODE', 'pt_steps', steps),

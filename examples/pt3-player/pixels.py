@@ -24,37 +24,30 @@ def emit(array):
     array('small_font', small, 'byte')
     array('stretch', [sum(3 << (2 * b) for b in range(4) if n & (1 << b)) for n in range(16)], 'byte')
 
-    # Actual oscillator step, not a tracker note: reflects ornament, glide,
-    # folded high frequencies and the user's choice of Buzz octave.
-    def note(step):
-        if not step:
-            return 0
-        midi = round(69 + 12 * log2(step * 7812.5 / (32768 * 440)))
-        while midi < 24:
-            midi += 12
-        while midi > 107:
-            midi -= 12
-        return midi - 23
-
-    # 1, 8 and 64 step buckets. Keep the whole low register exact.
-    array('pitch_lo', [note(i) for i in range(512)], 'byte')
-    array('pitch_mid', [note(i + 4) for i in range(0, 4096, 8)], 'byte')
-    # The high bucket has the same mantissa, three octaves higher.
-    for i in range(64, 512):
-        k = note(i * 8 + 4) + 36
-        assert note(i * 64 + 32) == (k - 12 if k > 84 else k)
+    # Normalize AY divider to 128..255; octaves are adjusted in video.s.
+    array('ay_note', [round(69+12*log2(1773400/(16*(i+.5)*440)))-23
+                      for i in range(128,256)], 'byte')
+    # A falling/rising ramp followed by silence, hold, reset or reflection.
+    down = [128,64,32,16,8]
+    up = down[::-1]
+    # Include the vertical reset edge, even for a one-shot that ends low.
+    reset = [0xf8]
+    icons = [down+[8]*5, up+reset+[8]*4, down+reset+down[1:], down+up,
+             down+reset+[128]*4, up+reset+up[1:], up+[128]*5, up+down]
+    array('env_icons', sum(icons, []), 'byte')
+    array('env_row', [40+5*i for i in [0]*4+[1]*4+[2,0,3,4,5,6,7,1]], 'byte')
     # High byte: narrow white stem, full white (C/F), or black palette offset.
     pitch_x = (0, 2, 3, 5, 6, 9, 11, 12, 14, 15, 17, 18)
     shape = (1, 64, 0, 64, 0, 1, 64, 0, 64, 0, 64, 0)
+    array('noise_note', [84-round(83*i/31) for i in range(32)], 'byte')
     array('key_xy', [0] + [7 + 21 * (i // 12) + pitch_x[i % 12] +
                           256 * shape[i % 12] for i in range(84)])
     # BBGGRR. Quantize offline, preserving a visible first step at low gain.
-    for name, ink in zip('abc', (0x3c, 0x0f, 0x37)):
+    array('key_level', [min(3,1+(i>=3)+(i>=10)) if i else 0 for i in range(17)], 'byte')
+    for name, ink in zip('abcne', (0x3c, 0x0f, 0x37, 0x2a, 0x33)):
         shades = []
         for base in (63, 0):
-            peak = 40 if base else 60
-            for gain in range(64):
-                level = 0 if not gain else 1 + (gain >= 12) + (gain >= peak)
+            for level in range(4):
                 shades.append(sum((((base >> b & 3) * (3 - level) +
                                     (ink >> b & 3) * level + 1) // 3) << b
                                   for b in (0, 2, 4)))
