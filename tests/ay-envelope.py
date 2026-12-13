@@ -63,6 +63,12 @@ def main():
     for period, tone in cases:
         psg.extend([255,0,tone&255,1,tone>>8,7,62,8,16,9,0,10,0,11,period,12,0,13,12])
         psg.extend([255]*95)
+    # Fixed saw, square sliding through the 3:1 ratio without an R13 reset.
+    psg.extend([255,0,47,1,5,7,62,8,16,11,28,12,0,13,12]+[255]*23)
+    for tone in range(1339,1604,12):
+        psg.extend([255,0,tone&255,1,tone>>8])
+    # Hold the last detuning, exercising the cached assembly path too.
+    psg.extend([255]*12)
     psg.append(253)
     with tempfile.TemporaryDirectory(dir=ROOT/'build') as folder:
         work = Path(folder)
@@ -82,7 +88,7 @@ def main():
                     sources+['sound.s'],tracks=['Shapes'])
         trace = work/'registers.json'
         subprocess.run(['node','tests/pt3-replay.mjs','--gt1',str(dest/'shapes.gt1'),
-                        '--frames','2900','--visual','--edges',str(work/'edges.json'),'--trace',str(trace)],cwd=ROOT,check=True,
+                        '--gate-times',str(work/'times.json'),'--frames','3040','--visual','--edges',str(work/'edges.json'),'--trace',str(trace)],cwd=ROOT,check=True,
                        stdout=subprocess.DEVNULL)
         actual = json.loads(trace.read_text())
         assert len(actual) >= len(expected)+len(checks)
@@ -101,6 +107,17 @@ def main():
             steps = [(direction*(b-a))%64 for (_,a),(_,b) in zip(samples,samples[1:])]
             assert set(steps) == {1,2} and sum(steps) > 64, (period,tone,steps)
             assert all(m == (32 if period == 20 else 16) for m,_ in samples)
+        start = len(expected)+len(checks)+96*len(cases)+24
+        slide = [e for tick,m,e in edges if start <= tick < start+23 and m == 32]
+        assert len(slide) == 23, slide
+        speeds = [(b-a+32)%64-32 for a,b in zip(slide,slide[1:])]
+        assert max(speeds[:3]) <= 3 and min(speeds[-3:]) >= 14, speeds
+        times = json.loads((work/'times.json').read_text())
+        # Each interval contains the previous packet's tail and the next half.
+        for tick in range(start+6, start+34):
+            halves = [ms for t,ms in times if t == tick]
+            assert len(halves) == 2 and halves[1] > halves[0], (tick, halves)
+        print('Continuous 3:1 gate sweep and two updates per fast tick OK')
         print('Forward and reverse two-bin wraps OK on both gate masks')
         print(len(checks), 'shared noise ticks OK')
         print(len(expected), 'envelope ticks OK on both tone and noise')

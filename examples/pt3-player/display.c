@@ -16,12 +16,13 @@ extern int poll_song(void);
 #define TYPE(x,y,fg,bg,s,n) small(AT(x,y), makew(fg,bg), s, n)
 
 enum { INK = 0x10, PANEL = 0x20, SKY = 0x39, WHITE = 0x3f,
-       CYAN = 0x3c, GOLD = 0x0f, ROSE = 0x37, KEY = 0x3f };
+       CYAN = 0x3c, GOLD = 0x0f, RED = 0x03, GREEN = 0x0c, KEY = 0x3f };
 extern const byte env_icons[], shades_e[];
 const byte *palettes[] = {shades_a, shades_b, shades_c};
-const byte lane_colors[] = {CYAN, GOLD, ROSE};
-/* T/N/E key positions, flags and level, icon and page, ink and scan. */
-unsigned lanes[3][6], shown_period[3];
+const byte lane_colors[] = {RED, GOLD, GREEN};
+/* T key, E/T inks, E key, flags and level, icon and page, ink and scan. */
+unsigned lanes[3][6], raw_seen;
+byte e_seen, n_seen;
 byte n_last[3];
 static int total;
 
@@ -220,18 +221,17 @@ static void backdrop(void)
         TYPE(x,y,0x2a,INK,"N",1);
         number(x+4,y,0x2a10,k);
     }
-    TYPE(232,80,0x15,INK,"N00",3);
+    TYPE(232,80,0x15,INK,"N00000",6);
     for (k = 0; k < 80; k++)
         pt_column(0x3310,env_icons[k],AT(232+k%20,85+5*(k/20)));
     BOX(232,105,10,5,INK);
     BOX(232,107,10,1,0x15);
     TYPE(160,110,0x3b,INK,"0123456789",10);
-    TYPE(200,110,0x15,INK,"00000TE",7);
-    TYPE(228,110,CYAN,INK,"T",1);
-    TYPE(232,110,0x33,INK,"E",1);
+    TYPE(200,110,0x15,INK,"0123456789TE",12);
+    TYPE(248,110,CYAN,INK,"T",1);
+    TYPE(252,110,0x33,INK,"E",1);
     for (y=32;y<80;y+=18) {
         pt_strip(AT(87,y-6),AT(232,105),0x050a);
-        pt_strip(AT(134,y-6),AT(200,110),0x0514);
     }
     BOX(0,80,160,8,PANEL);
     TYPE(42,81,WHITE,PANEL,"A:",2);
@@ -249,6 +249,12 @@ void show_song(int count)
     if (!total) {
         total = count;
         backdrop();
+    }
+    raw_seen = e_seen = n_seen = 0;
+    /* History is per song. Five-row copies cannot touch the key faces. */
+    for (old=26; old<=62; old+=18) {
+        pt_strip(AT(37,old),AT(232,80),0x050b);
+        pt_strip(AT(134,old),AT(236,80),0x0514);
     }
     show_mode();
     old = locate(playing);

@@ -98,9 +98,11 @@ def scope():
         # period in R8 for tick-rate envelopes, including triangles.
         label('pt_buzz');PUSH()
         LDWI('env_base');DEEKA(R9);LDWI('env_slide');DEEKA(R10)
-        LDWI('env_add');DEEK();ADDW(R9);ADDW(R10);_BNE('.nonzero');LDI(1)
+        LDWI('env_add');DEEK();ADDW(R9);ADDW(R10);STW(R8)
+        # Expose raw R11/R12. Only the oscillator treats zero as one.
+        LDWI('preview');DOKEA(R8);LDW(R8);_BNE('.nonzero');MOVQW(1,R8)
         label('.nonzero')
-        STW(R8);LDWI('preview');DOKEA(R8);MOVIW('env_count',R11);PEEKV(R11);_BEQ('.shape')
+        MOVIW('env_count',R11);PEEKV(R11);_BEQ('.shape')
         SUBI(1);POKE(R11);_BNE('.shape')
         LDWI('env_step');DEEK();ADDW(R10);STW(R10);LDWI('env_slide');DOKEA(R10)
         LDWI('env_delay');PEEK();POKE(R11)
@@ -137,8 +139,13 @@ def scope():
         LDWI('slow_live');POKEQ(0);LDWI('wt_left');PEEK();_BNE('.pending')
         LDWI('cached_word');DEEKA(R11);LDWI('buzz_word');DOKEA(R11)
         LDWI('drift');DEEK();_BEQ('.cached')
-        STW(R8);LDWI('fraction');DEEK();ADDW(R8);STW(R8)
-        CALLI('pt_gate');STW(R8);LDWI('fraction');DOKEA(R8)
+        STW(R8);SUBI(192);BGE('.split');ADDI(192);ADDI(192);BLE('.split')
+        LDWI('fraction');DEEK();ADDW(R8);STW(R8)
+        CALLI('pt_gate');BRA('.store_phase')
+        label('.split')
+        CALLI('pt_split')
+        label('.store_phase')
+        STW(R8);LDWI('fraction');DOKEA(R8)
         label('.cached')
         LDWI('cached_key');DEEK();_BRA('.done')
         label('.pending')
@@ -444,6 +451,11 @@ def scope():
         LDWI('edge');PEEK();STW(R9)
         LDWI('wt_mask');PEEK();STW(R10)
         LDWI('wt_curve');DEEKA(R11);LDWI('wt_stride');PEEK();STW(R12)
+        # A 50% gate opens consecutive bins. Keep the sample index
+        # and table pointer in registers; XOR bit 7 for the opposite edge.
+        LD(R10);XORI(32);BNE('.move')
+        LDW(R8);SUBI(128);BLT('.move')
+        PUSH();CALLI('pt_run');POP();RET()
         label('.move')
         LDW(R8);BLT('.backward')
         SUBI(64);STW(R8)
@@ -474,6 +486,18 @@ def scope():
         label('.remainder')
         LDW(R8);RET()
 
+    def run():
+        nohop();label('pt_run')
+        LDW(R9);LSLW(2);ADDWI(0x701);STW(R15)
+        LDW(R9);MULW(R12);STW(R13)
+        label('.run')
+        LDW(R13);ANDI(63);ADDW(R11);PEEK();POKE(R15)
+        LD(R15);XORI(128);ST(R15);LDI(0);POKE(R15)
+        LD(R15);XORI(128);ADDI(4);ST(R15)
+        LDW(R13);ADDW(R12);STW(R13)
+        LDW(R8);SUBI(64);STW(R8);SUBI(64);BGE('.run')
+        LD(R15);_SHRIU(2);STW(R9);LDWI('edge');POKEA(R9);LDW(R8);RET()
+
     def scatter():
         nohop();label('scatter')
         MOVQW(0,R12)
@@ -487,7 +511,14 @@ def scope():
         nohop()
         label('pt_commit')
         LDWI('restart_lane');PEEK();BEQ('.keep');ST(R9+1);MOVQB(254,R9)
-        LDWI(0);DOKE(R9);LDWI('restart_lane');POKEQ(0)
+        # Only preserve carrier subcycles on an active composite WT.
+        LDWI('buzz_word');ADDI(1);PEEK();XORI(1);BNE('.origin_zero')
+        LDWI('wt_stride');PEEK();SUBI(1);BLE('.origin_zero')
+        LSLW(4);STW(R10);LDW(R9);ADDI(1);PEEK();_SHRIU(4)
+        ADDW(R10);ADDWI('wt_origins');PEEK();ST(R10+1);MOVQB(0,R10)
+        LDW(R10);BRA('.restart')
+        label('.origin_zero');LDI(0)
+        label('.restart');DOKE(R9);LDWI('restart_lane');POKEQ(0)
         label('.keep')
         LDWI('wt_left');PEEK();XORI(72);BNE('.publish')
         LDWI('wt_left');POKEQ(64)
@@ -499,12 +530,12 @@ def scope():
         RET()
 
     module(name='pt3.s', code=[('IMPORT', name) for name in (
-        'last_p','last_t','cached_word','cached_key','drift','fraction','resolve_buzz','edge', 'wt_mask', 'wt_curve', 'wt_stride', 'live', 'preview', 'periods', 'volume_table', 'env_add', 'noise_base', 'noise_period',
+        'pt_split','last_p','last_t','cached_word','cached_key','drift','fraction','resolve_buzz','edge', 'wt_mask', 'wt_curve', 'wt_stride', 'live', 'preview', 'periods', 'volume_table', 'env_add', 'noise_base', 'noise_period',
         'samples', 'ornaments', 'shape', 'fx', 'speed', 'env_base', 'env_slide', 'env_count',
         'attack', 'slow_phase', 'sync_interval', 'last_trigger', 'row_tick', 'pt_effects',
-        'env_step', 'env_delay', 'high', 'buzz_keys', 'sync_keys', 'ticks', 'pt_slow',
+        'env_step', 'env_delay', 'high', 'buzz_keys', 'sync_keys', 'wt_origins', 'ticks', 'pt_slow',
         'retrigger', 'buzz_word', 'buzz_period', 'classic', 'slow_live', 'slow_half', 'slow_sample', 'ay_saw', 'slow_gain', 'env_noise', 'restart_lane', 'wt_left', 'step_lo', 'noise_gain', 'voices', 'packet', 'slow_level', 'tone_keys', 'noise_keys')]
-        + [('EXPORT','pt_gate'), ('CODE','pt_gate',gate), ('EXPORT','scatter'), ('CODE','scatter',scatter), ('EXPORT', 'pt_buzz'), ('CODE', 'pt_buzz', buzz),
+        + [('EXPORT','pt_gate'), ('CODE','pt_gate',gate), ('CODE','pt_run',run), ('EXPORT','scatter'), ('CODE','scatter',scatter), ('EXPORT', 'pt_buzz'), ('CODE', 'pt_buzz', buzz),
            ('EXPORT', 'pt_cell'), ('CODE', 'pt_cell', cell),
            ('EXPORT', 'pt_steps'), ('CODE', 'pt_steps', steps),
            ('EXPORT', 'pt_instrument'), ('CODE', 'pt_instrument', instrument),

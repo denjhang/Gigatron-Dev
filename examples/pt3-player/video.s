@@ -161,6 +161,8 @@ def scope():
     def paint():
         # R15 xy, T3 ink. Negative ink restores the key face.
         nohop();label('pt_paint')
+        # R17 protects the current noise key against deferred T/E writes.
+        LDW(R15);SUBW(R17);BEQ('.end')
         LD(R15);ST(T2);LD(R20+1);ST(T2+1)
         LD(R15+1);XORI(64);BEQ('.black')
         LDW(T3);BGE('.white');MOVQW(63,T3)
@@ -179,61 +181,148 @@ def scope():
         RET()
 
     def noise():
-        # Each changed gate uses one 11x5 copy and two 2-pixel writes.
+        # The key and Nxx glyph share one video-bank visit.
         # Independent of deferred tone/envelope paint, even on a one-tick hit.
-        nohop();label('pt_noise')
+        label('pt_noise')
         # No calls or bank switches on the common unchanged path.
         PUSH()
         LDWI(v('live')+2);PEEK();ADDI(1);STW(R8)
+        LDWI('n_seen');PEEK();ADDI(1);SUBW(R8);_BEQ('.n_ready')
+        CALLI('dim_noise')
+        label('.n_ready')
+        MOVQW(0,R12)
         for i in range(3):
-            LDWI(v('live')+6+4*i);PEEK();ANDI(128);BEQ('.off_n'+str(i))
+            tag=str(i)
+            LDWI(v('live')+6+4*i);PEEK();STW(R13);ANDI(4);_BEQ('.no_e'+tag)
+            LD(R12);ORI(1<<i);ST(R12)
+            label('.no_e'+tag)
+            LD(R13);ANDI(128);_BEQ('.off_n'+tag)
             LDW(R8)
-            label('.off_n'+str(i))
-            STW(R13);LDWI(v('n_last')+i);PEEK();SUBW(R13);BEQ('.skip_n'+str(i))
+            label('.off_n'+tag)
+            STW(R13)
+            LDWI(v('n_last')+i);PEEK();SUBW(R13);_BEQ('.skip_n'+tag)
             MOVIW(v('n_last')+i,R9)
             LDWI(0x100);PEEK();STW(R10);ADDI(26+i*18);STW(R11)
-            CALLI('paint_noise')
-            label('.skip_n'+str(i))
-        POP();RET()
+            MOVIW(v('lanes')+12*i,R18);CALLI('paint_noise');CALLI('paint_n_pixels')
+            label('.skip_n'+tag)
+        LDWI('e_next');POKEA(R12)
+        LDWI('live');DEEKA(R15);LDWI('raw_seen');DEEK();SUBW(R15);_BNE('.raw_change')
+        LDWI('e_seen');PEEK();SUBW(R12)
+        label('.raw_change');STW(R15);LDWI('panel_dirty');DOKEA(R15)
+        tryhop(2);POP();RET()
+
+    def dim_noise():
+        # Patch the shared gray Nxx strip once per R6 change.
+        nohop();label('dim_noise')
+        LDW(R8);SUBI(1);STW(R12);LDWI('n_seen');POKEA(R12)
+        LDWI(0x100);PEEK();STW(R10)
+        LDI(10);RDIVU(R12);LSLW(2);ADDI(200);ST(R16)
+        LD('sysArgs4');LSLW(2);ADDI(200);ST(R16+1)
+        # New or released gates are handled by paint_noise. Batch all
+        # unchanged gray rows with the tile update in one bank visit.
+        for i in range(3):
+            LDWI(v('n_last')+i);PEEK();STW(R17+2*i)
+            LDWI(v('live')+6+4*i);PEEK();ANDI(128);ADDW(R17+2*i);ST(R17+2*i)
+        enter()
+        for digit in range(2):
+            LD(R10);ADDI(110);ST(T3+1);LD(R16+digit);ST(T3)
+            MOVQB(236+4*digit,T2);LD(R10);ADDI(80);ST(T2+1);LDWI(0x0503);BLIT()
+        for i in range(3):
+            LD(R17+2*i);BEQ('.copy_n'+str(i));BRA('.dim_done'+str(i))
+            label('.copy_n'+str(i))
+            LD(R10);ADDI(80);ST(T3+1);MOVQB(236,T3)
+            LD(R10);ADDI(26+18*i);ST(T2+1);MOVQB(41,T2)
+            LDWI(0x0507);BLIT()
+            label('.dim_done'+str(i))
+        leave();RET()
 
     def paint_noise():
         nohop();label('paint_noise')
-        PEEKV(R9);BEQ('.clear_n');SUBI(1);ADDWI('noise_x');PEEK()
-        label('.clear_n');ST(R14)
+        # Restore the actual cached lane color on release, E above T.
+        PEEKV(R9);BEQ('.no_old_n')
+        SUBI(1);LSLW();LDXW(vAC,'noise_xy');STW(R14)
+        LDXW(R18,4);SUBW(R14);BNE('.old_t')
+        LDW(R18);ADDI(2);PEEK();BRA('.old_ink')
+        label('.old_t')
+        DEEKV(R18);SUBW(R14);BNE('.base_ink')
+        LDW(R18);ADDI(3);PEEK();BRA('.old_ink')
+        label('.base_ink');LDWI(65535)
+        label('.old_ink');STW(R19);BRA('.new_n')
+        label('.no_old_n');STW(R14)
+        label('.new_n')
         LD(R13);POKE(R9);SUBI(1);BGE('.on_n');LDI(32)
-        label('.on_n');STW(R15);ADDWI('noise_x');PEEKA(R14+1)
+        label('.on_n');STW(R15);LSLW();LDXW(vAC,'noise_xy');STW(R21)
         LD(R15);_SHRIU(1);STW(R16);LSLW(2);ADDW(R16);ADDW(R10);ST(R17+1)
         LD(R15);ANDI(1);BEQ('.left_n');LDI(12)
         label('.left_n');ADDI(232);ST(R17)
-        enter()
-        MOVW(R17,T3);MOVQB(37,T2);LD(R11);ST(T2+1);LDWI(0x050b);BLIT()
-        LD(R11);ADDI(16);ST(R18+1)
-        LD(R14);BEQ('.mark_n');ST(R18);LDWI(0x1010);DOKE(R18)
-        label('.mark_n')
-        LD(R14+1);BEQ('.end_n');ST(R18);LDWI(0x2a2a);DOKE(R18)
-        label('.end_n')
-        leave()
         RET()
 
-    def number():
-        nohop();label('pt_number')
-        LD(R20+1);SUBI(6);ST(R13+1);MOVQB(134,R13)
-        MOVW(R13,T2);MOVQB(200,T3);LDWI(0x100);PEEK();ADDI(110);ST(T3+1)
-        LDWI(0x0514);BLIT()
-        LDW(R12);BEQ('.endnum');MOVQB(150,R13)
+    def paint_n_pixels():
+        nohop();label('paint_n_pixels');PUSH()
+        enter()
+        MOVW(R17,T3);MOVQB(37,T2);LD(R11);ST(T2+1);LDWI(0x050b);BLIT()
+        LD(R11);ADDI(6);ST(R20+1);MOVQW(0,R17)
+        LDW(R14);BEQ('.mark_n')
+        MOVW(R14,R15);MOVW(R19,T3);CALLI('pt_paint')
+        label('.mark_n')
+        LDW(R21);BEQ('.end_n');STW(R15)
+        LD(R15+1);XORI(64);BEQ('.dark_n')
+        LDI(21);BRA('.gray_n')
+        label('.dark_n');LDI(42)
+        label('.gray_n');STW(T3);CALLI('pt_paint')
+        label('.end_n')
+        leave()
+        POP();RET()
+
+    def panel():
+        # Share old and new decimal digits across rows. R16 = changed E bits.
+        label('pt_panel');PUSH()
+        LDWI('live');DEEKA(R15);LDWI('raw_seen');DEEKA(R12)
+        LDWI('e_next');PEEK();STW(R11);LDWI('e_seen');PEEK();XORW(R11);STW(R16)
+        LDWI('raw_seen');DOKEA(R15);LDWI('e_seen');POKEA(R11)
+        LDW(R12);SUBW(R15);_BNE('.all_rows')
+        MOVW(R16,R19);_BRA('.row_mask')
+        label('.all_rows');MOVQW(7,R19)
+        label('.row_mask')
+        LDWI(0x100);PEEK();STW(R18)
+        for i in range(3):
+            LD(R11);ANDI(1<<i);BEQ('.gray'+str(i));LDI(40)
+            label('.gray'+str(i));STW(R8+2*i)
+        enter()
+        LDW(R16);_BEQ('.numbers')
+        for i in range(3):
+            LD(R16);ANDI(1<<i);_BEQ('.keep_e'+str(i))
+            LD(R18);ADDI(110);ST(T3+1)
+            LD(R8+2*i);BEQ('.unlit'+str(i));LDI(8)
+            label('.unlit'+str(i));ADDI(244);ST(T3)
+            LD(R18);ADDI(26+18*i);ST(T2+1);MOVQB(49,T2);LDWI(0x0503);BLIT()
+            label('.keep_e'+str(i))
+        label('.numbers')
+        MOVQB(150,R13)
         label('.digit')
-        LDI(10);RDIVU(R12);STW(R12);LD('sysArgs4');LSLW(2);ADDI(160);ST(T3)
-        LDWI(0x100);PEEK();ADDI(110);ST(T3+1)
-        MOVW(R13,T2);LDWI(0x0504);BLIT()
-        LD(R13);SUBI(4);ST(R13);LDW(R12);BNE('.digit')
+        LDW(R15);_BNE('.significant')
+        LDW(R12);_BEQ('.endnum')
+        MOVQW(0,R8);MOVQW(0,R9);MOVQW(0,R10)
+        label('.significant')
+        LDI(10);RDIVU(R15);STW(R15);LD('sysArgs4');LSLW(2);ADDI(200);STW(R17)
+        for i in range(3):
+            LD(R19);ANDI(1<<i);_BEQ('.same_digit'+str(i))
+            LD(R18);ADDI(110);ST(T3+1)
+            LDW(R17);SUBW(R8+2*i);ST(T3)
+            LD(R18);ADDI(26+18*i);ST(T2+1);LD(R13);ST(T2)
+            LDWI(0x0503);BLIT()
+            label('.same_digit'+str(i))
+        LDI(10);RDIVU(R12);STW(R12)
+        LD(R13);SUBI(4);ST(R13)
+        LDW(R16);_BNE('.digit')
+        LDW(R12);SUBW(R15);_BNE('.digit')
         label('.endnum')
-        RET()
+        leave();tryhop(2);POP();RET()
 
     def lane():
         label('pt_lane');PUSH()
         LDWI('draw_stage');PEEK();_BEQ('.prepare');SUBI(3);_BEQ('.prepare')
         MOVIW('draw_regs',T3);MOVQW(R10,T2);COPYN(24)
-        LDWI('draw_stage');PEEK();XORI(2);_BEQ('.digits')
         _BRA('.render')
         label('.prepare')
         # Keep R8/R9/R22 for the raster scheduler. Snapshot at commit.
@@ -257,22 +346,13 @@ def scope():
         LDWI('live');DEEKA(R12);CALLI('pt_pitch');STW(R18)
         LDWI('scan_level');PEEK();ANDI(8);ST(R21+1)
         label('.compare_lane')
-        # A slide can change P without changing the nearest piano key.
-        LDW(R8);LSLW();ADDWI('shown_period');STW(R11)
-        MOVQW(0,R12);LD(R19);ANDI(4);_BEQ('.number')
-        LDWI('live');DEEKA(R12)
-        label('.number')
-        DEEKV(R11);SUBW(R12);_BEQ('.unchanged_p');INC(R17)
-        label('.unchanged_p')
         MOVW(R10,T3);MOVQW(R11,T2);COPYN(10)
         for a,b in [(R11,R16),(R13,R18),(R14,R19),(R15,R20)]:
             LDW(a);SUBW(b);_BNE('.dirty')
         LDXW(R10,10);SUBW(R21);_BNE('.dirty')
-        LD(R17);_BEQ('.done')
-        # Period-only slide: preserve the displayed keys and queue digits.
-        LDWI('live');DEEKA(R15);LDWI(v('draw_regs')+10);DOKEA(R15);_BRA('.queue_digits')
+        _BRA('.done')
         label('.dirty')
-        LD(R14+1);ST(R12);LD(R17);ST(R14+1);MOVQB(0,R17)
+        LD(R14+1);STW(R12);MOVQB(0,R14+1)
         # Bit 1: reuse matching T/E glyphs and waveform.
         LD(R14);XORW(R19);ANDI(255);_BNE('.update_header')
         LDW(R15);SUBW(R20);_BNE('.update_header')
@@ -292,15 +372,16 @@ def scope():
             PEEKA(dst)
             label('.tint'+str(key))
         LD(R15);ST(R10)
-        MOVQW(0,R15);LD(R19);ANDI(4);_BEQ('.prepared')
-        LDWI('live');DEEKA(R15)
-        label('.prepared')
         LDWI('draw_stage');PEEK();_BNE('.render')
         MOVQW(R10,T3);MOVIW('draw_regs',T2);COPYN(24)
         LDWI('draw_stage');POKEQ(1);_BRA('.done')
         label('.render')
         LDW(R8);LSLW(2);STW(T0);LSLW();ADDW(T0);ADDWI('lanes');STW(T2)
-        MOVQW(R16,T3);COPYN(12)
+        MOVW(R10,R17);MOVQW(R16,T3);COPYN(12)
+        # Read the live gate at render time, not when preparation started.
+        LDW(R8);ADDWI('n_last');PEEK();_BEQ('.no_overlay')
+        SUBI(1);LSLW();LDXW(vAC,'noise_xy')
+        label('.no_overlay');STW(R17)
         enter()
         # A retained key will be fully overwritten, including shade changes.
         for old,new in [(R11,R16),(R13,R18)]:
@@ -314,7 +395,7 @@ def scope():
             label('.key'+str(key))
         LD(R14+1);ANDI(2);_BNE('.bar')
         # Never overwrite the independently scheduled Nxx strip.
-        for x,src,bit in [(33,220,1),(49,224,4)]:
+        for x,src,bit in [(33,240,1)]:
             MOVQB(x,T2);LD(R20+1);SUBI(6);ST(T2+1)
             LDWI(0x100);PEEK();ADDI(110);ST(T3+1)
             LD(R19);ANDI(bit);BEQ('.dim'+str(x));LDI(8)
@@ -326,7 +407,7 @@ def scope():
         label('.right_icon');LDI(242)
         label('.icon');ST(T3);LDWI(0x050a);BLIT()
         label('.bar')
-        # R12 holds the prior gain in the retired noise-key slot.
+        # R12 holds the prior gain. The lane cache now stores E/T ink at +2.
         LD(R19+1);SUBW(R12);_BEQ('.painted')
         MOVQB(1,T2);LD(R20+1);ST(T2+1);MOVQW(0x20,T3);LDWI(0x0a03);FILL()
         LD(R19+1);_BEQ('.painted');LSLW(2);STW(R11);LD(R19+1);ADDW(R11);ADDI(31);_SHRIU(5);STW(R11)
@@ -334,23 +415,15 @@ def scope():
         LD(R11);ST(T0+1);MOVQB(3,T0);LDW(T0);FILL()
         label('.painted')
         leave()
-        LDWI('draw_stage');PEEK();XORI(3);_BEQ('.force')
-        LD(R14+1);ANDI(1);_BEQ('.finished')
-        label('.queue_digits');LDWI('draw_stage');POKEQ(2);_BRA('.done')
-        label('.force')
-        MOVQW(0,R15)
-        label('.digits')
-        LDW(R8);LSLW();ADDWI('shown_period');DOKEA(R15)
-        MOVW(R15,R12);enter();CALLI('pt_number');leave()
         label('.finished')
         LDWI('draw_stage');PEEK();XORI(3);_BEQ('.done')
         LDWI('draw_stage');POKEQ(0)
         label('.done')
         tryhop(2);POP();RET()
 
-    code = [('IMPORT', name) for name in ('draw_regs', 'draw_stage', 'shown_period', 'live', 'noise_x', 'n_last', 'ay_note', 'env_row', 'palettes', 'shades_e', 'scan_level',
+    code = [('IMPORT', name) for name in ('draw_regs', 'draw_stage', 'raw_seen', 'e_seen', 'n_seen', 'e_next', 'panel_dirty', 'live', 'noise_xy', 'n_last', 'ay_note', 'env_row', 'palettes', 'shades_e', 'scan_level',
             'key_xy', 'key_level', 'lanes', 'wt_left', 'wt_mask', 'wt_stride', 'wt_curve')]
-    for name, fn in [('paint_noise',paint_noise), ('pt_noise',noise), ('pt_number',number), ('pt_pitch',pitch), ('pt_paint',paint), ('pt_title', title), ('pt_box',box),('pt_column',column),('pt_strip',strip),('pt_spare',spare),('pt_refresh',refresh),('pt_lane',lane),('wt_slice',wt_slice)]:
+    for name, fn in [('pt_panel',panel),('paint_n_pixels',paint_n_pixels),('paint_noise',paint_noise), ('pt_noise',noise), ('dim_noise',dim_noise), ('pt_pitch',pitch), ('pt_paint',paint), ('pt_title', title), ('pt_box',box),('pt_column',column),('pt_strip',strip),('pt_spare',spare),('pt_refresh',refresh),('pt_lane',lane),('wt_slice',wt_slice)]:
         code.extend([('EXPORT',name), ('CODE',name,fn), ('PLACE',name,0x0200,0x7fff)])
     module(name='video.s', code=code)
 

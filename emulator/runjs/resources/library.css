@@ -46,5 +46,10 @@
 #gt-files summary::marker { color: #7893b8; }
 #gt-files summary small { float: right; font-weight: 400; }
 #gt-files summary:hover, #gt-files details[open] > summary { background: #213048; }
-#gt-files details:has([aria-current=true]) summary { color: #91f5db; }
+#gt-files details:has([aria-current=true]) > summary { color: #91f5db; }
 #gt-files details button { padding-left: 20px; }
+
+#gt-files > details > summary { font-size: 14px; color: #dfebff; }
+#gt-files details details { margin-left: 12px; }
+#gt-files details details button { padding-left: 22px; }
+#gt-files details > button span { font-family: system-ui, sans-serif; }

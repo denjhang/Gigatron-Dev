@@ -30,7 +30,7 @@ def _frames(data):
         yield mask, bytes(values)
 
 
-def encode(path):
+def encode(path, *, min_match=9):
     """Return one contiguous image for the embedded PSG track."""
     path = Path(path)
     if path.suffix.lower() != '.psg':
@@ -62,7 +62,9 @@ def encode(path):
                 best, offset = n, offsets[j]
                 if best == limit:
                     break
-        if sum(map(len, literals[i:i + best])) > 3:
+        # A short reference breaks the literal run for later matches.
+        # Keep up to nine bytes inline to improve long phrase reuse.
+        if sum(map(len, literals[i:i + best])) > min_match:
             out.extend(pack('<BH', 0xbf + best, offset))
             i += best
         else:

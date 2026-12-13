@@ -35,7 +35,8 @@ def pator(root):
         raise SystemExit('Expected Pator year folders containing PT3 and PSG files')
     extra = runpy.run_path(str(Path(__file__).with_name('ay_extra.py')))
     volumes = [[log] for log in logs]
-    space = [44200 - len(extra['encode'](log)) for log in logs]
+    # Reserve the original greedy size to keep existing volume numbers stable.
+    space = [44200 - len(extra['encode'](log, min_match=3)) for log in logs]
     def rank(path):
         return (title(path).casefold() != 'she stole my cat', -int(path.parent.name),
                 -path.stat().st_size, path.name)
@@ -141,11 +142,33 @@ def by_year(root, scratch):
             yield from volumes
 
 
+def source_kind(path):
+    # Imported files keep a PT3 payload but still need their own tables.
+    kind = path.parent.parent.name.lower()
+    if path.suffix.lower() == '.psg':
+        return 'psg'
+    return kind if kind in ('pt2','stc') else 'pt3'
+
+
 def emit(work, files, *, archive=False):
     # Eleven rows x ten invisible scanlines, plus glyph descenders, fit in 120.
     if not 1 <= len(files) <= TRACK_LIMIT:
         raise ValueError(f'Expected 1..{TRACK_LIMIT} tracks per GT1')
+    kinds = [source_kind(path) for path in files]
+    if 'pt3' not in kinds and len(set(kinds)) > 1:
+        raise ValueError('keep non-PT3 formats in separate volumes')
+    if kinds.count('psg') > 1:
+        raise ValueError('only one PSG stream per volume')
     with (work / 'album.h').open('w', encoding='ascii') as out:
+        # Dense single-version albums already carry titles and credits.
+        # Omit the duplicate PT3 text, retaining the table at byte 99.
+        trim = 0
+        if sum(f.stat().st_size for f in files) > 43000 and all(f.suffix.lower() == '.pt3' for f in files):
+            versions = {f.read_bytes()[13] for f in files}
+            if len(versions) == 1 and 51 <= min(versions) <= 56:
+                trim = 99
+                print('#define ALBUM_VERSION', min(versions)-48, file=out)
+        print('#define PT_TRIM', trim, file=out)
         def array(name, values, kind='unsigned'):
             # In a large six-track volume the largest two modules may not
             # fit below the bank boundary together. Keep track order intact.
@@ -155,8 +178,16 @@ def emit(work, files, *, archive=False):
                 sizes = [f.stat().st_size for f in files]
                 if sum(sizes) > 42000:
                     high = name in {f'track{i}' for i in sorted(range(6), key=sizes.__getitem__, reverse=True)[:3]}
+            # Separate two large modules so glink does not oscillate when
+            # placing the branches around the low-bank boundary.
+            if not archive and name == 'track0' and len(files) == 2 and len(values) > 10000:
+                high = True
             place = ' __himem' if name.startswith('track') and high else ''
-            print(f'const {kind} {name}[]{place} = {{', file=out)
+            if name == 'step_lo' and len(files) == 6 and all(f.suffix.lower() == '.pt3' for f in files) and sum(f.stat().st_size for f in files) > 42000:
+                place = ' __himem'
+            writable = name in ('volume_table','volume_alt') and 'pt2' in kinds and 'pt3' in kinds
+            qualifier = '' if writable else 'const '
+            print(f'{qualifier}{kind} {name}[]{place} = {{', file=out)
             for i in range(0, len(values), 32):
                 print(','.join(map(str, values[i:i+32])) + ',', file=out)
             print('};', file=out)
@@ -167,11 +198,33 @@ def emit(work, files, *, archive=False):
         array('ay_saw', saw, 'byte')
         array('ay_triangle', tri, 'byte')
         array('ay_down', tri[32:] + tri[:32], 'byte')
-        header = files[0].read_bytes()[:100] if archive else None
+        primary = next((f for f,k in zip(files,kinds) if k == 'pt3'), files[0])
+        header = primary.read_bytes()[:100] if archive else None
         legacy = archive and header[13] in b'34' and header.startswith(b'ProTracker')
         bank = {0:'OLD_PT', 1:'ST'}.get(header[99], 'ASM') if archive else 'ASM'
-        array('asm_periods', reader[bank])
-        array('real_periods', reader['REAL'])
+        imported = kinds[0] if len(set(kinds)) == 1 else ''
+        if 'pt3' in kinds:
+            for kind in ('pt2','stc'):
+                if kind not in kinds:
+                    continue
+                print('#define MIX_' + kind.upper() + ' 1', file=out)
+                array('use_' + kind, [int(k == kind) for k in kinds], 'byte')
+                alternate = list(reader['ST'])
+                if kind == 'stc':
+                    alternate[23], alternate[46] = 0x3f0, 0x10b
+                if alternate == list(reader[bank]):
+                    print('#define '+kind+'_periods asm_periods',file=out)
+                else:
+                    array(kind+'_periods',alternate)
+        periods = list(reader[bank])
+        if imported == 'stc':
+            periods[23], periods[46] = 0x3f0, 0x10b
+        array('asm_periods', periods)
+        # Avoid carrying an unused 192-byte tuning bank in crowded volumes.
+        if any(f.suffix.lower() != '.psg' and f.read_bytes()[99] == 3 for f in files):
+            array('real_periods', reader['REAL'])
+        else:
+            print('#define real_periods asm_periods', file=out)
         # Use exact divisors up to 1023, then four-period bins (< 0.2% error).
         divs = list(range(512))
         # Above 511 the high bits of the linear step change only at three
@@ -197,9 +250,19 @@ def emit(work, files, *, archive=False):
         lookup('tone_keys', [key(CLOCK / (16 * max(p, 1))) for p in divs])
         lookup('buzz_keys', [key(CLOCK / (256 * max(p, 1))) for p in range(347)])
         array('noise_keys', [key(3600 / (1 + p / 6)) for p in range(32)])
+        # R13 resets the envelope, not the AY square. In an N:1 WT
+        # choose the nearest envelope origin to the running carrier phase.
+        array('wt_origins', [(((((2*i+1)*n+16)//32)*64+n-1)//n % 64)*4
+                             for n in range(1,9) for i in range(16)], 'byte')
         array('sync_keys', [key(hz) for hz in [50, 100, 25, 50]])
         gains = [0, 2, 3, 4, 5, 7, 9, 11, 14, 17, 21, 26, 32, 39, 48, 58]
-        array('volume_table', [gains[(a+1)*b//16 if legacy else (a * b + 7) // 15] for a in range(16) for b in range(16)], 'byte')
+        def level(a, b):
+            if imported == 'pt2':
+                return (17*a + (a > 7))*b // 256
+            return (a+1)*b//16 if legacy else (a*b+7)//15
+        array('volume_table', [gains[level(a,b)] for a in range(16) for b in range(16)], 'byte')
+        if 'pt2' in kinds and 'pt3' in kinds:
+            array('volume_alt', [gains[(17*a+(a>7))*b//256] for a in range(16) for b in range(16)], 'byte')
         pointers, labels, credits, lengths = [], [], [], []
         for i, path in enumerate(files):
             data = path.read_bytes()
@@ -210,7 +273,7 @@ def emit(work, files, *, archive=False):
                 pointers.append('0')
                 ticks = sum(1 for _ in extra['_frames'](data))
             else:
-                array(f'track{i}', data, 'byte')
+                array(f'track{i}', data[trim:], 'byte')
                 pointers.append(f'track{i}')
                 ticks = sum(row[2] for row in reader['validate'](data, archive=archive).rows())
             author = path.stem.split('_-_')[0].replace('_', ' ')

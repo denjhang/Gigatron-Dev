@@ -17,6 +17,9 @@ extern int pt_spare(int frame, int line);
 extern int pt_refresh(int frame, int line, int bar);
 extern void pt_lane(int lane);
 extern void pt_noise(void);
+extern void pt_panel(void);
+unsigned panel_dirty;
+byte e_next, panel_age;
 #ifdef HAS_PSG
 extern void extra_begin(void);
 extern void extra_tick(void);
@@ -24,14 +27,19 @@ extern void extra_tick(void);
 
 /* Raw PT3 words may start at $xxFF. vCPU DEEK wraps X within that page. */
 #define LE(p) makew((p)[1], (p)[0])
-#define OBJECT(i) (song + LE(song + (i)))
+#define OBJECT(i) (song + (LE(song + ((i) - PT_TRIM)) - PT_TRIM))
 
 unsigned int ticks, packet[8], preview[8], live[8], draw_regs[12];
 byte draw_stage;
 static void clear_lanes(void)
 {
+    /* Pause dims the shared register values, song setup resets them. */
+    unsigned p = live[0], n = live[1];
     memset(live, 0, sizeof(live));
+    live[0] = p;
+    live[1] = n;
     pt_noise();
+    if (panel_dirty) pt_panel();
     draw_stage = 3;
     pt_lane(0); pt_lane(1); pt_lane(2);
     draw_stage = 0;
@@ -70,10 +78,10 @@ static const byte empty[] = {0,1, 1,0x90,0,0};
 
 static void pattern(void)
 {
-    const byte *p = OBJECT(103) + 2 * song[201 + position];
+    const byte *p = OBJECT(103) + 2 * song[201 - PT_TRIM + position];
     Voice *v;
     for (v = voices; v < voices + 3; v++, p += 2) {
-        v->stream = song + LE(p);
+        v->stream = song + (LE(p) - PT_TRIM);
         v->skip = 0;
         v->distance = 1;
     }
@@ -133,8 +141,8 @@ void pt_effects(Voice *v, int count, int old_note, int old_slide)
 static void next_row(void)
 {
     if (!voices[0].skip && !*voices[0].stream) {
-        if (++position >= song[101]) {
-            position = song[102];
+        if (++position >= song[101 - PT_TRIM]) {
+            position = song[102 - PT_TRIM];
             wrapped = 1;
         }
         pattern();
@@ -186,6 +194,17 @@ static byte loaded;
 byte edge, scan_level;
 unsigned last_p, last_t, cached_key, cached_word;
 int drift, fraction;
+static unsigned anchor;
+extern int pt_gate(int offset);
+int gate_tail;
+
+/* Advance half while decoding, the rest immediately after the 50 Hz
+   packet commit. Preserve odd and negative displacements exactly. */
+int pt_split(int step)
+{
+    gate_tail = step / 2;
+    return pt_gate(fraction + (step - gate_tail));
+}
 
 static void reset_buzz(void)
 {
@@ -214,6 +233,26 @@ static unsigned tune_buzz(unsigned key, unsigned t, byte reverse)
     int delta;
     byte id;
     if (retrigger || !t) fraction = 0;
+    /* A sliding square can leave the lock window while its envelope
+       stays fixed. Keep the existing WT ratio across that continuous slide. */
+    if (!classic && !retrigger && !wt_left && p == last_p && anchor &&
+        t >= 1024 && t < 4096 && t - last_t + 32 <= 64) {
+        delta = t - anchor;
+        if (delta >= -320 && delta <= 320) {
+            /* Midpoint reciprocal-square with two extra fractional bits. */
+            drift = delta * slope[(t + anchor) >> 6] / 4;
+            if (!high) drift /= 2;
+            if (reverse) drift = -drift;
+            if (drift >= -1280 && drift <= 1280) {
+                last_t = t;
+                if (drift >= 192 || drift <= -192) fraction = pt_split(drift);
+                else fraction = pt_gate(fraction + drift);
+                buzz_word = cached_word;
+                return cached_key;
+            }
+        }
+    }
+    anchor = 0;
     last_p = p;
     last_t = t;
     drift = 0;
@@ -254,6 +293,7 @@ static unsigned tune_buzz(unsigned key, unsigned t, byte reverse)
     buzz_word = makew(3 ^ reverse, 64);
     if (t || (shape & 2)) {
         if (!t) n = 1;
+        if (n && t >= 1024) anchor = t - delta;
         id = n + 1;
         if (shape == 10) id += 64;
         if (shape == 14) id += 16;
@@ -345,9 +385,32 @@ static void advance(void)
 static void init_module(void)
 {
     int i;
-    periods = song[99] == 3 ? real_periods : asm_periods;
+    periods = song[99 - PT_TRIM] == 3 ? real_periods : asm_periods;
+#ifdef MIX_STC
+    if (use_stc[song_index]) periods = stc_periods;
+#endif
+#ifdef MIX_PT2
+    {
+        /* Swap only when switching formats. The assembly hot path keeps
+           its direct table address and pure albums pay no extra cost. */
+        static byte pt2_active = 0;
+        if (use_pt2[song_index]) periods = pt2_periods;
+        if (pt2_active != use_pt2[song_index]) {
+            for (i = 0; i < 256; ++i) {
+                byte old = volume_table[i];
+                volume_table[i] = volume_alt[i];
+                volume_alt[i] = old;
+            }
+            pt2_active = use_pt2[song_index];
+        }
+    }
+#endif
+#ifdef ALBUM_VERSION
+    version = ALBUM_VERSION;
+#else
     version = song[13] >= '3' && song[13] <= '8' ? song[13] - '0' : 6;
-    speed = song[100];
+#endif
+    speed = song[100 - PT_TRIM];
     position = countdown = 0;
     shape = attack = sync_interval = slow_level = env_count = env_delay = 0;
     slow_half = 0;
@@ -390,11 +453,12 @@ int poll_song(void)
 static void begin(void)
 {
     sound_all_off();
-    if (ready) clear_lanes();
+    if (ready) { live[0] = live[1] = 0; clear_lanes(); }
     ready = 0;
-    ticks = loops = paused = 0;
+    gate_tail = ticks = loops = paused = 0;
     for (;;) {
         last_p = loaded = wt_left = restart_lane = slow_live = 0;
+        preview[0] = noise_period = panel_age = 0;
         cursor = song_index = requested;
         show_song(SONG_COUNT);
         if (requested != song_index) continue;
@@ -431,6 +495,10 @@ int main(void)
             pt_commit(packet);
             ticks++;
             soundTimer = 255;
+            if (gate_tail) {
+                fraction = pt_gate(fraction + gate_tail);
+                gate_tail = 0;
+            }
             scan_level = edge;
             if (classic) scan_level = (unsigned)fraction >> 6;
             pt_noise();
@@ -489,6 +557,13 @@ int main(void)
             continue;
         }
         advance();
+        /* Thin out short slides under load, but do not starve the readout. */
+        if (panel_dirty) {
+            if (panel_age >= 3 || pt_spare(frame, line)) {
+                pt_panel();
+                panel_age = 0;
+            } else panel_age++;
+        } else panel_age = 0;
         if (list_dirty) {
             if (pt_spare(frame, line)) list_step();
         } else bar = pt_refresh(frame, line, bar);

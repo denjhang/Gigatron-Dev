@@ -10,12 +10,12 @@
 
 | 分卷 | GT1 字节 | 曲目（按播放顺序） |
 |---|---:|---|
-| [pator.gt1](http://127.0.0.1:8765/?gt1=pator.gt1&watch=1) | 64,586 | She Stole My Cat、Detrimentum、Vertigo |
-| [pator-02.gt1](http://127.0.0.1:8765/?gt1=pator-02.gt1&watch=1) | 62,683 | Kizuna、Not Picking Up、Parallel Visions、Spectrumizer |
-| [pator-03.gt1](http://127.0.0.1:8765/?gt1=pator-03.gt1&watch=1) | 63,208 | Solitude、Digital Espresso、Add Astra (act 2, act 3) |
-| [pator-04.gt1](http://127.0.0.1:8765/?gt1=pator-04.gt1&watch=1) | 63,148 | Ascendant、Mizerna Cicha、Galaktika、Add Astra (prologue)、Whispers、Reko7、August Melancholy |
-| [pator-05.gt1](http://127.0.0.1:8765/?gt1=pator-05.gt1&watch=1) | 59,391 | ODULA、Lost Memories、Dalthonizm - part 3、Smutek、Dalthonizm - part 2 |
-| [pator-06.gt1](http://127.0.0.1:8765/?gt1=pator-06.gt1&watch=1) | 40,251 | Sick At Heart、It's Raining Outside |
+| [pator.gt1](http://127.0.0.1:8765/?gt1=pator.gt1&watch=1) | 63,212 | She Stole My Cat、Detrimentum、Vertigo |
+| [pator-02.gt1](http://127.0.0.1:8765/?gt1=pator-02.gt1&watch=1) | 63,230 | Kizuna、Not Picking Up、Parallel Visions、Spectrumizer |
+| [pator-03.gt1](http://127.0.0.1:8765/?gt1=pator-03.gt1&watch=1) | 63,340 | Solitude、Digital Espresso、Add Astra (act 2, act 3) |
+| [pator-04.gt1](http://127.0.0.1:8765/?gt1=pator-04.gt1&watch=1) | 63,802 | Ascendant、Mizerna Cicha、Galaktika、Add Astra (prologue)、Whispers、Reko7、August Melancholy |
+| [pator-05.gt1](http://127.0.0.1:8765/?gt1=pator-05.gt1&watch=1) | 60,768 | ODULA、Lost Memories、Dalthonizm - part 3、Smutek、Dalthonizm - part 2 |
+| [pator-06.gt1](http://127.0.0.1:8765/?gt1=pator-06.gt1&watch=1) | 41,823 | Sick At Heart、It's Raining Outside |
 
 用网页左侧「GT1 程序库」按文件名或曲名找卷。点击切换 GT1，从该卷第一首播放；不需要重载整个页面。下表及链接使用服务默认端口 8765，若使用 `--port` 则以终端显示的地址为准。
 
@@ -36,19 +36,19 @@ python -I emulator/runjs/serve.py pt3.gt1
 
 | 分卷 | GT1 字节 | 曲目（按播放顺序） |
 |---|---:|---|
-| [pt3.gt1](http://127.0.0.1:8765/?gt1=pt3.gt1&watch=1) | 54,609 | Fret、di-stream nom-nom、Dizzy desertv4 mod remmcmix、To Go Crazy、2016 mmcm rmx-dizzy-loadingamiga mod final spd 7644、DiHalt Fragment^19、Pull The Rubber、VeRvE...、Memories、Dizzy theme one remmcmix、Summer of Rain |
-| [pt3-02.gt1](http://127.0.0.1:8765/?gt1=pt3-02.gt1&watch=1) | 62,701 | 2015 mmcm rmx dizzy crystal kingdoom title、DeLiVeR、Winter Vacation、I Think You Sync Autumn、CAFe ReAlT!me、H4nd5Up |
-| [pt3-03.gt1](http://127.0.0.1:8765/?gt1=pt3-03.gt1&watch=1) | 61,170 | Warm days、MF Music Realtime...、d!-fr4gmEnt re4Lt!me、Fragment dh-2018、Time Wake Up、MF18 Realtime MuSic...、Dizzy seasidev4 mod remmcmix |
-| [pt3-04.gt1](http://127.0.0.1:8765/?gt1=pt3-04.gt1&watch=1) | 32,826 | Dizzy crystalv8 mod remmcmix、Not Yet Time、Nice Place(Realtime) |
+| [pt3.gt1](http://127.0.0.1:8765/?gt1=pt3.gt1&watch=1) | 55,987 | Fret、di-stream nom-nom、Dizzy desertv4 mod remmcmix、To Go Crazy、2016 mmcm rmx-dizzy-loadingamiga mod final spd 7644、DiHalt Fragment^19、Pull The Rubber、VeRvE...、Memories、Dizzy theme one remmcmix、Summer of Rain |
+| [pt3-02.gt1](http://127.0.0.1:8765/?gt1=pt3-02.gt1&watch=1) | 64,083 | 2015 mmcm rmx dizzy crystal kingdoom title、DeLiVeR、Winter Vacation、I Think You Sync Autumn、CAFe ReAlT!me、H4nd5Up |
+| [pt3-03.gt1](http://127.0.0.1:8765/?gt1=pt3-03.gt1&watch=1) | 62,553 | Warm days、MF Music Realtime...、d!-fr4gmEnt re4Lt!me、Fragment dh-2018、Time Wake Up、MF18 Realtime MuSic...、Dizzy seasidev4 mod remmcmix |
+| [pt3-04.gt1](http://127.0.0.1:8765/?gt1=pt3-04.gt1&watch=1) | 34,211 | Dizzy crystalv8 mod remmcmix、Not Yet Time、Nice Place(Realtime) |
 
 本次选择 `2017/`、`2018/`、`2019/` 下的 26 首，加 `2000/` 下单独指定的 Fret。**仓库不附音乐文件**。本机生成的 GT1 和录音也含第三方作品，勿未经许可分发。
 
 ## 128K 和绘制预算
 
 - 参考 `lb3361/gigatron-lcc` 的 `gigatron/map128k/map.py` 和 `libcon1/map128k_asm.s`。启动时上半区从载入银行复制到 bank 2，像素在 bank 1，vCPU 地址仍是 16 位。必须从 `videoTable[0]` 取起始页（本机 2.6.37 为 `$82`，上游 `bc2964f` 为 `$88`）。`video.s` 的切页代码固定在低 32K；临时选 bank 1 时不访问 C 栈或高窗数据，写完恢复原控制位。像素和波形不共用内存。
-- A/B/C 左侧彩条显示声部电平。MODE 依次显示 T、N 和两位噪声周期、E。关闭的字母变灰。ENV WAV 显示包络简图，竖线表示跳变，灰横线表示未启用。PERIOD 用十进制显示滑动与乐器偏移后的 P，未用位显示灰零。三角形完整周期使用 2P。
-- 音调键用声部色，包络键用紫色并随扫描改变亮度。T 和 E 从提交时的 AY 周期估计最近琴键，超出 C1–B7 按八度折回。单次包络按斜坡周期标记。N 用灰色，从右到左将 00–31 等距映射到 84 键。N 用键面下方独立的两像素灰标，亮度固定。T 和 E 重叠时优先 E。慢包络按当前电平着色，快速包络用峰值。
-- 每拍提交时保存 AY 快照。N 和两位周期独立更新，开关或周期改变时直接复制缓存图块并更新灰标，T 和 E 另行调度，包络周期数字单独比较。视频按剩余扫描线分批计算键位、绘制声部和更新数字，繁忙时数字和琴键可能相差数拍。不可见列分别缓存曲单和指示器图块。
+- A/B/C 左侧红、黄、绿彩条显示声部电平。MODE 依次显示 T、N 和两位噪声周期、E。关闭的字母变灰。三行 N 和 PERIOD 共用最新的噪声、包络周期，按各自行的开关点亮或灰显。所有门关闭时仍跟踪寄存器，切歌清零。ENV WAV 显示包络简图，竖线表示跳变，灰横线表示未启用。PERIOD 用十进制显示滑动与乐器偏移后的 P，未用位显示灰零。三角形完整周期使用 2P。
+- 音调键用声部色，包络键用紫色并随扫描改变亮度。T 和 E 从提交时的 AY 周期估计最近琴键，超出 C1–B7 按八度折回。单次包络按斜坡周期标记。N 用灰色，从右到左将 00–31 等距映射到 84 键。N 在白键上涂深灰，在黑键上涂浅灰并保留上下轮廓。同键优先级为 N、E、T，N 移开后恢复下层颜色。慢包络按当前电平着色，快速包络用峰值。
+- 每拍提交时保存 AY 快照。N 和两位周期独立更新，开关或周期改变时直接复制缓存图块并更新灰键，T 和 E 另行调度，包络周期数字单独比较。包络数字最多连续推迟三拍，刷新时取最新值，短暂的中间值可能跳过。琴键另行分批绘制。不可见列分别缓存曲单和指示器图块。
 
 ### 钢琴区刷新实测（2026-12-13）
 
@@ -78,7 +78,7 @@ python -I emulator/runjs/serve.py pt3.gt1
 
 ### WT 实时合成
 
-[包络门控与绘制调度实测](../../docs/audio/ay-performance.md)。pt_gate 在每拍累计一次相对相位，按符号移动零至两格，并保留余数。2:1 时同时更新相隔 32 点的另一组门。
+[包络门控与绘制调度实测](../../docs/audio/ay-performance.md)。PT3 仍以 50 Hz 解码。WT 每拍位移达到 3 格时，在解码和提交后分两次移动门控，目标约 100 Hz，保留带符号的相位余数。两次移动的时间间隔随负载变化。2:1 时同时更新相隔 32 点的另一组门。
 
 [AY 差距与全曲库统计](../../docs/audio/ay-gap-audit.md)。非 SAW 的 AUTO 将周期振荡延伸到约 20 Hz。慢包络按 50 Hz 更新音调和噪声电平。WA、WX、AX 使用线性斜坡和相对拍频做扫描实验。回放测试可用 --buzz wt/saw/wa/wx/ax 任选一档。
 
@@ -147,3 +147,9 @@ python -I tests/pt3-albums.py 'X:/path/to/mmcm' --jobs 4 --mode 2
 运行 `python -X utf8 -I scripts/build.py mmcm`。使用与 pt3 相同的本地曲库配置或 --library 参数，按 1998 年起的四位年份目录逐年生成 mmcm-YYYY-NN.gt1。每卷最多 11 条，按旧版音量曲线和音高表分卷。原 pt3 四卷仍在跨年精选里。左侧可以展开年份、搜索曲名，点击载入对应卷，再用方向键和 B 选曲。
 
 支持该库的 PT3、MT3、TS 和内嵌 Vortex 模块的 Spectrum CODE 文件。02TS 分成 AY1、AY2 两个独立条目，无法同时播放。年份构建允许列间未使用数据和乐器后的填充，仍检查流边界和乐器范围。
+
+## 作者年份目录和混装
+
+日常只重建 MmcM 和 Pator。其他作者由 `python -I scripts/catalog.py 作者名` 显式指定，按作者、年份选卷。PT3 在该年和目标卷中都超过半数时，优先把可容纳的 PT2、STC 和至多一个 PSG 合入 PT3 卷。纯 PT2 或 STC 分卷，PT2 与 STC 导入时保留乐器和乐句。指定单一种类构建只用于独立检查，改变分卷策略时不要沿用旧的 --resume 结果。自定义 PCM 实验与可执行 .ay 不走批量模块构建。
+
+[分卷开销与格式调查](../../docs/audio/ay-performance.md)

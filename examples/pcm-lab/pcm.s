@@ -1,0 +1,25 @@
+def scope():
+    def refill():
+        # 32 samples per half, 4 bytes per bin. Never touch the playing half.
+        nohop();label('refill')
+        label('.pair')
+        LDI(255);ST('soundTimer')
+        label('.first')
+        LDWI(0x1ff);PEEK();ANDI(128);BEQ('.first')
+        LDWI(0x700);STW(R11);MOVQW(32,R10)
+        label('.lo')
+        PEEKV(R8);POKE(R11);INCV(R8);ADDSV(4,R11);DBNE(R10,'.lo')
+        label('.second')
+        LDWI(0x1ff);PEEK();ANDI(128);BNE('.second')
+        MOVQW(32,R10)
+        label('.hi')
+        PEEKV(R8);POKE(R11);INCV(R8);ADDSV(4,R11);DBNE(R10,'.hi')
+        LDW(R9);SUBI(64);STW(R9);BNE('.pair');RET()
+    def rect():
+        nohop();label('rect')
+        MOVIW('SYS_ExpanderControl_v4_40','sysFn')
+        LDWI('ctrlBits_v5');PEEK();STW(R23);ANDI(60);ORI(64);SYS(40)
+        MOVW(R8,T2);LD(R9);STW(T3);LDW(R10);FILL()
+        MOVIW('SYS_ExpanderControl_v4_40','sysFn');LDW(R23);SYS(40);RET()
+    module(name='pcm.s',code=[('EXPORT','rect'),('CODE','rect',rect),('PLACE','rect',0x200,0x7fff),('EXPORT','refill'),('CODE','refill',refill)])
+scope()

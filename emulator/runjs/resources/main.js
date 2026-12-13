@@ -168,7 +168,7 @@ $(function() {
 
     let blinkenLights = new BlinkenLights(cpu);
 
-    const isMusic = name => /^(?:(?:pt3|pator)(?:-[0-9]+)?|mmcm-[0-9]{4}-[0-9]+|music[\w.-]*|bwv[\w.-]+)[.]gt1$/i.test(name);
+    const isMusic = name => /^(?:(?:pt3|pator|comet|adventura)(?:-[0-9]+)?|[a-z]+-(?:[0-9]{4}|unknown)-[0-9]+|music[\w.-]*|bwv[\w.-]+)[.]gt1$/i.test(name);
     const audio = new Audio(cpu, audiobits, isMusic(gt1));
 
     let gamepad = new Gamepad(cpu, {
