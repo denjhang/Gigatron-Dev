@@ -54,7 +54,7 @@ def scope():
         LDWI('fx');ADDW(R9);POKEA(R13);INCV(R9);_BRA('.next')
 
         label('.envelope')
-        STW(R14);LDWI('shape');POKEA(R14)
+        STW(R14);LDWI('shape');POKEA(R14);LDWI('retrigger');POKEQ(1)
         LDW(R8);ADDI(9);POKEQ(1);LDW(R8);ADDI(13);POKEQ(0)
         LDW(R12);PEEKA(R15+1);ADDI(1);PEEKA(R15);ADDSV(2,R12)
         LDWI('env_base');DOKEA(R15);LDWI('env_slide');DOKEQ(0)
@@ -112,6 +112,7 @@ def scope():
         LDW(R8)
         label('.scale')
         STW(R10);_BLT('.slow_env');SUBI(173);_BGT('.transition')
+        LDWI('buzz_period');DOKEA(R10)
         LDWI('high');PEEK();_BNE('.index');LDW(R10);LSLW();STW(R10)
         label('.index')
         LDW(R10);_SHRIU(4);LSLW();LDXW(vAC,'buzz_keys');STW(R9)
@@ -124,7 +125,7 @@ def scope():
         LDWI('sync_interval');PEEK();_BEQ('.slow_env');STW(R9)
         LDWI('last_trigger');DEEKA(R10);LDWI('ticks');DEEK();SUBW(R10)
         _BLT('.slow_env');SUBI(5);_BGT('.slow_env')
-        LD(R9);SUBI(1);LSLW();STW(R9);LDWI('high');PEEK();ADDW(R9)
+        LD(R9);SUBI(1);LSLW();STW(R9);LDWI('high');PEEK();ANDI(1);ADDW(R9)
         LSLW();LDXW(vAC,'sync_keys');_BRA('.done')
         label('.slow_env')
         ALLOC(-2);CALLI('pt_slow');ALLOC(2)
@@ -278,7 +279,7 @@ def scope():
         LD(R13);_BEQ('.pulse')
         LDW(R8);_BEQ('.slow')
         LDW(R12);_BNE('.used')
-        MOVQW(1,R12);LDWI(0x037f-55);DOKE(R10);LDW(R8);_BRA('.key')
+        MOVQW(1,R12);LDWI('buzz_word');DEEK();DOKE(R10);LDW(R8);_BRA('.key')
         label('.used')
         LDWI(0x037f);DOKE(R10);LDI(0);_BRA('.key')
         label('.slow')
@@ -287,8 +288,27 @@ def scope():
         label('.pulse')
         LD(R13+1);STW(R14);LDWI(0x027f);SUBW(R14);DOKE(R10)
         LDW(R14);_BEQ('.key')
-        LDXW(R9,32);STW(R15);LD(R15+1);SUBI(4);_BLT('.lookup')
-        LDW(R15);_SHRIU(2);ADDHI(3);STW(R15) # p/4 + 768
+        LDXW(R9,32);STW(R15);LD(R15+1);SUBI(2);_BLT('.lookup')
+        # Linear steps above 511 fit in 10 bits. Recover the two high
+        # bits from the period, then repack into the GT 7+8 format.
+        SUBI(2);_BLT('.exact')
+        LDW(R15);_SHRIU(2);ADDWI(768);STW(R16)
+        LDW(R15);ADDWI(-1820);_BLT('.one')
+        LDI(0);_BRA('.base')
+        label('.one')
+        LDI(2);_BRA('.base')
+        label('.exact')
+        MOVW(R15,R16);LDW(R15);ADDWI(-606);_BLT('.three')
+        ADDWI(-303);_BGE('.one')
+        LDI(4);_BRA('.base')
+        label('.three')
+        LDI(6)
+        label('.base')
+        ST(R17+1);LDW(R16);ADDWI(-512);ADDWI('step_lo');PEEK()
+        ST(R17);ANDI(128);_BEQ('.packed')
+        INC(R17+1);LD(R17);ANDI(127);ST(R17)
+        label('.packed')
+        LDW(R17);_BRA('.key')
         label('.lookup')
         LDW(R15);_SHRIU(4);LSLW();LDXW(vAC,'tone_keys');STW(R16)
         LD(R15);ANDI(15);LSLW();ADDW(R16);DEEK()
@@ -328,10 +348,24 @@ def scope():
         label('.due')
         RET()
 
+    def scatter():
+        nohop();label('scatter')
+        MOVQW(0,R12)
+        label('.fill')
+        LDW(R12);ADDW(R8);PEEK();POKE(R10);ADDSV(4,R10)
+        LDW(R12);ADDW(R9);ANDI(63);STW(R12);DBNE(R11,'.fill')
+        RET()
+
     def commit():
-        # Copy the four prepared register pairs without touching oscillator phase.
+        # Reset only the selected WT lane on a hardware envelope trigger.
         nohop()
         label('pt_commit')
+        LDWI('restart_lane');PEEK();BEQ('.keep');ST(R9+1);MOVQB(254,R9)
+        LDWI(0);DOKE(R9);LDWI('restart_lane');POKEQ(0)
+        label('.keep')
+        LDWI('wt_left');PEEK();XORI(72);BNE('.publish')
+        LDWI('wt_left');POKEQ(64)
+        label('.publish')
         MOVW(R8,T3)
         for ch in range(4):
             MOVIW(0x1fa + ch * 256,T2);COPYN(4)
@@ -342,8 +376,8 @@ def scope():
         'samples', 'ornaments', 'shape', 'fx', 'speed', 'env_base', 'env_slide', 'env_count',
         'attack', 'slow_phase', 'sync_interval', 'last_trigger', 'row_tick', 'pt_effects',
         'env_step', 'env_delay', 'high', 'buzz_keys', 'sync_keys', 'ticks', 'pt_slow',
-        'noise_gain', 'voices', 'packet', 'slow_level', 'tone_keys', 'noise_keys')]
-        + [('EXPORT', 'pt_buzz'), ('CODE', 'pt_buzz', buzz),
+        'retrigger', 'buzz_word', 'buzz_period', 'restart_lane', 'wt_left', 'step_lo', 'noise_gain', 'voices', 'packet', 'slow_level', 'tone_keys', 'noise_keys')]
+        + [('EXPORT','scatter'), ('CODE','scatter',scatter), ('EXPORT', 'pt_buzz'), ('CODE', 'pt_buzz', buzz),
            ('EXPORT', 'pt_cell'), ('CODE', 'pt_cell', cell),
            ('EXPORT', 'pt_steps'), ('CODE', 'pt_steps', steps),
            ('EXPORT', 'pt_instrument'), ('CODE', 'pt_instrument', instrument),

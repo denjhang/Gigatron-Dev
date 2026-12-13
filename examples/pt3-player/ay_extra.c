@@ -9,7 +9,8 @@ extern const byte volume_table[];
 extern byte loops, shape, attack, slow_level, sync_interval, env_count, noise_gain;
 extern unsigned slow_phase;
 extern int env_base, env_slide, env_add, noise_period;
-extern unsigned pt_buzz(void);
+extern unsigned pt_buzz(void), resolve_buzz(unsigned key);
+extern byte retrigger;
 extern void pt_output(unsigned buzz);
 
 /* Even a reference offset can straddle $xxff, where DEEK wraps. */
@@ -61,6 +62,7 @@ static void read_frame(void)
         mask >>= 1;
     }
     if (r == regs + 14) {
+        retrigger = 1;
         shape = regs[13];
         attack = shape & 4;
         slow_level = attack ? 0 : 31;
@@ -101,5 +103,6 @@ void extra_tick(void)
         mixer >>= 1;
         volume++;
     }
-    pt_output((voices[0].buzz || voices[1].buzz || voices[2].buzz) ? pt_buzz() : 0);
+    gain = (voices[0].buzz || voices[1].buzz || voices[2].buzz) ? pt_buzz() : 0;
+    pt_output(gain ? resolve_buzz(gain) : 0);
 }

@@ -1,4 +1,4 @@
-// Node 24: node tests/pt3-replay.mjs [--gt1 build/pt3-02.gt1] [--song 2] [--high | --low]
+// Node 24: node tests/pt3-replay.mjs [--gt1 build/pt3-02.gt1] [--song 2] [--high | --low] [--classic]
 //   [--frames N] [--mode 0..3] [--loop] [--dump DIR] [--controls] [--scroll] [--rapid] [--visual]
 // --frames counts complete VSYNC periods after setup (600; --loop caps at 36000, or 120000 in mode 0).
 import assert from 'node:assert/strict';
@@ -14,7 +14,7 @@ import { FrameMeter, ROM_128K7S8, validMap } from '../emulator/runjs/resources/p
 
 const { values } = parseArgs({ options: {
     gt1: { type: 'string' }, frames: { type: 'string' }, song: { type: 'string' },
-    high: { type: 'boolean' }, low: { type: 'boolean' }, dump: { type: 'string' }, controls: { type: 'boolean' },
+    classic: { type: 'boolean' }, high: { type: 'boolean' }, low: { type: 'boolean' }, dump: { type: 'string' }, controls: { type: 'boolean' },
     scroll: { type: 'boolean' }, rapid: { type: 'boolean' }, loop: { type: 'boolean' },
     visual: { type: 'boolean' }, summary: { type: 'boolean' }, mode: { type: 'string' },
 } });
@@ -158,8 +158,12 @@ for (let i = 1; i < song; i++) {
     assert.equal(ram[index], i, `Cannot select song ${i + 1}`);
 }
 assert(!(values.high && values.low), 'Use --high or --low, not both');
-if (values.low && ram[high] || values.high && !ram[high]) tap(A, high, 'A');
-assert.equal(ram[high], values.low ? 0 : 1, 'Unexpected octave');
+const hasTables = map.fragments.some(f => f.name === 'classic');
+const classic = hasTables ? address('classic') : 0;
+if (hasTables && values.classic) tap(START, classic, 'Start');
+const octaveTarget = values.low ? 0 : values.high || !hasTables ? 1 : 2;
+for (let j=0; j<2 && ram[high] !== octaveTarget; j++) tap(A, high, 'A');
+assert.equal(ram[high], octaveTarget, 'Unexpected octave');
 assert.equal(ram[paused], 0, 'Playback paused at startup');
 // Take a fresh baseline after the last song reset / control, not at boot.
 // 128k7s8 SYS_SetMode selects pixels ($0a) or nopixels ($f6) for B/C/D.
@@ -271,7 +275,22 @@ function anomaly(reason, frame = frames + 1) {
 }
 const pitches = createHash('sha256'), registers = createHash('sha256');
 const chord = Buffer.alloc(6);
-let buzzTicks = 0;
+let buzzTicks = 0, tableTicks = 0, gateTicks = 0, gateChanges = 0, oldEdge = 0;
+const [left, mask, stride, edge, table] = hasTables ?
+    ['wt_left', 'wt_mask', 'wt_stride', 'edge', 'wt_curve'].map(name => address(name)) : [];
+function checkWave() {
+    const base = ram[table] + 256 * ram[table+1];
+    const offset = base >= 32768 ? 32768 : 0;
+    const e = ram[edge], m = ram[mask];
+    if (m) gateTicks++;
+    if (e && e !== oldEdge) gateChanges++;
+    oldEdge = e;
+    for (let x=0; x<64; x++) {
+        const on = !m || ((x-e) & m);
+        const target = on ? ram[offset+base+((x*ram[stride])&63)] : 0;
+        assert.equal(ram[0x701+4*x], target, 'Incorrect gate at tick '+count+' bin '+x);
+    }
+}
 function recordTick(cycle) {
     count++;
     let saw = false;
@@ -279,7 +298,12 @@ function recordTick(cycle) {
         const addr = 0x1fa + i * 256;
         const k = key(addr);
         chord.writeUInt16LE(k, i * 2);
-        if (k && ram[addr + 1] === 3) saw = true;
+        if (k && (ram[addr + 1] & 1)) saw = true;
+        if (hasTables && k && (ram[addr+1] & 3) === 1) {
+            tableTicks++;
+            assert.equal(ram[left], 0, 'Selected unfinished wave');
+            checkWave();
+        }
     }
     pitches.update(chord);
     // Compare mixer changes across builds, excluding free-running oscillator phases.
@@ -378,20 +402,27 @@ console.log('Playback', {
     noiseTicks, noiseFrames, audioFrames, anomalies, examples, ...(values.loop && { looped }),
 });
 if (values.summary) console.log(JSON.stringify({song, mode, high: ram[high], initialTicks, count, frames, audioFrames,
-    buzzTicks, gapMs, decodeMs, late, maxGapMs: maxGap * 1000 / cpu.hz,
+    buzzTicks, tableTicks, gateTicks, gateChanges, gapMs, decodeMs, late, maxGapMs: maxGap * 1000 / cpu.hz,
     pitchHash: pitches.digest('hex'), registerHash: registers.digest('hex')}));
 assert(count || frames < 3, 'No music ticks');
 if (values.loop) assert(looped, `No loop within ${budget} frames; increase --frames`);
 
 if (values.controls) {
-    tap(START, paused, 'Start (pause)');
+    if (hasTables) {
+        const original = ram[classic];
+        tap(START, classic, 'Start (Buzz)');
+        assert.equal(ram[classic], original ^ 1);
+        tap(START, classic, 'Start (Buzz restore)');
+        assert.equal(ram[classic], original);
+    }
+    tap(hasTables ? B : START, paused, 'Pause');
     assert.equal(ram[paused], 1);
     const frozen = tickWord();
     for (let n = 0; n < 30; n++) {
         scan();
         assert.equal(tickWord(), frozen, 'Ticks advanced while paused');
     }
-    tap(START, paused, 'Start (resume)');
+    tap(hasTables ? B : START, paused, 'Resume');
     assert.equal(ram[paused], 0);
     waitFor(() => tickWord() !== frozen, 60, 'Playback did not resume');
     tap(RIGHT, index, 'Right');
@@ -411,6 +442,10 @@ if (values.controls) {
     assert.equal(ram[index], selected, 'List confirm played a different song');
     assert.equal(ram[high], octave, 'Song change reset the manual Buzz octave');
     tap(A, high, 'A');
+    if (hasTables) {
+        tap(A, high, 'Return to starting octave');
+        assert.equal(ram[high], octaveTarget);
+    }
     // Exercise the actual ROM Select path, including recovery from mode 0.
     const modes = [raster()];
     assert.equal(modes[0], mode, 'Song change reset the display mode');

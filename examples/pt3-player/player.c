@@ -26,7 +26,11 @@ extern void extra_tick(void);
 #define OBJECT(i) (song + LE(song + (i)))
 
 unsigned int ticks, packet[8];
-byte ready, song_index, cursor, paused, high, loops;
+byte ready, song_index, cursor, paused, high, loops, classic;
+unsigned buzz_period, buzz_word;
+byte retrigger, wt_left, wt_mask, wt_stride, restart_lane;
+const byte *wt_curve;
+
 unsigned periods[96];
 static const byte *song;
 const byte *samples[32], *ornaments[16];
@@ -150,6 +154,139 @@ unsigned pt_slow(unsigned p)
     return 0;
 }
 
+/* Slot 3 is the plain envelope. Slot 1 holds one composite oscillator.
+   An N:1 envelope/tone ratio puts N envelopes in a single tone cycle.
+   Only the two moving gate edges change after the initial scatter. */
+static const byte ramp[64] = {
+    0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,
+    16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,
+    32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,
+    48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63
+};
+extern void scatter(const byte *curve, unsigned stride, unsigned dst, unsigned count);
+static byte loaded, edge;
+static unsigned last_p, last_t, cached_key, cached_word;
+static int drift, fraction;
+static const byte *curve;
+static byte stride;
+
+static void reset_buzz(void)
+{
+    last_p = loaded = wt_left = restart_lane = 0;
+    retrigger = 1;
+    scatter(classic ? ramp : ay_saw, 1, 0x703, 64);
+}
+
+static void move_gate(void)
+{
+    byte open, shut;
+    fraction += drift;
+    if (fraction >= 64) {
+        fraction -= 64;
+        open = edge;
+        edge = (edge + 1) & 63;
+        shut = (open + (stride ? 32 : 16)) & 63;
+    } else if (fraction <= -64) {
+        fraction += 64;
+        edge = (edge - 1) & 63;
+        shut = edge;
+        open = (edge + (stride ? 32 : 16)) & 63;
+    } else return;
+    /* Positive drift moves the silent half forward. */
+    #define WAVE(x) (*(volatile byte *)(0x701 + ((unsigned)(x) << 2)))
+    WAVE(open) = curve[(open * (stride ? stride : 1)) & 63];
+    WAVE(shut) = 0;
+    if (!stride) {
+        WAVE(open ^ 32) = curve[open ^ 32];
+        WAVE(shut ^ 32) = 0;
+    }
+}
+
+unsigned resolve_buzz(unsigned key)
+{
+    unsigned p = buzz_period, t, unit, n, div, original = key;
+    int delta;
+    Voice *v;
+    byte id, reverse;
+    buzz_word = 0x0348;
+    if (classic || !(shape == 8 || shape == 12 || shape == 10 || shape == 14)) return key;
+    v = voices;
+    if (!v->buzz) v++;
+    if (!v->buzz) v++;
+    t = v->buzz == 1 ? v->period : 0;
+    reverse = shape == 8 ? 252 : 0;
+    if (retrigger) restart_lane = v == voices ? 1 : v == voices + 1 ? 2 : 3;
+    if (p == last_p && t == last_t && !retrigger) {
+        if (wt_left) {
+            buzz_word = makew(3 ^ reverse, 64);
+            return key;
+        }
+        buzz_word = cached_word;
+        if (drift) move_gate();
+        return cached_key;
+    }
+    if (retrigger) fraction = 0;
+    last_p = p;
+    last_t = t;
+    drift = 0;
+    unit = p << 4;
+    n = 1;
+    /* Derive the ratio from live chip periods. 0 denotes two gates per cycle. */
+    if (t && t < 4096) {
+        if (t < unit - (unit >> 2)) {
+            n = 0;
+            delta = t - (unit >> 1);
+        } else {
+            delta = t - unit;
+            while (delta > (int)(unit >> 1) && n < 8) {
+                delta -= unit;
+                n++;
+            }
+        }
+        if (t < 64 || delta > 24 || delta < -24) t = 0;
+        else if (delta) {
+            /* d = (fEnv/N - fTone)*4096/50. Linearize around the
+               locked period. Two gates per cycle move half as far. */
+            drift = delta * slope[t >> 4];
+            if (!n) drift /= 2;
+            if (!high) drift /= 2;
+            if (drift > 64 || drift < -64) { drift = 0; t = 0; }
+        }
+    } else t = 0;
+    if (reverse) drift = -drift;
+    curve = shape == 10 ? ay_down : shape == 14 ? ay_triangle : ay_saw;
+    buzz_word = makew(3 ^ reverse, 64);
+    if (t || (shape & 2)) {
+        if (!t) n = 1;
+        id = n + 1 + (shape == 10 ? 64 : shape == 14 ? 16 : 0) + (t ? 0 : 32);
+        if (id != loaded) {
+            loaded = id;
+            edge = fraction = 0;
+            stride = n;
+            wt_stride = n ? n : 1;
+            wt_curve = curve;
+            wt_mask = !t ? 0 : n ? 32 : 16;
+            /* The packet currently sounding may still use slot 1. Let
+               the fallback packet commit before editing that slot. */
+            wt_left = 72;
+        }
+        buzz_word = makew(1 ^ reverse, 64);
+        if (n > 1) {
+            div = p * n;
+            key = buzz_keys[div >> 4][div & 15];
+            if (!high) key = ((key >> 1) & 0x7f3f) | ((key & 256) >> 2);
+        }
+    }
+    retrigger = 0;
+    cached_word = buzz_word;
+    cached_key = key;
+    if (wt_left) {
+        buzz_word = makew(3 ^ reverse, 64);
+        return original;
+    }
+    return key;
+}
+
 static void mix(void)
 {
     unsigned buzz = 0;
@@ -158,7 +295,7 @@ static void mix(void)
     pt_instrument(voices + 1);
     pt_instrument(voices + 2);
     if (voices[0].buzz || voices[1].buzz || voices[2].buzz || env_count) buzz = pt_buzz();
-    pt_output(buzz);
+    pt_output(buzz ? resolve_buzz(buzz) : 0);
 }
 
 /* Decode ahead; commit all four voices together at the next music deadline. */
@@ -231,6 +368,7 @@ static void begin(void)
     ready = 0;
     ticks = loops = paused = 0;
     for (;;) {
+        last_p = loaded = wt_left = restart_lane = 0;
         cursor = song_index = requested;
         show_song(SONG_COUNT);
         if (requested != song_index) continue;
@@ -251,10 +389,11 @@ int main(void)
 {
     byte last, keys, pressed, frame, bar = 0;
     unsigned line;
-    high = 1;
+    high = 2;
     sound_enable_all_channels();
     sound_reset(2);
-    SYS_SetMode(1);
+    SYS_SetMode(2);
+    reset_buzz();
     begin();
     last = held;
     /* 625 scanlines per tick = one 521-line frame plus 104 lines. */
@@ -276,7 +415,7 @@ int main(void)
         if (keys != last) {
             pressed = keys & ~last;
             last = keys;
-            if (pressed & (buttonRight | buttonLeft | buttonB)) {
+            if ((pressed & (buttonRight | buttonLeft)) || ((pressed & buttonB) && cursor != song_index)) {
                 navigate(pressed);
                 held = keys;
                 begin();
@@ -291,8 +430,15 @@ int main(void)
                 else cursor = cursor ? cursor - 1 : SONG_COUNT - 1;
                 list_dirty = 1;
             }
-            if (pressed & buttonA) high ^= 1;
+            if (pressed & buttonA) {
+                high = high == 2 ? 0 : high + 1;
+                last_p = 0;
+            }
             if (pressed & buttonStart) {
+                classic ^= 1;
+                reset_buzz();
+            }
+            if (pressed & buttonB) {
                 paused ^= 1;
                 if (paused) {
                     sound_all_off();
@@ -304,7 +450,7 @@ int main(void)
                 line = 104;
                 continue;
             }
-            if (pressed & buttonA) {
+            if (pressed & (buttonA | buttonStart)) {
                 show_mode();
             }
         }

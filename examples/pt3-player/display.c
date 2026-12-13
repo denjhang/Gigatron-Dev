@@ -9,7 +9,7 @@ extern void pt_title(unsigned dst, byte *last, const byte *next);
 extern const byte small_font[], stretch[], shades_a[], shades_b[], shades_c[];
 extern const char *titles[], *credits[], *lengths[];
 extern const byte *songs[];
-extern byte song_index, cursor, paused, high, ready;
+extern byte song_index, cursor, paused, high, ready, classic;
 extern int poll_song(void);
 #define AT(x,y) makew(videoTable[0] + (y), (x))
 #define BOX(x,y,w,h,c) pt_box(AT(x,y), c, makew(h,w))
@@ -86,9 +86,11 @@ static void number(int x, int y, int colors, int value)
 
 void show_mode(void)
 {
-    static byte old_pause = 255, old_high = 255;
+    static byte old_pause = 255, old_high = 255, old_classic = 255;
     if (old_pause != paused) TYPE(5,81,GOLD,PANEL,paused ? "HOLD" : "PLAY",4);
-    if (old_high != high) TYPE(62,81,WHITE,PANEL,high ? "2" : "1",1);
+    if (old_high != high) TYPE(50,81,WHITE,PANEL,high == 2 ? "AUTO" : high ? "2X  " : "1X  ",4);
+    if (old_classic != classic) TYPE(27,81,CYAN,PANEL,classic ? "SAW" : "WT ",3);
+    old_classic = classic;
     old_pause = paused;
     old_high = high;
 }
@@ -207,9 +209,9 @@ static void backdrop(void)
         }
     }
     BOX(0,80,160,8,PANEL);
-    TYPE(34,81,WHITE,PANEL,"A:BUZZ  X",9);
+    TYPE(42,81,WHITE,PANEL,"A:",2);
     TYPE(82,81,SKY,PANEL,"UP/DN LIST",10);
-    TYPE(132,81,CYAN,PANEL,"B:GO",4);
+    TYPE(125,81,CYAN,PANEL,"B:GO/II",7);
     cache_list();
     selected = playing = 255;
     for (y = 0; y < 4 && y < total; y++)

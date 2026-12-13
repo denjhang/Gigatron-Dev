@@ -150,7 +150,8 @@ def psg_reference(data, skip, high):
 
 def check(job):
     file, index, module, mode = job
-    command = ['node', 'tests/pt3-replay.mjs', '--gt1', str(file), '--song', str(index), '--loop', '--summary']
+    # The legacy digest describes a single saw oscillator at the high setting.
+    command = ['node', 'tests/pt3-replay.mjs', '--gt1', str(file), '--song', str(index), '--classic', '--high', '--loop', '--summary']
     if mode is not None:
         command.extend(['--mode', str(mode)])
     run = subprocess.run(command, cwd=ROOT, text=True, stdout=subprocess.PIPE)

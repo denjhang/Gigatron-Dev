@@ -96,11 +96,32 @@ def scope():
         label('.compare_time')
         SUBW(R10);BGT('.stop')
         label('.draw')
+        LDWI('wt_left');PEEK();BEQ('.piano');XORI(72);BEQ('.piano')
+        CALLI('wt_slice');BRA('.more')
+        label('.piano')
         CALLI('pt_lane');INC(R8);LD(R8);XORI(3);BNE('.more');MOVQB(0,R8)
         label('.more')
         DBNE(R22+1,'.budget')
         label('.stop')
         LDW(R8);POP();RET()
+
+    def wt_slice():
+        # Eight adjacent samples. The gate is constant within each slice.
+        nohop();label('wt_slice')
+        LDWI('wt_left');PEEK();SUBI(8);STW(R10);LDWI('wt_left');POKEA(R10)
+        LDW(R10);LSLW(2);ADDWI(0x701);STW(R11)
+        LDWI('wt_mask');PEEK();BEQ('.on');ANDW(R10);BNE('.on')
+        for i in range(8):
+            LDI(0);POKE(R11);ADDSV(4,R11)
+        RET()
+        label('.on')
+        LDWI('wt_curve');DEEKA(R12);LDWI('wt_stride');PEEK();STW(R13)
+        LDW(R10);MULW(R13);ANDI(63);STW(R14)
+        MOVQB(8,R15)
+        label('.copy')
+        LDW(R14);ADDW(R12);PEEK();POKE(R11);ADDSV(4,R11)
+        LDW(R14);ADDW(R13);ANDI(63);STW(R14);DBNE(R15,'.copy')
+        RET()
 
     def lane():
         # R8 = lane; keep R9/R22 free for the deadline loop. Read the
@@ -127,9 +148,12 @@ def scope():
         SUBI(28);_BGE('.top')
         LD(R12);ADDW(R12);_SHRIU(4);ADDWI('pitch_mid');_BRA('.position')
         label('.top')
-        LD(R12);ADDW(R12);_SHRIU(7);ADDWI('pitch_hi')
+        LD(R12);ADDW(R12);_SHRIU(7);ADDWI('pitch_mid');PEEK();ADDI(36)
+        STW(R15);SUBI(84);_BLE('.unfold');ADDI(72);_BRA('.xy')
+        label('.unfold')
+        LDW(R15);_BRA('.xy')
         label('.position')
-        PEEK();LSLW();LDXW(vAC,'key_xy');STW(R15)
+        PEEK();label('.xy');LSLW();LDXW(vAC,'key_xy');STW(R15)
         label('.gain')
         LD(R11);ST(R16);LD(R15+1);ANDI(64);ADDW(R11);ADDW(R21);PEEKA(R16+1)
         LDW(R10);DOKEA(R12);ADDI(2);DOKEA(R15);ADDI(2);DOKEA(R16)
@@ -172,9 +196,9 @@ def scope():
         label('.done')
         tryhop(2);POP();RET()
 
-    code = [('IMPORT', name) for name in ('pitch_lo', 'pitch_mid', 'pitch_hi',
-            'key_xy', 'lanes')]
-    for name, fn in [('pt_title', title), ('pt_box',box),('pt_column',column),('pt_strip',strip),('pt_spare',spare),('pt_refresh',refresh),('pt_lane',lane)]:
+    code = [('IMPORT', name) for name in ('pitch_lo', 'pitch_mid',
+            'key_xy', 'lanes', 'wt_left', 'wt_mask', 'wt_stride', 'wt_curve')]
+    for name, fn in [('pt_title', title), ('pt_box',box),('pt_column',column),('pt_strip',strip),('pt_spare',spare),('pt_refresh',refresh),('pt_lane',lane),('wt_slice',wt_slice)]:
         code.extend([('EXPORT',name), ('CODE',name,fn), ('PLACE',name,0x0200,0x7fff)])
     module(name='video.s', code=code)
 

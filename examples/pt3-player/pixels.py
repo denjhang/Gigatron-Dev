@@ -39,7 +39,10 @@ def emit(array):
     # 1, 8 and 64 step buckets. Keep the whole low register exact.
     array('pitch_lo', [note(i) for i in range(512)], 'byte')
     array('pitch_mid', [note(i + 4) for i in range(0, 4096, 8)], 'byte')
-    array('pitch_hi', [note(i + 32) for i in range(0, 32768, 64)], 'byte')
+    # The high bucket has the same mantissa, three octaves higher.
+    for i in range(64, 512):
+        k = note(i * 8 + 4) + 36
+        assert note(i * 64 + 32) == (k - 12 if k > 84 else k)
     # High byte: narrow white stem, full white (C/F), or black palette offset.
     pitch_x = (0, 2, 3, 5, 6, 9, 11, 12, 14, 15, 17, 18)
     shape = (1, 64, 0, 64, 0, 1, 64, 0, 64, 0, 64, 0)

@@ -102,10 +102,26 @@ def emit(work, files):
                 print(','.join(map(str, values[i:i+32])) + ',', file=out)
             print('};', file=out)
         runpy.run_path(str(Path(__file__).with_name('pixels.py')))['emit'](array)
+        levels = [0, 1, 1, 2, 3, 4, 5, 9, 10, 16, 22, 28, 36, 45, 53, 63]
+        saw = [v for v in levels for _ in range(4)]
+        tri = saw[::2] + saw[::2][::-1]
+        array('ay_saw', saw, 'byte')
+        array('ay_triangle', tri, 'byte')
+        array('ay_down', tri[32:] + tri[:32], 'byte')
         array('asm_periods', reader['ASM'])
         array('real_periods', reader['REAL'])
         # Use exact divisors up to 1023, then four-period bins (< 0.2% error).
-        divs = list(range(1024)) + list(range(1026, 4096, 4))
+        divs = list(range(512))
+        # Above 511 the high bits of the linear step change only at three
+        # boundaries. Keep exactly the same quantisation as the old word LUT.
+        tail = list(range(512, 1024)) + list(range(1026, 4096, 4))
+        steps = [round(CLOCK * 32768 / (16 * 7812.5 * p)) for p in tail]
+        for p, k in zip(tail, steps):
+            assert k >> 8 == (p < 606) + (p < 909) + (p < 1820)
+        array('step_lo', [k & 255 for k in steps], 'byte')
+        # Gate displacement in 1/64 bin per tick per period of detuning.
+        array('slope', [min(255, round(16 * 4096 * CLOCK / (256 * 50 * (16*i+8)**2)))
+                        for i in range(256)], 'byte')
         # Short fragments can fill gaps between code pages on both maps.
         def lookup(name, values):
             chunks = []
