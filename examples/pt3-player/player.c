@@ -48,6 +48,7 @@ static void clear_lanes(void)
 byte ready, song_index, cursor, paused, high, loops, classic;
 unsigned buzz_period, buzz_word;
 byte env_noise, slow_gain, slow_sample, slow_half, slow_live;
+const byte *gate_load;
 byte retrigger, wt_left, wt_mask, wt_stride, restart_lane;
 const byte *wt_curve;
 
@@ -208,6 +209,7 @@ int pt_split(int step)
 
 static void reset_buzz(void)
 {
+    gate_load = 0;
     last_p = loaded = wt_left = restart_lane = slow_live = 0;
     retrigger = 1;
     scatter(classic ? ramp : ay_saw, 1, 0x703, 64);
@@ -258,6 +260,24 @@ static unsigned tune_buzz(unsigned key, unsigned t, byte reverse)
     drift = 0;
     unit = p << 4;
     n = 1;
+    /* A faster square can carry several cycles per saw. Pitch the
+       whole table from the tone so the upper partial follows portamento.
+       A negative packet key encodes the divisor for pt_output. */
+    if (!classic && high && (shape == 8 || shape == 12) && t >= 29 &&
+        t < 512 && unit >= 2*t + (t >> 1) && unit <= 8*t + (t >> 1)) {
+        n = 3;
+        while (n < 8 && unit > n*t + (t >> 1)) n++;
+        id = 96 + n;
+        if (loaded != id) {
+            loaded = id;
+            wt_left = wt_mask = edge = 0;
+            wt_stride = 1;
+            gate_load = wt_curve = fast_gate[n-3];
+        }
+        retrigger = 0;
+        cached_word = buzz_word = makew(1 ^ reverse, 64);
+        return cached_key = 0x8000 | (n*t);
+    }
     /* Derive the ratio from live chip periods. 0 denotes two gates per cycle. */
     if (t >= 64 && t < 4096) {
         if (t < unit - (unit >> 2)) {
@@ -457,6 +477,7 @@ static void begin(void)
     ready = 0;
     gate_tail = ticks = loops = paused = 0;
     for (;;) {
+        gate_load = 0;
         last_p = loaded = wt_left = restart_lane = slow_live = 0;
         preview[0] = noise_period = panel_age = 0;
         cursor = song_index = requested;

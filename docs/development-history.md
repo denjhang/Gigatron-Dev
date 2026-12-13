@@ -146,3 +146,23 @@ DEATHRIDE 默认改为三排键盘，汇编合并换键绘制。768 行显存检
 ## 2026-12-13 · PT3 补卷和兼容处理
 
 上一阶段音频代码已推送。回到 PT3，核对 1440 个源文件并新增 46 卷 63 项。新增条目通过前 120 帧模拟器画面和音乐检查，16 项采用兼容修复，仍需听感复核。详见[曲库记录](audio/ay-performance.md#pt3-曲库增量补齐--2026-12-13)。
+
+## 2026-12-13 · Oisee 2002 方波折频修复
+
+重建 oisee-2002-01.gt1，消除 B 路超带宽 T+N 产生的额外哨音。全曲 256 个目标拍验证通过，仅在混合噪声的普通高频方波路径生效。详见[开发记录](audio/ay-performance.md)。
+
+## 2026-12-13 Oisee 高音对拍
+
+对照本地 ZXTune VGM、分轨 WAV 与模拟器 OUTX，确认变音会换通道。生成开头、40.96 秒、62.4 秒三组试听文件，记录高音混叠线索到 docs/audio/ay-performance.md。本轮仅做诊断。
+
+## 2026-12-14 修复 Oisee B 路滑音
+
+按用户指定的 10–12 秒对拍，修复极快包络覆盖可听方波的问题，恢复超高音打击乐并限制到最高可用 AY 音。模拟器验证并生成 build/godzilla/B-10-12.wav。包络与噪声专项测试通过，详见 docs/audio/ay-performance.md。
+
+## 2026-12-14 Oisee 13–15 秒诊断
+
+确认 B 通道快速方波与较慢包络同时出现时丢失方波滑音，详见 docs/audio/ay-performance.md。未改播放器。
+
+## 2026-12-14 Oisee 多周期 WT 试听版
+
+仅替换 oisee-2002-01.gt1，整曲模拟器和 tests/ay-envelope.py 通过，试听文件位于 build/godzilla/WT-*.wav。性能记录见 docs/audio/ay-performance.md。等用户确认还原后再全量转换。

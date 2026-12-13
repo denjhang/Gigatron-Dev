@@ -196,6 +196,14 @@ def emit(work, files, *, archive=False):
         saw = [v for v in levels for _ in range(4)]
         tri = saw[::2] + saw[::2][::-1]
         array('ay_saw', saw, 'byte')
+        # One AY ramp gated by several square cycles. Integrate partial
+        # bins so non-power-of-two ratios keep an even duty cycle.
+        for n in range(3, 9):
+            gated = [round(v * sum(((i*16+j)*n) % 1024 >= 512
+                                   for j in range(16)) / 16) for i,v in enumerate(saw)]
+            array(f'fast_gate_{n}', gated, 'byte')
+        print('const byte *fast_gate[] = {fast_gate_3,fast_gate_4,fast_gate_5,'
+              'fast_gate_6,fast_gate_7,fast_gate_8};', file=out)
         array('ay_triangle', tri, 'byte')
         array('ay_down', tri[32:] + tri[:32], 'byte')
         primary = next((f for f,k in zip(files,kinds) if k == 'pt3'), files[0])
@@ -247,7 +255,8 @@ def emit(work, files, *, archive=False):
                 for off in range(0, min(len(values) - i, 48), 16):
                     chunks.append(f'{chunk}+{off}')
             print('const unsigned *' + name + '[] = {', ','.join(chunks), '};', file=out)
-        lookup('tone_keys', [key(CLOCK / (16 * max(p, 1))) for p in divs])
+        # Clamp percussion to the highest in-band AY note (period 29).
+        lookup('tone_keys', [key(CLOCK / (16 * max(p, 29))) for p in divs])
         lookup('buzz_keys', [key(CLOCK / (256 * max(p, 1))) for p in range(347)])
         array('noise_keys', [key(3600 / (1 + p / 6)) for p in range(32)])
         # R13 resets the envelope, not the AY square. In an N:1 WT

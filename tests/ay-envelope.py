@@ -69,6 +69,20 @@ def main():
         psg.extend([255,0,tone&255,1,tone>>8])
     # Hold the last detuning, exercising the cached assembly path too.
     psg.extend([255]*12)
+    # Fixed B tone and optional noise, straddling the AY period cutoff.
+    probes = [(10, True), (28, True), (29, True), (10, False)]
+    probe_start = len(expected)+len(checks)+96*len(cases)+24+len(range(1339,1604,12))+12
+    for period, mixed in probes:
+        psg.extend([255,2,period,3,0,6,0,7,45 if mixed else 61,8,0,9,15,10,0])
+    slide = [89,90,91,92,93,97,101,104]
+    for period in slide:
+        psg.extend([255,2,period,3,0,7,61,9,16,11,0,12,0,13,8])
+    # Cross the 6x/5x boundary during a saw slide, then test each slot.
+    gates = [(35,89,8),(33,90,8),(33,91,8),(33,92,8),(33,93,8),
+             (35,97,8),(33,98,8),(33,101,8),(33,102,8)]
+    gates += [(4*n,64,12) for n in range(3,9)]
+    for env,period,shape in gates:
+        psg.extend([255,2,period,3,0,11,env,12,0,13,shape,255])
     psg.append(253)
     with tempfile.TemporaryDirectory(dir=ROOT/'build') as folder:
         work = Path(folder)
@@ -98,6 +112,24 @@ def main():
                 assert channels[i][0] == value, (ref,i,channels)
         for value, channels in zip(checks, actual[len(expected):]):
             assert channels[3][0] == value, (value,channels)
+        peak = pack['key'](pack['CLOCK'] / (16*29))
+        for i,(period,mixed) in enumerate(probes):
+            channels = actual[probe_start+i]
+            pulse = channels[1]
+            assert pulse[0] < 127 and pulse[2:] == [peak&127,peak>>8], channels
+            assert channels[3][0] == (noise(58) if mixed else 127), channels
+        for i,period in enumerate(slide):
+            pulse = actual[probe_start+len(probes)+i][1]
+            k = pack['key'](pack['CLOCK'] / (16*period))
+            assert pulse[0] < 127 and pulse[2:] == [k&127,k>>8], (period,pulse)
+        start = probe_start + len(probes) + len(slide)
+        for i,(env,period,shape) in enumerate(gates):
+            n = round(16*env/period)
+            k = pack['key'](pack['CLOCK'] / (16*period*n))
+            for tick in (start+2*i, start+2*i+1):
+                pulse = actual[tick][1]
+                assert pulse == [64,253 if shape==8 else 1,k&127,k>>8], (tick,pulse)
+        print('Percussion ceiling, fast-envelope slide and 3-8 gates OK')
         edges = json.loads((work/'edges.json').read_text())
         for i, (period, tone) in enumerate(cases):
             start = len(expected)+len(checks)+96*i

@@ -371,8 +371,16 @@ def scope():
         label('.snapshot')
         LDW(R19);STXW(R18,2);ADDSV(4,R18)
         LDW(R8);_BEQ('.slow')
+        # Very fast envelopes act as a gain on the changing square.
+        # Keep the tone when it is inside the GT passband.
+        LDWI('buzz_period');DEEK();SUBI(3);_BGE('.carrier')
+        LD(R13);SUBI(1);_BNE('.carrier')
+        LDW(R15);SUBI(29);_BLT('.carrier')
+        MOVQB(38,R13+1);_BRA('.pulse')
+        label('.carrier')
         LDW(R12);_BNE('.used')
-        MOVQW(1,R12);LDWI('buzz_word');DEEK();DOKE(R10);LDW(R8);_BRA('.key')
+        MOVQW(1,R12);LDWI('buzz_word');DEEK();DOKE(R10);LDW(R8);_BGE('.key')
+        ADDWI(-32768);STW(R15);_BRA('.divisor')
         label('.used')
         LDWI(0x037f);DOKE(R10);LDI(0);_BRA('.key')
         label('.slow')
@@ -381,6 +389,7 @@ def scope():
         label('.pulse')
         LD(R13+1);STW(R14);LDWI(0x027f);SUBW(R14);DOKE(R10)
         LDW(R14);_BEQ('.key')
+        label('.divisor')
         LD(R15+1);SUBI(2);_BLT('.lookup')
         # Linear steps above 511 fit in 10 bits. Recover the two high
         # bits from the period, then repack into the GT 7+8 format.
@@ -412,7 +421,13 @@ def scope():
         LDW(R20);_BEQ('.silent')
         LDWI('noise_period');DEEK();LSLW();LDXW(vAC,'noise_keys')
         label('.silent')
-        STXW(R10,2);tryhop(2);POP();RET()
+        STXW(R10,2)
+        # Fill a free slot before waiting for the deadline.
+        LDWI('gate_load');DEEKA(R10);LDW(R10);_BEQ('.out')
+        for lane in range(3):
+            LDWI(0x1fb + 256*lane);PEEK();ANDI(3);XORI(1);_BEQ('.out')
+        CALLI('pt_burst')
+        label('.out');tryhop(2);POP();RET()
 
     def wait_tick():
         # R8 = deadline frame mod 256, R9 = twice the line within that frame.
@@ -506,10 +521,21 @@ def scope():
         LDW(R12);ADDW(R9);ANDI(63);STW(R12);DBNE(R11,'.fill')
         RET()
 
+    def burst():
+        nohop();label('pt_burst')
+        MOVIW(0x701,R11);MOVQB(8,R12)
+        label('.burst')
+        for i in range(8):
+            PEEKV(R10);POKE(R11);ADDSV(1,R10);ADDSV(4,R11)
+        DBNE(R12,'.burst')
+        LDWI('gate_load');DOKEI(0);RET()
+
     def commit():
-        # Reset only the selected WT lane on a hardware envelope trigger.
-        nohop()
-        label('pt_commit')
+        nohop();label('pt_commit')
+        # Only overwrite a live wave at the packet boundary.
+        LDWI('gate_load');DEEKA(R10);LDW(R10);BEQ('.ready')
+        PUSH();CALLI('pt_burst');POP()
+        label('.ready')
         LDWI('restart_lane');PEEK();BEQ('.keep');ST(R9+1);MOVQB(254,R9)
         # Only preserve carrier subcycles on an active composite WT.
         LDWI('buzz_word');ADDI(1);PEEK();XORI(1);BNE('.origin_zero')
@@ -534,13 +560,13 @@ def scope():
         'samples', 'ornaments', 'shape', 'fx', 'speed', 'env_base', 'env_slide', 'env_count',
         'attack', 'slow_phase', 'sync_interval', 'last_trigger', 'row_tick', 'pt_effects',
         'env_step', 'env_delay', 'high', 'buzz_keys', 'sync_keys', 'wt_origins', 'ticks', 'pt_slow',
-        'retrigger', 'buzz_word', 'buzz_period', 'classic', 'slow_live', 'slow_half', 'slow_sample', 'ay_saw', 'slow_gain', 'env_noise', 'restart_lane', 'wt_left', 'step_lo', 'noise_gain', 'voices', 'packet', 'slow_level', 'tone_keys', 'noise_keys')]
+        'gate_load', 'retrigger', 'buzz_word', 'buzz_period', 'classic', 'slow_live', 'slow_half', 'slow_sample', 'ay_saw', 'slow_gain', 'env_noise', 'restart_lane', 'wt_left', 'step_lo', 'noise_gain', 'voices', 'packet', 'slow_level', 'tone_keys', 'noise_keys')]
         + [('EXPORT','pt_gate'), ('CODE','pt_gate',gate), ('CODE','pt_run',run), ('EXPORT','scatter'), ('CODE','scatter',scatter), ('EXPORT', 'pt_buzz'), ('CODE', 'pt_buzz', buzz),
            ('EXPORT', 'pt_cell'), ('CODE', 'pt_cell', cell),
            ('EXPORT', 'pt_steps'), ('CODE', 'pt_steps', steps),
            ('EXPORT', 'pt_instrument'), ('CODE', 'pt_instrument', instrument),
            ('EXPORT', 'pt_output'), ('CODE', 'pt_output', output),
            ('EXPORT', 'pt_wait'), ('CODE', 'pt_wait', wait_tick),
-           ('EXPORT', 'pt_commit'), ('CODE', 'pt_commit', commit)])
+           ('CODE','pt_burst',burst), ('EXPORT', 'pt_commit'), ('CODE', 'pt_commit', commit)])
 
 scope()
