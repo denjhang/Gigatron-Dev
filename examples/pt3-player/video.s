@@ -64,7 +64,7 @@ def scope():
         MOVW(R8,R22);MOVQB(3,R22+1);MOVW(R10,R8)
         LDWI('wt_left');PEEK();BEQ('.reserve');XORI(72);BEQ('.reserve')
         # Allow up to eight audio slices. wt_slice caps any remaining
-        # graphics work to a single stage when it finishes the table.
+        # graphics work to two stages, each checked against the deadline.
         MOVQB(8,R22+1);LDW(R9);SUBI(80);BRA('.deadline')
         label('.reserve')
         LD(0x0a);XORI(10);BEQ('.dense')
@@ -101,7 +101,10 @@ def scope():
         # Grant the shorter slot only for preparation or an update
         # that reuses the header (saved R14 high byte at offset 9).
         SUBW(R10);BLE('.draw');SUBI(22);BGT('.stop')
-        LDWI('wt_left');PEEK();BNE('.stop')
+        # 72 waits for pt_commit before any samples can be copied.
+        # Grant the same short piano slot as an idle table in that state.
+        LDWI('wt_left');PEEK();BEQ('.idle');XORI(72);BNE('.stop')
+        label('.idle')
         LD(0x0a);XORI(10);BEQ('.stop')
         LDWI('draw_stage');PEEK();BEQ('.draw')
         LDWI('draw_regs');ADDI(9);PEEK();ANDI(2);BEQ('.stop')
@@ -128,8 +131,8 @@ def scope():
         label('.size')
         LDWI('wt_left');POKEA(R10)
         LDW(R10);BNE('.index')
-        # Return surplus time to one piano stage at the normal deadline.
-        MOVQB(2,R22+1);LDW(R9);SUBI(29);STW(R9)
+        # DBNE consumes one count on return. Leave room for prepare + render.
+        MOVQB(3,R22+1);LDW(R9);SUBI(29);STW(R9)
         LD(0x0a);XORI(10);BNE('.resume')
         LDW(R9);SUBI(27);STW(R9)
         label('.resume')

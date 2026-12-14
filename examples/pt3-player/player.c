@@ -538,6 +538,15 @@ int main(void)
     high = 2;
     sound_enable_all_channels();
     sound_reset(2);
+    /* Slot 0 only. AY noise gates are binary. Preserve the ROM shuffle. */
+    {
+        volatile byte *src = (volatile byte *)0x700;
+        byte n = 64;
+        do {
+            *src = *src < 32 ? 0 : 63;
+            src += 4;
+        } while (--n);
+    }
     SYS_SetMode(2);
     reset_buzz();
     begin();

@@ -98,6 +98,13 @@ let laneCalls = 0, pendingLanes = 0;
 // Current player splits preparation, painting and digits across raster slots.
 // Charge scheduler overhead up to the next slot or wait, including blanking.
 const stageAddr = values.visual && map.fragments.some(f => f.name === 'draw_stage') ? address('draw_stage') : 0;
+// pt_refresh starts with PUSH, MOVW(R8,R22). Read the GLCC register
+// operand only for this layout. Measure render starts, even on retained keys.
+const refreshPC = map.fragments.find(f => f.name === 'pt_refresh')?.start;
+const refreshEntry = refreshPC >= 0x8000 && map.fragments.some(f => f.name === '_map128ksetup')
+    ? refreshPC + 0x8000 : refreshPC;
+const visitGaps = [[], [], []], lastVisit = [null, null, null];
+const renderGaps = [[], [], []], lastRender = [null, null, null];
 const stageCosts = [[], [], []], paintLag = [];
 let stage = -1, stageStart = 0, preparedAt = null;
 
@@ -121,6 +128,15 @@ function scan(measure = false, partial = false) {
                 const stamp = frames * frameCycles + cycle;
                 if (stage >= 0) stageCosts[stage].push(stamp - stageStart);
                 stage = pc === laneEntry ? ram[stageAddr] : -1;
+                if ((stage === 0 || stage === 1) && refreshEntry && ram[refreshEntry] === 0x75 &&
+                    ram[refreshEntry+1] === 0xbb && ram[refreshEntry+2] - ram[refreshEntry+3] === 28) {
+                    const lane = ram[ram[refreshEntry+3]];
+                    assert(lane < 3, 'Invalid render channel');
+                    const gaps = stage ? renderGaps : visitGaps;
+                    const last = stage ? lastRender : lastVisit;
+                    if (last[lane] !== null) gaps[lane].push(stamp - last[lane]);
+                    last[lane] = stamp;
+                }
                 if (stage === 0) preparedAt = stamp;
                 if (stage === 1 && preparedAt !== null) paintLag.push(stamp - preparedAt);
                 if (stage >= stageCosts.length) stage = -1; // synchronous clear during pause
@@ -670,7 +686,7 @@ if (trace) writeFileSync(values.trace, JSON.stringify(trace));
 if (values.summary) console.log(JSON.stringify({song, mode, scheme, high: ram[high], initialTicks, count, frames, audioFrames,
     buzzTicks, tableTicks, gateTicks, gateChanges, gapMs, decodeMs, late, maxGapMs: maxGap * 1000 / cpu.hz,
     ...(stageAddr && {visual: {restartCount,nonzeroOrigin,rawMissed,rawLongest,rawMax,rawTicks,rawLate,rawFullFrames,dimN, dimP, gateHits, visibleHits, noiseSamples, noiseMiss, noiseFalse, noiseShort, noiseShortMiss, changes: meter.changes, stageCalls: stageCosts.map(a => a.length),
-        stageMs: stageCosts.map(timings), paintLagMs: timings(paintLag)}}),
+        visitGaps: visitGaps.map(g => ({count:g.length,...timings(g)})), renderGaps: renderGaps.map(g => ({count:g.length,...timings(g)})), stageMs: stageCosts.map(timings), paintLagMs: timings(paintLag)}}),
     pitchHash: pitches.digest('hex'), registerHash: registers.digest('hex')}));
 assert(count || frames < 3, 'No music ticks');
 if (values.loop) assert(looped, `No loop within ${budget} frames; increase --frames`);

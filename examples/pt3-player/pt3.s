@@ -391,6 +391,12 @@ def scope():
         LD(R17+1);ANDI(16);_BEQ('.tone')
         MOVQB(0,R16);LD(R19);LSLW();ST(R19)
         label('.tone')
+        # Fixed-volume T+N: preserve the displayed level but halve the
+        # periodic component to approximate the duty of the AY noise gate.
+        LD(R17+1);ANDI(144);_BNE('.snare_plain')
+        LD(R19);_BNE('.snare_plain')
+        LD(R16);ADDI(1);_SHRIU(1);ST(R16)
+        label('.snare_plain')
         LD(R16);ST(R19+1);LDW(R19);STXW(R8,34)
         LDW(R14);STXW(R8,12);tryhop(2);POP();RET()
 
@@ -413,13 +419,17 @@ def scope():
         label('.env_noise')
         # The same noise source reaches each enabled DAC. Sum levels
         # before compressing the top of the range into one GT oscillator.
+        # Skip the envelope add when no noise lane uses it. Keep the
+        # clamped result in R20 through the three voice conversions.
         LDWI('env_noise');PEEK();_BEQ('.no_env_noise');MULW(R14)
-        label('.no_env_noise');STW(R14)
-        LDWI('noise_gain');PEEK();ADDW(R14);STW(R14);SUBI(32);_BLE('.noise_ready')
-        _SHRIU(2);ADDI(32);STW(R14);SUBI(63);_BLE('.noise_ready')
-        MOVQW(63,R14)
+        STW(R14);LDWI('noise_gain');PEEK();ADDW(R14);_BRA('.sum_gain')
+        label('.no_env_noise')
+        LDWI('noise_gain');PEEK()
+        label('.sum_gain')
+        STW(R20);SUBI(32);_BLE('.noise_ready')
+        _SHRIU(2);ADDI(32);STW(R20);SUBI(63);_BLE('.noise_ready')
+        MOVQW(63,R20)
         label('.noise_ready')
-        MOVW(R14,R20)
         label('.voices')
         LDWI('noise_period');PEEKA(R18);LDWI('shape');PEEKA(R18+1)
         LDWI(v('preview')+2);DOKEA(R18);ADDI(2);STW(R18)
