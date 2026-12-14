@@ -191,7 +191,50 @@ def scope():
         label('.pure')
         LDI(0)
         label('.check_tone')
-        STW(R11);LDWI('last_t');DEEK();SUBW(R11);_BNE('.retune')
+        STW(R11);LDWI('last_t');DEEK();SUBW(R11);_BEQ('.tone_hit')
+        # Small bass slides stay on the existing WT. Take the absolute
+        # value before dividing, matching C truncation toward zero.
+        ADDI(32);_BLT('.retune');SUBI(64);_BGT('.retune')
+        LD(R11+1);SUBI(4);_BLT('.retune')
+        LDWI('anchor');DEEK();_BNE('.has_anchor')
+        # A detuned, ungated triangle stays on its current curve until
+        # the square enters the +/-24 count lock window. Only take the
+        # central 3/4..5/4 band, where the nearest ratio is one.
+        LDWI('shape');PEEK();ANDI(11);XORI(10);_BNE('.retune')
+        LDWI('wt_mask');PEEK();_BNE('.retune')
+        LDWI('buzz_period');DEEK();LSLW(2);STW(R12);LSLW(2);SUBW(R11)
+        _BGE('.distance');STW(R13);LDI(0);SUBW(R13)
+        label('.distance')
+        STW(R13);SUBW(R12);_BGT('.retune')
+        LDW(R13);SUBI(24);_BLE('.retune')
+        LDWI('last_t');DOKEA(R11);_BRA('.tone_hit')
+        label('.has_anchor')
+        STW(R12);SUBW(R11);STW(R13)
+        _BGE('.abs_slide');LDI(0);SUBW(R13)
+        label('.abs_slide')
+        STW(R14);SUBI(96);_BGT('.retune')
+        LDWI('wt_left');PEEK();_BEQ('.running_slide')
+        # While constructing a 1..3-cycle bass table, stay inside the
+        # original narrow lock. Pending keys use the unscaled slope.
+        LDW(R14);SUBI(24);_BGT('.retune')
+        LDW(R11);_SHRIU(4);ADDWI('slope');PEEK();MULW(R14);STW(R14)
+        SUBI(128);_BGT('.retune');_BRA('.slide_rate')
+        label('.running_slide')
+        LDW(R11);ADDW(R12);_SHRIU(6);ADDWI('slope');PEEK();MULW(R14);_SHRIU(2);STW(R14)
+        label('.slide_rate')
+        LDWI('high');PEEK();_BNE('.full_rate')
+        LDW(R14);_SHRIU(1);STW(R14)
+        label('.full_rate')
+        LDW(R14);ADDWI(-1280);_BGT('.retune')
+        LDWI('shape');PEEK();XORI(8);_BEQ('.reverse_slide')
+        LDW(R13);_BLE('.slide_ready');_BRA('.neg_slide')
+        label('.reverse_slide')
+        LDW(R13);_BGE('.slide_ready')
+        label('.neg_slide')
+        LDI(0);SUBW(R14);STW(R14)
+        label('.slide_ready')
+        LDWI('drift');DOKEA(R14);LDWI('last_t');DOKEA(R11)
+        label('.tone_hit')
         LDWI('slow_live');POKEQ(0);LDWI('wt_left');PEEK();_BNE('.pending')
         LDWI('cached_word');DEEKA(R11);LDWI('buzz_word');DOKEA(R11)
         LDWI('drift');DEEK();_BEQ('.cached')
@@ -262,6 +305,23 @@ def scope():
         label('.set_gate'+tag);ST(T2);LDWI(0x4fa);POKEA(T2)
         label('.skip_gate'+tag)
 
+    def frame():
+        # Decode the three voices as one transaction. All four GT
+        # oscillators still commit together on the next deadline.
+        nohop();label('pt_frame');PUSH()
+        LDWI('env_noise');POKEQ(0);LDWI('noise_gain');POKEQ(0)
+        LDWI('env_add');DOKEI(0)
+        for i in range(3):
+            MOVIW(v('voices')+38*i,R8);CALLI('pt_instrument')
+        for i in range(3):
+            LDWI(v('voices')+38*i+34);PEEK();BNE('.buzz')
+        LDWI('env_count');PEEK();BNE('.buzz')
+        LDWI('slow_live');PEEK();BEQ('.frame_out')
+        label('.buzz')
+        CALLI('pt_buzz')
+        label('.frame_out')
+        STW(R8);CALLI('pt_output');POP();RET()
+
     def instrument():
         # Voice *R8. Read byte pairs from aligned Voice fields, never from
         # arbitrary module addresses: DEEK wraps at $xxff on this ROM.
@@ -274,6 +334,7 @@ def scope():
         # Effect 05 (target 254): R12 retains this tick's state, even when
         # the countdown changes enabled for the next tick. Muted ticks count
         # too, but do not advance either instrument. A zero delay stays put.
+        LDWI('stc_cursor');PEEK();STW(R22);_BNE('.enabled')
         LDXW(R8,30);STW(R23);LD(R23);XORI(254);_BNE('.enabled')
         LDXW(R8,22);_BEQ('.enabled');SUBI(1);_BNE('.gate_count')
         LD(R12);XORI(1);ST(R20);LDW(R8);ADDI(8);POKEA(R20)
@@ -324,7 +385,7 @@ def scope():
         # From sample index 31 onwards the STC importer has appended
         # loop rows starting at loop-1. Apply that offset to the ornament.
         LD(R21);SUBI(31);_BLT('.normal_orn')
-        LDWI('stc_cursor');PEEK();_BEQ('.normal_orn')
+        LD(R22);_BEQ('.normal_orn')
         LD(R21);XORI(255);_BEQ('.plain')
         LDW(R10);ADDI(1);PEEK();XORI(32);_BNE('.normal_orn')
         LDW(R9);SUBI(1);PEEK();ADDW(R21);ANDI(31);ST(R21+1)
@@ -341,6 +402,15 @@ def scope():
         LD(R13)
         label('.note_period')
         LSLW();STW(R11);LDWI('periods');DEEK();ADDW(R11);DEEK();ADDW(R18);STW(R11)
+        # Imported STC has no PT3 portamento or gain slides. Its
+        # vibrato is already in R11 and noise lines hold absolute R6.
+        LD(R22);_BEQ('.pt_slide')
+        MOVIW(4095,R20);LDW(R11);ANDW(R20);STXW(R8,32)
+        LD(R17+1);ANDI(15);ADDI(240);ADDWI('volume_table');PEEKA(R16)
+        LD(R12+1);STW(R19);LD(R17);XORI(1);ANDW(R19);ST(R19)
+        LDSB(R17+1);_BLT('.gate')
+        LD(R17);_SHRIU(1);STW(R20);_BRA('.absolute_noise')
+        label('.pt_slide')
         LDXW(R8,18);ADDW(R11);MOVIW(4095,R20);ANDW(R20);STXW(R8,32)
 
         # Advance slide after emitting the current period. Portamento uses
@@ -414,6 +484,7 @@ def scope():
         LDW(R15);STXW(R8,26)
         label('.period')
         LDWI('noise_base');PEEK();ADDW(R15);ANDI(31);STW(R20)
+        label('.absolute_noise')
         LDWI('noise_period');DOKEA(R20)
         LD(R19);_BEQ('.fixed_noise')
         MOVIW('env_noise',R20);PEEKV(R20);ADDI(1);POKE(R20);_BRA('.gate')
@@ -785,7 +856,7 @@ def scope():
         RET()
 
     module(name='pt3.s', code=[('IMPORT', name) for name in (
-        'chop','pt_split','last_p','last_t','cached_word','cached_key','drift','fraction','resolve_buzz','edge', 'wt_mask', 'wt_curve', 'wt_stride', 'live', 'preview', 'periods', 'volume_table', 'env_add', 'noise_base', 'noise_period',
+        'chop','pt_split','anchor','slope','last_p','last_t','cached_word','cached_key','drift','fraction','resolve_buzz','edge', 'wt_mask', 'wt_curve', 'wt_stride', 'live', 'preview', 'periods', 'volume_table', 'env_add', 'noise_base', 'noise_period',
         'samples', 'ornaments', 'shape', 'fx', 'speed', 'env_base', 'env_slide', 'env_count',
         'attack', 'slow_phase', 'sync_interval', 'last_trigger', 'row_tick', 'pt_effects',
         'env_step', 'env_delay', 'high', 'buzz_keys', 'sync_keys', 'wt_origins', 'ticks', 'pt_slow',
@@ -793,7 +864,7 @@ def scope():
         + [('EXPORT','pt_gate'), ('CODE','pt_gate',gate), ('CODE','pt_run',run), ('EXPORT','scatter'), ('CODE','scatter',scatter), ('EXPORT', 'pt_buzz'), ('CODE', 'pt_buzz', buzz),
            ('EXPORT', 'pt_cell'), ('CODE', 'pt_cell', cell),
            ('EXPORT', 'pt_steps'), ('CODE', 'pt_steps', steps),
-           ('EXPORT', 'pt_instrument'), ('CODE', 'pt_instrument', instrument),
+           ('EXPORT','pt_frame'), ('CODE','pt_frame',frame), ('EXPORT', 'pt_instrument'), ('CODE', 'pt_instrument', instrument),
            ('EXPORT', 'pt_output'), ('CODE', 'pt_output', output),
            ('EXPORT', 'pt_wait'), ('CODE', 'pt_wait', wait_tick),
            ('CODE','pt_bass4',bass4), ('CODE','pt_duofill',duofill), ('CODE','pt_burst',burst), ('EXPORT', 'pt_commit'), ('CODE', 'pt_commit', commit)])

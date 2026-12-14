@@ -305,3 +305,6 @@ pb2-half-vol7 仅在临时副本中将平衡版压缩后的第四路增益改成
 ### 2026-12-14 双八度包络修复
 
 Cherry Tobacco 在 WT 全速模式实现四倍方波配对、共享相位和缓存。全曲 GT1 与第 34 号位置起播版已通过本地 HTTP 校验，帧截图目检，未覆盖曲库。包络专项通过。性能、限制及音频测量见 audio/ay-performance.md。
+### 2026-12-14 提交后双曲压力优化
+
+先提交并核对远端 feature/tide-harbor 为 3553425，再优化三路调度、STC 音色、低音微滑音、琴键映射和波表填充。基线与候选均跑完两首，数据见 audio/ay-performance.md。tests/verify.py、ay-envelope.py、stc-cursor.py、catalog-plan.py 通过。另出 fast-hooyoza3.gt1、fast-fifteen.gt1 并核对本地 HTTP 内容，未覆盖正式库。本轮优化留在工作区。

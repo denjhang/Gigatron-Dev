@@ -224,7 +224,7 @@ unsigned pt_pair(unsigned lanes, unsigned period, unsigned cycles)
     return pair_key = buzz_keys[period >> 4][period & 15];
 }
 int drift, fraction;
-static unsigned anchor;
+unsigned anchor;
 extern int pt_gate(int offset);
 int gate_tail;
 
@@ -418,9 +418,9 @@ plain:
 }
 
 /* Decode ahead; commit all four voices together at the next music deadline. */
+extern void pt_frame(void);
 static void advance(void)
 {
-    unsigned buzz = 0;
 #ifdef HAS_PSG
     if (!song) { extra_tick(); return; }
 #endif
@@ -430,12 +430,7 @@ static void advance(void)
         pt_cell(voices + 2);
         countdown = speed;
     }
-    env_noise = noise_gain = env_add = 0;
-    pt_instrument(voices);
-    pt_instrument(voices + 1);
-    pt_instrument(voices + 2);
-    if (voices[0].buzz || voices[1].buzz || voices[2].buzz || env_count || slow_live) buzz = pt_buzz();
-    pt_output(buzz);
+    pt_frame();
     if (!--countdown) {
         row_tick = ticks + 1;
         next_row();

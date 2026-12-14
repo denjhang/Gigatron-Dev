@@ -25,8 +25,15 @@ def emit(array):
     array('stretch', [sum(3 << (2 * b) for b in range(4) if n & (1 << b)) for n in range(16)], 'byte')
 
     # Normalize AY divider to 128..255; octaves are adjusted in video.s.
-    array('ay_note', [round(69+12*log2(1773400/(16*(i+.5)*440)))-23
-                      for i in range(128,256)], 'byte')
+    # The upper half also serves normalized 16-bit divisors. Extend
+    # to 0..127 with identical octave offsets (AY period 0 means 1).
+    notes = [round(69+12*log2(1773400/(16*(i+.5)*440)))-23
+             for i in range(128,256)]
+    def short_note(divisor):
+        divisor = max(1, divisor)
+        shift = 8 - divisor.bit_length()
+        return notes[(divisor << shift)-128] + shift*12
+    array('ay_note', [short_note(i) for i in range(128)] + notes, 'byte')
     # A falling/rising ramp followed by silence, hold, reset or reflection.
     down = [128,64,32,16,8]
     up = down[::-1]

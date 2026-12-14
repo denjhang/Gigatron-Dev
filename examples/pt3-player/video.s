@@ -122,7 +122,7 @@ def scope():
     def wt_slice():
         # A closed 16-bin quadrant costs less than eight strided reads.
         # Merge aligned closed halves only. R15 counts zero-fill passes.
-        nohop();label('wt_slice')
+        label('wt_slice')
         LDWI('wt_left');PEEK();SUBI(8);STW(R10)
         MOVQB(0,R15)
         LDWI('wt_mask');PEEK();BEQ('.size');ANDW(R10);BNE('.size')
@@ -139,22 +139,29 @@ def scope():
         LDW(R10)
         label('.index')
         LSLW(2);ADDWI(0x701);STW(R11)
-        LD(R15);BEQ('.on')
-        label('.zeros')
+        LD(R15);_BEQ('.on')
+        tryhop(60);label('.zeros')
         for i in range(8):
             LDI(0);POKE(R11);ADDSV(4,R11)
         DBNE(R15,'.zeros');RET()
-        label('.on')
+        tryhop(100);label('.on')
         LDWI('wt_curve');DEEKA(R12);LDWI('wt_stride');PEEK();STW(R13)
-        # Unit stride never wraps inside an aligned eight-sample slice.
-        LD(R13);XORI(1);BNE('.strided')
-        LDW(R10);ADDW(R12);STW(R12);MOVQB(4,R15)
-        label('.linear')
-        for i in range(2):
-            PEEKV(R12);POKE(R11);ADDSV(1,R12);ADDSV(4,R11)
-        DBNE(R15,'.linear')
+        # At stride 1 or 2 an aligned eight-point slice cannot
+        # wrap. Resolve the start once, then advance a direct pointer.
+        LD(R13);XORI(1);_BNE('.twice')
+        LDW(R10);ADDW(R12);STW(R12)
+        for i in range(8):
+            PEEKV(R12);POKE(R11)
+            if i < 7: ADDSV(1,R12);ADDSV(4,R11)
         RET()
-        label('.strided')
+        tryhop(100);label('.twice')
+        LD(R13);XORI(2);_BNE('.strided')
+        LDW(R10);LSLW();ANDI(63);ADDW(R12);STW(R12)
+        for i in range(8):
+            PEEKV(R12);POKE(R11)
+            if i < 7: ADDSV(2,R12);ADDSV(4,R11)
+        RET()
+        tryhop(60);label('.strided')
         LDW(R10);MULW(R13);ANDI(63);STW(R14)
         MOVQB(4,R15)
         label('.copy')
@@ -167,10 +174,8 @@ def scope():
     def pitch():
         # R12 = AY period. R13 subtracts octaves for the envelope divider.
         nohop();label('pt_pitch')
-        LDW(R12);BNE('.nz');MOVQW(1,R12)
-        label('.nz')
         LD(R12+1);BNE('.wide')
-        LD(R12);ST(R12+1);MOVQB(0,R12);BRA('.norm')
+        LD(R12);BRA('.lookup_note')
         label('.wide')
         ADDSV(96,R13)
         label('.norm')
@@ -185,7 +190,8 @@ def scope():
         LDW(R12);BLT('.note');LSLW();STW(R12)
         ADDSV(-12,R13)
         label('.note')
-        LD(R12+1);SUBI(128);ADDWI('ay_note');PEEK();SUBW(R13)
+        LD(R12+1)
+        label('.lookup_note');ADDWI('ay_note');PEEK();SUBW(R13)
         label('.low')
         BGT('.high');ADDI(12);BRA('.low')
         label('.high')
