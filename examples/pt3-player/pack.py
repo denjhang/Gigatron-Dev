@@ -66,6 +66,8 @@ def pator(root):
 
 
 def albums(root, capacity):
+    # Reserve space for the player and both common-RAM display tables.
+    capacity = min(capacity, 40000)
     files = [f for f in reader['corpus'](root) if not dual_ay(f, f.read_bytes())]
     if not files:
         raise SystemExit('No PT3 files found; supply --library with the MmcM collection root')
@@ -267,14 +269,15 @@ def emit(work, files, *, archive=False):
         # Clamp percussion to the highest in-band AY note (period 29).
         lookup('tone_keys', [key(CLOCK / (16 * max(p, 29))) for p in divs])
         lookup('buzz_keys', [key(CLOCK / (256 * max(p, 1))) for p in range(347)])
-        # Packed GT steps indexed by AY R6, selected for low spectral peaks
-        # with the binary ROM noise table and a changing wavX mask.
-        array('noise_keys', [
-            31774, 32295, 31867, 32045, 15212, 32101, 31822, 25389,
-            22841, 20773, 19977, 5637, 8523, 16951, 6927, 620,
-            6755, 7282, 577, 7724, 518, 7022, 13178, 349,
-            7537, 7476, 6701, 5239, 308, 6657, 13134, 264,
-        ])
+        # Bound slot 0 to 80..833 Hz of table rotation. Avoid short
+        # repeating phase patterns (notably a third of the phase range).
+        noise_steps = [
+            3492, 3474, 3425, 3403, 3227, 3056, 3038, 3026,
+            2865, 2830, 2639, 2600, 2445, 2410, 2219, 2016,
+            1958, 1793, 1701, 1609, 1584, 1538, 1513, 1448,
+            1405, 1387, 407, 392, 378, 362, 350, 334,
+        ]
+        array('noise_keys', [(k & 127) | ((k >> 7) << 8) for k in noise_steps])
         # R13 resets the envelope, not the AY square. In an N:1 WT
         # choose the nearest envelope origin to the running carrier phase.
         array('wt_origins', [(((((2*i+1)*n+16)//32)*64+n-1)//n % 64)*4

@@ -25,10 +25,11 @@ def level(shape, step):
     return step % 32 if rising else 31-step%32
 
 
-def noise(gain):
-    # Production noise balance: linear up to 24, then a 4:1 slope.
-    # A full envelope (63) maps to gain 33, two such lanes to 49.
-    return 127 - (gain if gain <= 24 else min(63, 24+(gain-24)//4))
+def noise(gain, pure=False):
+    # Shared gain is compressed once, then the mixer restores the
+    # noise-only attack or rounds mixed noise up to half amplitude.
+    level = min(gain, 24 + max(0, gain-24)//4, 63)
+    return 127 - (min(63, level + level//2) if pure else (level+1)//2)
 
 
 def main():
@@ -58,7 +59,7 @@ def main():
                 if not tick:
                     psg.extend([7,63 ^ (((1<<gates)-1)<<3),8,vol,9,vol,10,vol,
                                 11,255,12,255,13,8])
-                checks.append(noise(level0*gates))
+                checks.append(noise(level0*gates, pure=vol != 16))
     # Four sustained detunes. Each runs over a full table, advancing
     # by both one and two bins. The 2:1 case has two mirrored gates.
     cases = [(20,321), (20,319), (40,322), (40,318)]

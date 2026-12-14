@@ -308,3 +308,11 @@ Cherry Tobacco 在 WT 全速模式实现四倍方波配对、共享相位和缓�
 ### 2026-12-14 提交后双曲压力优化
 
 先提交并核对远端 feature/tide-harbor 为 3553425，再优化三路调度、STC 音色、低音微滑音、琴键映射和波表填充。基线与候选均跑完两首，数据见 audio/ay-performance.md。tests/verify.py、ay-envelope.py、stc-cursor.py、catalog-plan.py 通过。另出 fast-hooyoza3.gt1、fast-fifteen.gt1 并核对本地 HTTP 内容，未覆盖正式库。本轮优化留在工作区。
+### 2026-12-15 性能版推送及噪音区间试听
+
+性能版 28f4caf 已通过 tests/verify.py 并核对远端。NQ 第七卷军鼓版只改频率表，双限方案用 pb2-sdband 独立试听，原版保留。频谱数据及限制见 audio/ay-performance.md。
+### 2026-12-15 单 AY 全库更新
+
+采用第七卷双限频率表和军鼓增益，修正切换显存时电平与周期查表的地址问题。重建 452 卷 1,922 首及 45 个预览，重新转换 66 首 STC。pt3-03 原第 7 首 Dizzy seasidev4 mod remmcmix 移至 pt3-04 第 4 首，给播放器留出内存。其余曲序保持不变。
+
+116 组短测及 18 组模拟器抽测通过。nq-2002-01 第 2 首回归测试在 360 帧推进 300 拍。通过 tests/verify.py、tests/ay-envelope.py，逐个校验 GT1 数据与内存布局，备份后覆盖本地文件，HTTP 读回 497 个文件的 SHA-256 全部一致。归档位于 build/single-20261215/Gigatron-PT3-Single-AY.zip。

@@ -64,7 +64,7 @@ unsigned last_trigger, row_tick;
 byte sync_interval, attack;
 unsigned slow_phase;
 int env_add, noise_period;
-byte stc_cursor, noise_base, noise_gain, slow_level;
+byte pure_n, stc_cursor, noise_base, noise_gain, slow_level;
 
 #include "voice.h"
 /* pt3.s uses even word offsets and paired byte loads. */

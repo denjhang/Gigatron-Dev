@@ -252,6 +252,10 @@ def compile_gt1(cc, work, name, overlay, sources, music=False, tracks=None):
     digest = hashlib.sha256(gt1.read_bytes()).hexdigest()
     layout = dict(sha256=digest, fragments=parse_fragments(report))
     if tracks is not None:
+        # These lookups run while bank 1 replaces the upper program bank.
+        for fragment in layout['fragments']:
+            if fragment['name'] in ('meter_height', 'decimal_pair') and fragment['end'] > 0x8000:
+                raise SystemExit(f"{name}: {fragment['name']} outside common RAM")
         layout['tracks'] = tracks
     sidecar = work / (filename + '.map.json')
     sidecar.write_text(json.dumps(layout, indent=2) + '\n', encoding='utf-8')

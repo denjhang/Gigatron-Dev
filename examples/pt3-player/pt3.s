@@ -309,7 +309,7 @@ def scope():
         # Decode the three voices as one transaction. All four GT
         # oscillators still commit together on the next deadline.
         nohop();label('pt_frame');PUSH()
-        LDWI('env_noise');POKEQ(0);LDWI('noise_gain');POKEQ(0)
+        LDWI('pure_n');POKEQ(0);LDWI('env_noise');POKEQ(0);LDWI('noise_gain');POKEQ(0)
         LDWI('env_add');DOKEI(0)
         for i in range(3):
             MOVIW(v('voices')+38*i,R8);CALLI('pt_instrument')
@@ -489,6 +489,9 @@ def scope():
         LD(R19);_BEQ('.fixed_noise')
         MOVIW('env_noise',R20);PEEKV(R20);ADDI(1);POKE(R20);_BRA('.gate')
         label('.fixed_noise')
+        LD(R17+1);ANDI(16);_BEQ('.sum_fixed')
+        LDWI('pure_n');POKEQ(1)
+        label('.sum_fixed')
         MOVIW('noise_gain',R20);PEEKV(R20);ADDW(R16);POKE(R20)
         label('.gate')
         # Mirror mixer bits before masking tone amplitude (T=16, N=128, E=4).
@@ -540,6 +543,14 @@ def scope():
         _SHRIU(2);ADDI(24);STW(R20);SUBI(63);_BLE('.noise_ready')
         MOVQW(63,R20)
         label('.noise_ready')
+        # Half gain for mixed noise. Keep the drum attack when a
+        # fixed-volume, noise-only voice shares the generator.
+        LDWI('pure_n');PEEK();_BEQ('.blended')
+        LDW(R20);_SHRIU(1);ADDW(R20);STW(R20);SUBI(63);_BLE('.direct')
+        MOVQW(63,R20);_BRA('.direct')
+        label('.blended')
+        LDW(R20);ADDI(1);_SHRIU(1);STW(R20)
+        label('.direct')
         label('.voices')
         LDWI('noise_period');PEEKA(R18);LDWI('shape');PEEKA(R18+1)
         LDWI(v('preview')+2);DOKEA(R18);ADDI(2);STW(R18)
@@ -860,7 +871,7 @@ def scope():
         'samples', 'ornaments', 'shape', 'fx', 'speed', 'env_base', 'env_slide', 'env_count',
         'attack', 'slow_phase', 'sync_interval', 'last_trigger', 'row_tick', 'pt_effects',
         'env_step', 'env_delay', 'high', 'buzz_keys', 'sync_keys', 'wt_origins', 'ticks', 'pt_slow',
-        'pair_signature','pair_anchor','pair_key','pt_pair','mirror_lanes','pair_lanes','pair_dirty','gate_load', 'retrigger', 'buzz_word', 'buzz_period', 'classic', 'slow_live', 'slow_half', 'slow_sample', 'ay_saw', 'slow_gain', 'env_noise', 'restart_lane', 'wt_left', 'step_lo', 'stc_cursor', 'noise_gain', 'voices', 'packet', 'slow_level', 'tone_keys', 'noise_keys')]
+        'pair_signature','pair_anchor','pair_key','pt_pair','mirror_lanes','pair_lanes','pair_dirty','gate_load', 'retrigger', 'buzz_word', 'buzz_period', 'classic', 'slow_live', 'slow_half', 'slow_sample', 'ay_saw', 'slow_gain', 'env_noise', 'restart_lane', 'wt_left', 'step_lo', 'stc_cursor', 'pure_n', 'noise_gain', 'voices', 'packet', 'slow_level', 'tone_keys', 'noise_keys')]
         + [('EXPORT','pt_gate'), ('CODE','pt_gate',gate), ('CODE','pt_run',run), ('EXPORT','scatter'), ('CODE','scatter',scatter), ('EXPORT', 'pt_buzz'), ('CODE', 'pt_buzz', buzz),
            ('EXPORT', 'pt_cell'), ('CODE', 'pt_cell', cell),
            ('EXPORT', 'pt_steps'), ('CODE', 'pt_steps', steps),

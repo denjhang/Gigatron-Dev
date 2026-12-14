@@ -289,7 +289,8 @@ void show_song(int count)
 }
 
 /* ceil(5 * gain / 32), indexed by six-bit gain. */
-const byte meter_height[] = {
+/* Read with the video bank selected. Keep the lookup in common RAM. */
+const byte meter_height[] __attribute__((place(0x0800,0x7fff))) = {
     0, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3,
     3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5,
     5, 6, 6, 6, 6, 6, 6, 7, 7, 7, 7, 7, 7, 8, 8, 8,
@@ -297,7 +298,7 @@ const byte meter_height[] = {
 };
 
 /* High byte: quotient. Low byte: units glyph offset on sprite row 110. */
-const unsigned decimal_pair[] = {
+const unsigned decimal_pair[] __attribute__((place(0x0800,0x7fff))) = {
     200, 204, 208, 212, 216, 220, 224, 228, 232, 236,
     456, 460, 464, 468, 472, 476, 480, 484, 488, 492,
     712, 716, 720, 724, 728, 732, 736, 740, 744, 748,

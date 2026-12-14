@@ -10,7 +10,7 @@ extern byte loops, shape, attack, slow_level, sync_interval, env_count, noise_ga
 extern unsigned slow_phase;
 extern int env_base, env_slide, env_add, noise_period;
 extern unsigned pt_buzz(void);
-extern byte retrigger, env_noise, slow_half, slow_live;
+extern byte pure_n, retrigger, env_noise, slow_half, slow_live;
 extern void pt_output(unsigned buzz);
 
 /* Even a reference offset can straddle $xxff, where DEEK wraps. */
@@ -82,7 +82,7 @@ void extra_tick(void)
     }
     remaining--;
     read_frame();
-    env_noise = noise_gain = 0;
+    pure_n = env_noise = noise_gain = 0;
     noise_period = regs[6] & 31;
     env_base = LE(regs + 11);
     mixer = regs[7];
@@ -102,7 +102,10 @@ void extra_tick(void)
         v->gates = (((~mixer & 9) << 4) | (v->buzz ? 4 : 0));
         if (!(mixer & 8)) {
             if (v->buzz) env_noise++;
-            else noise_gain += gain;
+            else {
+                if (mixer & 1) pure_n = 1;
+                noise_gain += gain;
+            }
         }
         v->gain = mixer & 1 ? 0 : gain;
         mixer >>= 1;
