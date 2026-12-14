@@ -65,7 +65,7 @@ def tracks(folder, artist, kind):
                 print('Unsupported module:', part, exc, file=sys.stderr)
                 continue
             bank = 2 if song.table == 3 else song.table
-            groups[song.version <= 4, bank, song.version==3 and bank==0].append(part)
+            groups[song.version <= 4, bank, song.version <= 3 and bank in (0, 2)].append(part)
     return plan_volumes(groups, logs)
 
 
@@ -116,7 +116,7 @@ def plan_volumes(groups, logs, sizes=None):
                     if len(vol)>=PACK['TRACK_LIMIT'] or native_count*2 <= len(vol)+1:
                         continue
                     header = vol[0].read_bytes()[:14]
-                    if k != '.pt2' and header.startswith(b'ProTracker') and header[13] in b'34':
+                    if k != '.pt2' and header.startswith(b'ProTracker') and header[13] in b'1234':
                         continue
                     kinds = {PACK['source_kind'](x) for x in vol}
                     if k=='.psg' and 'psg' in kinds:

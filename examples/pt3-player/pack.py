@@ -129,7 +129,7 @@ def by_year(root, scratch):
                     song = reader['validate'](part.read_bytes(), archive=True)
                 except ValueError as error:
                     raise ValueError(f'{folder.name}/{part.name}: {error}') from error
-                groups.setdefault((song.version <= 4, min(song.table, 2)), []).append(part)
+                groups.setdefault((song.version <= 4, 2 if song.table == 3 else song.table, song.version <= 3), []).append(part)
         for files in groups.values():
             volumes = []
             for path in sorted(files, key=lambda p: -p.stat().st_size):
@@ -166,11 +166,11 @@ def emit(work, files, *, archive=False):
         if sum(f.stat().st_size for f in files) > 42900 and all(f.suffix.lower() == '.pt3' for f in files):
             trim = 99
             versions = [f.read_bytes()[13] for f in files]
-            if len(set(versions)) == 1 and 51 <= min(versions) <= 56:
+            if len(set(versions)) == 1 and 49 <= min(versions) <= 56:
                 print('#define ALBUM_VERSION', min(versions)-48, file=out)
             else:
                 # Match init_module's fallback for Vortex Tracker headers.
-                values = [v - 48 if 51 <= v <= 56 else 6 for v in versions]
+                values = [v - 48 if 49 <= v <= 56 else 6 for v in versions]
                 print('const byte album_versions[] = {', ','.join(map(str, values)), '};', file=out)
                 print('#define ALBUM_VERSION album_versions[song_index]', file=out)
         print('#define PT_TRIM', trim, file=out)
@@ -213,8 +213,11 @@ def emit(work, files, *, archive=False):
         array('ay_down', tri[32:] + tri[:32], 'byte')
         primary = next((f for f,k in zip(files,kinds) if k == 'pt3'), files[0])
         header = primary.read_bytes()[:100] if archive else None
-        legacy = archive and header[13] in b'34' and header.startswith(b'ProTracker')
-        bank = {0:'OLD_PT' if header[13]==51 else 'NEW_PT', 1:'ST', 4:'NATURAL'}.get(header[99], 'ASM') if archive else 'ASM'
+        legacy = archive and header[13] in b'1234' and header.startswith(b'ProTracker')
+        bank = {0:'OLD_PT' if header[13] in b'123' else 'NEW_PT', 1:'ST', 4:'NATURAL'}.get(header[99], 'ASM') if archive else 'ASM'
+        old_tuning = legacy and header[13] in b'123'
+        if old_tuning and bank == 'ASM':
+            bank = 'OLD_ASM'
         imported = kinds[0] if len(set(kinds)) == 1 else ''
         if 'pt3' in kinds:
             for kind in ('pt2','stc'):
@@ -235,7 +238,7 @@ def emit(work, files, *, archive=False):
         array('asm_periods', periods)
         # Avoid carrying an unused 192-byte tuning bank in crowded volumes.
         if any(f.suffix.lower() != '.psg' and f.read_bytes()[99] == 3 for f in files):
-            array('real_periods', reader['REAL'])
+            array('real_periods', reader['OLD_REAL' if old_tuning else 'REAL'])
         else:
             print('#define real_periods asm_periods', file=out)
         # Use exact divisors up to 1023, then four-period bins (< 0.2% error).

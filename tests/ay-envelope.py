@@ -90,8 +90,9 @@ def main():
     # Lower/upper octave lanes in every order, changing the shared
     # envelope on entry, then leave for a plain ungated ramp.
     pairs = [(0,2,12), (2,0,10), (1,2,14), (2,1,8), (0,1,12), (1,0,12)]
-    for low,high,shape in pairs:
-        env = 24 if shape in (10,14) else 49
+    pairs = [(a,b,s,3) for a,b,s in pairs] + [(0,1,12,n) for n in range(1,9)]
+    for low,high,shape,n in pairs:
+        env = round(2366/(16*n*(2 if shape in (10,14) else 1)))
         regs = {7:56,8:0,9:0,10:0,11:env,12:0,13:shape}
         for lane,period in [(low,2366),(high,1183)]:
             regs[2*lane],regs[2*lane+1],regs[8+lane] = period&255,period>>8,16
@@ -122,7 +123,7 @@ def main():
                     sources+['sound.s'],tracks=['Shapes'])
         trace = work/'registers.json'
         subprocess.run(['node','tests/pt3-replay.mjs','--gt1',str(dest/'shapes.gt1'),
-                        '--gate-times',str(work/'times.json'),'--frames','3170','--visual','--edges',str(work/'edges.json'),'--trace',str(trace)],cwd=ROOT,check=True,
+                        '--gate-times',str(work/'times.json'),'--frames','3200','--visual','--edges',str(work/'edges.json'),'--trace',str(trace)],cwd=ROOT,check=True,
                        stdout=subprocess.DEVNULL)
         actual = json.loads(trace.read_text())
         assert len(actual) >= len(expected)+len(checks)
@@ -163,8 +164,9 @@ def main():
             direction = 1 if tone > 16*div else -1
             assert 5 <= (direction*phase[-1])%64 <= 16, phase
         start += 12*len(bass)
-        for i,(low,high,shape) in enumerate(pairs):
-            div = 144 if shape in (10,14) else 147
+        for i,(low,high,shape,n) in enumerate(pairs):
+            factor = n*(2 if shape in (10,14) else 1)
+            div = round(2366/(16*factor))*factor
             k = pack['key'](pack['CLOCK'] / (256*div))
             for j in range(start+3*i,start+3*i+3):
                 for lane,slot in [(low,1),(high,3)]:

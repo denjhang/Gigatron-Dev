@@ -69,7 +69,7 @@ byte noise_base, noise_gain, slow_level;
 /* pt3.s uses even word offsets and paired byte loads. */
 typedef char check_layout[sizeof(Voice) == 38 && offsetof(Voice, enabled) == 8 &&
     offsetof(Voice, offset) == 14 && offsetof(Voice, counter) == 29 &&
-    offsetof(Voice, period) == 32 && offsetof(Voice, buzz) == 34 ? 1 : -1];
+    offsetof(Voice, tone_wraps) == 31 && offsetof(Voice, period) == 32 && offsetof(Voice, buzz) == 34 ? 1 : -1];
 Voice voices[3];
 extern void pt_instrument(Voice *v);
 extern void pt_cell(Voice *v);
@@ -99,10 +99,9 @@ void pt_effects(Voice *v, int count, int old_note, int old_slide)
         op = fx[--count];
         d = *p++;
         if (op == 9) { speed = d; continue; }
-        /* Some modules reuse offsets with shorter instruments. Never read
-           beyond the selected object: take its loop point instead. */
-        if (op == 3) { v->sp = d < v->sample[1] ? d : v->sample[0]; continue; }
-        if (op == 4) { v->op = d < v->orn[1] ? d : v->orn[0]; continue; }
+        /* pt_voice handles past-end positions on the first active tick. */
+        if (op == 3) { v->sp = d; continue; }
+        if (op == 4) { v->op = d; continue; }
         if (op == 5) {
             /* Gate and pitch slide cancel one another. Reuse the idle slide
                fields: target 254, limit countdown, step low/on, high/off. */
@@ -125,7 +124,8 @@ void pt_effects(Voice *v, int count, int old_note, int old_slide)
             if (op == 1 && !d && version >= 7) v->counter = 1;
             v->target = 255;
             if (op == 2) {
-                v->target = v->note;
+                /* A D0 terminator leaves the Vortex target at note zero. */
+                v->target = v->stream[-1] == 0xd0 ? 0 : v->note;
                 v->limit = periods[v->target] - periods[old_note];
                 v->note = old_note;
                 if (version >= 6) v->sliding = old_slide;
@@ -197,19 +197,19 @@ unsigned last_p, last_t, cached_key, cached_word;
 unsigned pair_lanes, mirror_lanes;
 byte pair_dirty;
 
-/* Three envelope cycles span one bass square and two octave squares.
+/* One to eight envelope cycles span one bass square and two octave squares.
    Both oscillators use the same phase step. Only the gate masks differ. */
-unsigned pt_pair(unsigned lanes, unsigned period)
+unsigned pt_pair(unsigned lanes, unsigned period, unsigned cycles)
 {
     pair_lanes = lanes;
     if (retrigger) restart_lane = (byte)lanes;
     retrigger = slow_live = 0;
     last_p = 0;
     buzz_word = makew(shape == 8 ? 253 : 1,64);
-    if (loaded != 128 + shape || !pair_dirty) {
+    if (loaded != 128 + shape || !pair_dirty || wt_stride != cycles) {
         loaded = 128 + shape;
         wt_left = edge = 0;
-        wt_stride = 3;
+        wt_stride = cycles;
         wt_mask = 32;
         wt_curve = shape == 10 ? ay_down : shape == 14 ? ay_triangle : ay_saw;
         gate_load = wt_curve;
@@ -462,7 +462,7 @@ static void init_module(void)
 #ifdef ALBUM_VERSION
     version = ALBUM_VERSION;
 #else
-    version = song[13] >= '3' && song[13] <= '8' ? song[13] - '0' : 6;
+    version = song[13] >= '1' && song[13] <= '8' ? song[13] - '0' : 6;
 #endif
     speed = song[100 - PT_TRIM];
     position = countdown = 0;
@@ -615,7 +615,7 @@ int main(void)
         advance();
         /* Thin out short slides under load, but do not starve the readout. */
         if (panel_dirty) {
-            if (panel_age >= 3 || pt_spare(frame, line)) {
+            if (panel_age >= 4 || pt_spare(frame, line)) {
                 pt_panel();
                 panel_age = 0;
             } else panel_age++;

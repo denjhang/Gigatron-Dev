@@ -66,7 +66,7 @@ def scope():
         LDW(R9);SUBI(72);BRA('.deadline')
         label('.reserve')
         LD(0x0a);XORI(10);BEQ('.dense')
-        LDW(R9);SUBI(215);BRA('.deadline')
+        LDW(R9);SUBI(109);BRA('.deadline')
         label('.dense')
         LDW(R9);SUBI(136)
         label('.deadline')
@@ -98,7 +98,7 @@ def scope():
         label('.compare_time')
         # Grant the shorter slot only for preparation or an update
         # that reuses the header (saved R14 high byte at offset 9).
-        SUBW(R10);BLE('.draw');SUBI(50);BGT('.stop')
+        SUBW(R10);BLE('.draw');SUBI(22);BGT('.stop')
         LDWI('wt_left');PEEK();BNE('.stop')
         LD(0x0a);XORI(10);BEQ('.stop')
         LDWI('draw_stage');PEEK();BEQ('.draw')
@@ -409,10 +409,21 @@ def scope():
         label('.bar')
         # R12 holds the prior gain. The lane cache now stores E/T ink at +2.
         LD(R19+1);SUBW(R12);_BEQ('.painted')
-        MOVQB(1,T2);LD(R20+1);ST(T2+1);MOVQW(0x20,T3);LDWI(0x0a03);FILL()
-        LD(R19+1);_BEQ('.painted');LSLW(2);STW(R11);LD(R19+1);ADDW(R11);ADDI(31);_SHRIU(5);STW(R11)
-        MOVQB(1,T2);LD(R20+1);ADDI(10);SUBW(R11);ST(T2+1);LD(R21);STW(T3)
-        LD(R11);ST(T0+1);MOVQB(3,T0);LDW(T0);FILL()
+        # Update only the changed rows of the ten-pixel meter.
+        for gain,dest in [(R12,R12),(R19+1,R11)]:
+            if gain==R12:
+                LD(gain);LSLW(2);ADDW(R12)
+            else:
+                # Use the gain byte alone, not the packed flags.
+                LD(gain);STW(R11);LSLW(2);ADDW(R11)
+            ADDI(31);_SHRIU(5);STW(dest)
+        LDW(R11);SUBW(R12);_BEQ('.painted');_BLT('.shrink')
+        ST(T0+1);LD(R21);STW(T3);_BRA('.meter')
+        label('.shrink')
+        LDW(R12);SUBW(R11);ST(T0+1);MOVW(R12,R11);MOVQW(0x20,T3)
+        label('.meter')
+        MOVQB(1,T2);LD(R20+1);ADDI(10);SUBW(R11);ST(T2+1)
+        MOVQB(3,T0);LDW(T0);FILL()
         label('.painted')
         leave()
         label('.finished')

@@ -14,7 +14,7 @@ import { FrameMeter, ROM_128K7S8, validMap } from '../emulator/runjs/resources/p
 
 const { values } = parseArgs({ options: {
     gt1: { type: 'string' }, frames: { type: 'string' }, song: { type: 'string' },
-    'gate-times': { type: 'string' }, edges: { type: 'string' }, buzz: { type: 'string' }, trace: { type: 'string' }, classic: { type: 'boolean' }, high: { type: 'boolean' }, low: { type: 'boolean' }, dump: { type: 'string' }, controls: { type: 'boolean' },
+    'gate-times': { type: 'string' }, edges: { type: 'string' }, buzz: { type: 'string' }, trace: { type: 'string' }, live: { type: 'string' }, classic: { type: 'boolean' }, high: { type: 'boolean' }, low: { type: 'boolean' }, dump: { type: 'string' }, controls: { type: 'boolean' },
     scroll: { type: 'boolean' }, rapid: { type: 'boolean' }, loop: { type: 'boolean' },
     visual: { type: 'boolean' }, summary: { type: 'boolean' }, mode: { type: 'string' },
 } });
@@ -433,6 +433,7 @@ const noiseOn = () => ram[0x2c] && (ram[0x21] & 3) === 3 && key(0x4fa) &&
     (ram[0x4fb] & 3) === 0 && ram[0x4fa] < 127;
 let frames = 0, count = 0, noiseTicks = 0, noiseFrames = 0, audioFrames = 0;
 const fastNoise = map.fragments.some(f => f.name === 'n_last');
+const packetBase = values.live ? address('live',16) : 0;
 const liveBase = tne && values.visual ? address('live',16) : 0;
 let checkedTick = 0, sampledTick = 0, noiseSamples = 0, noiseMiss = 0, noiseFalse = 0, noiseShort = 0, noiseShortMiss = 0;
 const pulses = [0,0,0], seen = [false,false,false];
@@ -522,7 +523,9 @@ function checkWave() {
 }
 const edges = values.edges ? [] : null;
 const trace = values.trace ? [] : null;
+const livePackets = values.live ? [] : null;
 function recordTick(cycle) {
+    if (livePackets) livePackets.push(Buffer.from(ram.subarray(packetBase, packetBase+16)));
     if (trace) trace.push([0x1fa,0x2fa,0x3fa,0x4fa].map(b => Array.from(ram.slice(b,b+4))));
     count++;
     let saw = false;
@@ -542,7 +545,7 @@ function recordTick(cycle) {
             checkWave();
         }
     }
-    if (pairDirty && ram[pairDirty] && ram[stride] === 3 && ram[mask] === 32) {
+    if (pairDirty && ram[pairDirty] && ram[mask] === 32) {
         const lanes = [0x1fa,0x2fa,0x3fa].filter(a => key(a) && (ram[a+1]&1));
         const bass = lanes.find(a => (ram[a+1]&3) === 1);
         const octave = lanes.find(a => (ram[a+1]&3) === 3);
@@ -550,7 +553,7 @@ function recordTick(cycle) {
             assert.equal(key(bass),key(octave),'Shared step at '+count);
             const src = ram[table] + 256*ram[table+1];
             for (let x=0;x<64;x++) {
-                const value = ram[src+(src>=32768?32768:0)+((3*x)&63)];
+                const value = ram[src+(src>=32768?32768:0)+((ram[stride]*x)&63)];
                 assert.equal(ram[0x703+4*x],x&16 ? value : 0,'Octave gate at '+count+' bin '+x);
             }
         }
@@ -653,6 +656,7 @@ console.log('Playback', {
 });
 if (gateTimes) writeFileSync(values['gate-times'], JSON.stringify(gateTimes));
 if (edges) writeFileSync(values.edges, JSON.stringify(edges));
+if (livePackets) writeFileSync(values.live, Buffer.concat(livePackets));
 if (trace) writeFileSync(values.trace, JSON.stringify(trace));
 if (values.summary) console.log(JSON.stringify({song, mode, scheme, high: ram[high], initialTicks, count, frames, audioFrames,
     buzzTicks, tableTicks, gateTicks, gateChanges, gapMs, decodeMs, late, maxGapMs: maxGap * 1000 / cpu.hz,

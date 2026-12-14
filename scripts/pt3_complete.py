@@ -28,14 +28,76 @@ def channels(b,t):
     return [(t,b)]
 
 
+def bounded_patterns(data, base, first):
+    """Materialize shared/overlapping columns up to the end of channel A."""
+    out = bytearray(data[:first])
+    offsets = {}
+    sizes = {1:3, 2:5, 3:1, 4:1, 5:2, 8:3, 9:1}
+    for pattern in sorted(set(data[201:base-1])):
+        limit = 256
+        for lane in range(3):
+            slot = base + 2*(pattern+lane)
+            pos = int.from_bytes(data[slot:slot+2], 'little')
+            if not first <= pos < len(data):
+                raise ValueError('invalid column start')
+            gap, row = 1, 0
+            col = bytearray()
+            while row < limit and (lane or data[pos]):
+                params = 0
+                while True:
+                    op = data[pos]
+                    pos += 1
+                    if op < 16 and op not in sizes:
+                        continue  # unused effects, including zero in B/C
+                    col.append(op)
+                    if 0x50 <= op < 0xb0 or op in (0xc0,0xd0):
+                        break
+                    if op < 16:
+                        params += sizes[op]
+                    if op == 0xb1:
+                        gap = data[pos] or 256
+                        col.append(data[pos])
+                        pos += 1
+                    if 0x11 <= op <= 0x1f or 0xb2 <= op <= 0xbf:
+                        col.extend(data[pos:pos+2])
+                        pos += 2
+                    if 0x10 <= op <= 0x1f or op >= 0xf0:
+                        value = data[pos]
+                        col.append(value if value < 64 and not value % 2 else 0)
+                        pos += 1
+                col.extend(data[pos:pos+params])
+                pos += params
+                row += gap
+            if not lane:
+                if not row or row > 256 or data[pos]:
+                    raise ValueError('unbounded A column')
+                limit = row
+            col = bytes(col)+b'\0'
+            if col not in offsets:
+                offsets[col] = len(out)
+                out.extend(col)
+            if len(out) > 0xc000:
+                raise ValueError('oversized pattern bank')
+            struct.pack_into('<H',out,slot,offsets[col])
+    return out
+
+
 def normalize(data):
     # Only used for the selected archive after ordinary validation fails.
     b=bytearray(data)
+    if not b.startswith((b'ProTracker 3.',b'Vortex Tracker II 1.0 module:')):
+        idx=b.find(b'ProTracker 3.')
+        if idx>=203: b=b[idx:]
     if len(b)<203:
         raise ValueError('truncated PT3 header')
     if not b.startswith((b'ProTracker 3.',b'Vortex Tracker II 1.0 module:')):
         b[:14]=b'ProTracker 3.6'
+        if b[98] in (0,4):
+            b[98] = 32
+        if b[99]>4:b[99]=0
     base=int.from_bytes(b[103:105],'little')
+    if base < 203 or base > len(b) or base != 202 + b[101]:
+        raise ValueError('invalid position count')
     first=base+6*(max(b[201:base-1])//3+1)
     end=len(b)
     empty_sample=b'\0\1\1\x90\0\0'
@@ -47,13 +109,23 @@ def normalize(data):
         if off<first or off+2>end:continue
         width=4 if i<32 else 1
         loop,size=b[off:off+2]
-        if not size and off+1026<=end and width==4:
-            size=255
-        if size and loop<=size:
-            body=bytes(b[off+2:min(end,off+2+size*width)])
-            bank[i]=bytes([min(loop,size-1),size])+body.ljust(size*width,b'\0')
+        if size:
+            count = min(size, (len(b)-off-2)//width)
+            body = bytes(b[off+2:off+2+count*width])
+            # Vortex initializes missing sample lines with all gates closed.
+            stub = empty_sample[2:] if width == 4 else empty_orn[2:]
+            # A truncated tail which loops into itself stays on a stub forever.
+            if width == 4 and count < 64 and count < size and loop >= count:
+                size, loop = count + 1, count
+            body += stub*(size-count)
+            if loop >= size and size < 255 and (width == 1 or size < 64):
+                loop, size, body = size, size+1, body+stub
+            bank[i] = bytes([min(loop,size-1),size])+body
             end=off
-    out=b[:end]
+    try:
+        out = bounded_patterns(b, base, first)
+    except IndexError as exc:
+        raise ValueError('truncated shared column') from exc
     for i in range(48):
         obj=bank.get(i,empty_sample if i<32 else empty_orn)
         struct.pack_into('<H',out,105+2*i,len(out))
@@ -95,7 +167,7 @@ def plan():
                     dest.mkdir(parents=True,exist_ok=True)
                     part=dest/(artist+'_-_'+label.replace(' ','_')+'.pt3')
                     part.write_bytes(data)
-                    groups[song.version<=4,song.table,song.version==3].append(part)
+                    groups[song.version<=4,song.table,song.version<=3].append(part)
                     item['status']='new'
                     item['input']=str(part.relative_to(c.CACHE))
             serial=701

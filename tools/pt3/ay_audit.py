@@ -29,7 +29,7 @@ def stream(path):
         player = reader['Player'](song)
         for _, row, speed, cells in song.rows():
             player.begin_row(row, cells)
-            write = any(c and c.envelope and c.envelope[0] for c in cells)
+            write = any(c and c.env_write for c in cells)
             for tick in range(speed):
                 player.tick()
                 yield player.shape, player.env_period, write and tick == 0, [

@@ -49,6 +49,28 @@ ST = (
     0x001D, 0x001C, 0x001A, 0x0019, 0x0017, 0x0016, 0x0015, 0x0013, 0x0012, 0x0011, 0x0010, 0x000F,
 )
 
+OLD_ASM = (
+    0x0d3e, 0x0c80, 0x0bcc, 0x0b22, 0x0a82, 0x09ec, 0x095c, 0x08d6, 0x0858, 0x07e0, 0x076e, 0x0704,
+    0x069f, 0x0640, 0x05e6, 0x0591, 0x0541, 0x04f6, 0x04ae, 0x046b, 0x042c, 0x03f0, 0x03b7, 0x0382,
+    0x034f, 0x0320, 0x02f3, 0x02c8, 0x02a1, 0x027b, 0x0257, 0x0236, 0x0216, 0x01f8, 0x01dc, 0x01c1,
+    0x01a8, 0x0190, 0x0179, 0x0164, 0x0150, 0x013d, 0x012c, 0x011b, 0x010b, 0x00fc, 0x00ee, 0x00e0,
+    0x00d4, 0x00c8, 0x00bd, 0x00b2, 0x00a8, 0x009f, 0x0096, 0x008d, 0x0085, 0x007e, 0x0077, 0x0070,
+    0x006a, 0x0064, 0x005e, 0x0059, 0x0054, 0x0050, 0x004b, 0x0047, 0x0043, 0x003f, 0x003c, 0x0038,
+    0x0035, 0x0032, 0x002f, 0x002d, 0x002a, 0x0028, 0x0026, 0x0024, 0x0022, 0x0020, 0x001e, 0x001d,
+    0x001b, 0x001a, 0x0019, 0x0018, 0x0015, 0x0014, 0x0013, 0x0012, 0x0011, 0x0010, 0x000f, 0x000e,
+)
+
+OLD_REAL = (
+    0x0cda, 0x0c22, 0x0b73, 0x0acf, 0x0a33, 0x09a1, 0x0917, 0x0894, 0x0819, 0x07a4, 0x0737, 0x06cf,
+    0x066d, 0x0611, 0x05ba, 0x0567, 0x051a, 0x04d0, 0x048b, 0x044a, 0x040c, 0x03d2, 0x039b, 0x0367,
+    0x0337, 0x0308, 0x02dd, 0x02b4, 0x028d, 0x0268, 0x0246, 0x0225, 0x0206, 0x01e9, 0x01ce, 0x01b4,
+    0x019b, 0x0184, 0x016e, 0x015a, 0x0146, 0x0134, 0x0123, 0x0113, 0x0103, 0x00f5, 0x00e7, 0x00da,
+    0x00ce, 0x00c2, 0x00b7, 0x00ad, 0x00a3, 0x009a, 0x0091, 0x0089, 0x0082, 0x007a, 0x0073, 0x006d,
+    0x0067, 0x0061, 0x005c, 0x0056, 0x0052, 0x004d, 0x0049, 0x0045, 0x0041, 0x003d, 0x003a, 0x0036,
+    0x0033, 0x0031, 0x002e, 0x002b, 0x0029, 0x0027, 0x0024, 0x0022, 0x0020, 0x001f, 0x001d, 0x001b,
+    0x001a, 0x0018, 0x0017, 0x0016, 0x0014, 0x0013, 0x0012, 0x0011, 0x0010, 0x000f, 0x000e, 0x000d,
+)
+
 # PT3 table 2 (ASM, v3.4+): periods in chromatic order, C through B.
 ASM = (
     3344, 3157, 2980, 2812, 2655, 2506, 2365, 2232, 2107, 1989, 1877, 1772,
@@ -83,6 +105,7 @@ class Cell:
     noise: int = None
     envelope: tuple = None  # shape, period; shape 0 disables only this channel
     effects: list = field(default_factory=list)
+    env_write: tuple = None  # R13 survives a later gate-off in this cell
 
 
 @dataclass
@@ -139,6 +162,7 @@ def _stream(data, start, end, samples, ornaments, archive=False):
                     cell.envelope = (0, 0)
                 else:
                     cell.envelope = (cmd - (0x10 if cmd < 0x20 else 0xb1), take(2, 'big'))
+                    cell.env_write = cell.envelope
                 if cmd >= 0xf0:
                     cell.ornament = cmd & 15
                 if not 0xb2 <= cmd <= 0xbf:
@@ -205,7 +229,7 @@ def validate(data: bytes, *, archive=False) -> Song:
     if data.startswith(b'Vortex Tracker II 1.0 module:'):
         version = 6
     else:
-        _check(data.startswith(b'ProTracker 3.') and data[13] in (b'345678' if archive else b'567'), 'unsupported PT3 version')
+        _check(data.startswith(b'ProTracker 3.') and data[13] in (b'12345678' if archive else b'567'), 'unsupported PT3 version')
         version = data[13] - 48
     mode, table, speed, count, loop, base = unpack_from('<5BH', data, 98)
     _check(mode == 32 and not data.endswith(b'02TS') and (table in (2, 3) or archive and table in (0, 1, 4)),
@@ -251,7 +275,8 @@ def validate(data: bytes, *, archive=False) -> Song:
     patterns = {}
     for n, triple in triples.items():
         a, b, c = (streams[p] for p in triple)
-        _check(len(a) == len(b) == len(c), f'inconsistent column lengths in pattern {n}')
+        # Only A terminates the pattern. B/C may share longer columns.
+        _check((archive and len(a) <= min(len(b),len(c))) or len(a) == len(b) == len(c), f'inconsistent column lengths in pattern {n}')
         patterns[n] = tuple(zip(a, b, c))
     song = Song(version, table, speed, loop, positions, patterns, samples, ornaments)
     # A sample change on a hold does NOT rewind the sample. Walk the same
@@ -263,7 +288,7 @@ def validate(data: bytes, *, archive=False) -> Song:
             if voice.active or voice.gate_count:
                 _check(voice.sample in samples, 'note without a sample')
                 back, lines = samples[voice.sample]
-                _check(voice.sample_pos < len(lines), 'sample switch past end')
+                # A past-end offset emits one default line, then loops.
                 steps = voice.gated_ticks(ticks)
                 voice.sample_pos = _advance(voice.sample_pos, back, len(lines), steps)
                 back, offsets = ornaments[voice.ornament]
@@ -272,6 +297,8 @@ def validate(data: bytes, *, archive=False) -> Song:
 
 
 def _advance(index, loop, size, steps=1):
+    if index >= size and steps:
+        index, steps = loop, steps - 1
     index += steps
     return index if index < size else loop + (index - size) % (size - loop)
 
@@ -353,8 +380,8 @@ class Voice:
         if cell.envelope is not None:
             self.orn_pos = 0
             self.envelope = bool(cell.envelope[0])
-            if self.envelope:
-                player.shape, player.env_base = cell.envelope
+            if cell.env_write or self.envelope:
+                player.shape, player.env_base = cell.env_write or cell.envelope
                 player.env_slide = Slide()
         for fx, delay, step in cell.effects:
             if fx == 1:
@@ -366,17 +393,17 @@ class Voice:
             elif fx == 2:
                 _check(self.active or (None in player.song.samples and cell.note is None), 'portamento without an active note')
                 self.gate_count = 0
-                self.target = self.note if cell.note is None else cell.note
+                self.target = 0 if cell.note is None else cell.note
                 if player.song.version >= 6:
                     self.slide.value = prev
                 self.slide.set(delay, -abs(step) if self.note < self.target else abs(step))
             elif fx == 3:
                 _check(self.sample in player.song.samples, 'offset without a sample')
                 loop, lines = player.song.samples[self.sample]
-                self.sample_pos = delay if delay < len(lines) else loop
+                self.sample_pos = min(delay, len(lines))
             elif fx == 4:
                 loop, offsets = player.song.ornaments[self.ornament]
-                self.orn_pos = delay if delay < len(offsets) else loop
+                self.orn_pos = min(delay, len(offsets))
             elif fx == 5:
                 self.slide = Slide()
                 self.target = None
@@ -406,8 +433,8 @@ class Voice:
             return 0
         loop, lines = player.song.samples[self.sample]
         back, offsets = player.song.ornaments[self.ornament]
-        flags, mix, offset = lines[self.sample_pos]
-        note = max(0, min(95, self.note + offsets[self.orn_pos]))
+        flags, mix, offset = lines[self.sample_pos & 63] if self.sample_pos < len(lines) else (1, 0x90, 0)
+        note = max(0, min(95, self.note + (offsets[self.orn_pos] if self.orn_pos < len(offsets) else 0)))
         offset += self.tone_add
         if mix & 64:
             self.tone_add = offset
@@ -452,7 +479,8 @@ class Player:
 
     def __init__(self, song):
         self.song = song
-        self.periods = (OLD_PT if song.version<=3 else NEW_PT, ST, ASM, REAL, NATURAL)[song.table]
+        self.periods = ((OLD_PT, ST, OLD_ASM, OLD_REAL, NATURAL) if song.version <= 3 else
+                        (NEW_PT, ST, ASM, REAL, NATURAL))[song.table]
         self.voices = [Voice() for _ in range(3)]
         self.noise_base = self.noise_period = 0
         self.env_base = self.env_period = self.shape = 0
