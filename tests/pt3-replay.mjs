@@ -457,7 +457,7 @@ const noiseOn = () => ram[0x2c] && (ram[0x21] & 3) === 3 && key(0x4fa) &&
     (ram[0x4fb] & 3) === 0 && ram[0x4fa] < 127;
 let frames = 0, count = 0, noiseTicks = 0, noiseFrames = 0, audioFrames = 0;
 const fastNoise = map.fragments.some(f => f.name === 'n_last');
-const packetBase = values.live ? address('live',16) : 0;
+const packetBase = values.live || map.fragments.some(f => f.name === 'pair_dirty') ? address('live',16) : 0;
 const liveBase = tne && values.visual ? address('live',16) : 0;
 let checkedTick = 0, sampledTick = 0, noiseSamples = 0, noiseMiss = 0, noiseFalse = 0, noiseShort = 0, noiseShortMiss = 0;
 const pulses = [0,0,0], seen = [false,false,false];
@@ -575,10 +575,16 @@ function recordTick(cycle) {
         const octave = lanes.find(a => (ram[a+1]&3) === 3);
         if (bass && octave) {
             assert.equal(key(bass),key(octave),'Shared step at '+count);
+            const divisor = a => {
+                const pos = packetBase + 4 + 4*((a-0x1fa) >> 8);
+                return ram[pos] + 256*ram[pos+1];
+            };
+            const upperMask = divisor(bass) > 3*divisor(octave) ? 8 : 16;
+            assert.equal(ram[pairDirty] === 8 ? 8 : 16, upperMask, 'Gate ratio at '+count);
             const src = ram[table] + 256*ram[table+1];
             for (let x=0;x<64;x++) {
                 const value = ram[src+(src>=32768?32768:0)+((ram[stride]*x)&63)];
-                assert.equal(ram[0x703+4*x],x&16 ? value : 0,'Octave gate at '+count+' bin '+x);
+                assert.equal(ram[0x703+4*x],x&upperMask ? value : 0,'Octave gate at '+count+' bin '+x);
             }
         }
     }

@@ -38,6 +38,12 @@ header=bytearray(208)
 header[98]=48
 header[101]=3
 header[201:204]=bytes([141,120,63])
+dual = PACK['dual_ay']
+assert dual(Path('mirror.pt3'), bytes(header))
+assert dual(Path('two.ts'), b'PT3!' + bytes(8) + b'02TS')
+assert dual(Path('nq_-_AY1_demo.pt3'), bytes(208))
+assert dual(Path('nq_-_AY2_demo.pt3'), bytes(208))
+assert not dual(Path('nq_-_demo.pt3'), bytes(208))
 one,two=channels(bytes(header),'mirror')
 assert one[1][98]==two[1][98]==32
 assert one[1][201:204]==bytes([141,120,63])

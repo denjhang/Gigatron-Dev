@@ -27,9 +27,17 @@ TRACK_LIMIT = 11
 MODULE_BUDGET = 43500
 
 
+def dual_ay(path, data):
+    """Exclude TurboSound containers, mirrored PT3 and cached split parts."""
+    if data.endswith(b'02TS') or re.match(r'^AY[12](?: |$)', title(path), re.I):
+        return True
+    return (len(data) > 203 and data[98] == 48 and data[101] > 0
+            and max(data[201:201 + data[101]]) == 141)
+
+
 def pator(root):
     """One PSG per volume. Reserve the featured PT3 before packing newest first."""
-    files = [f for f in root.glob('20*/*.pt3') if not f.read_bytes().endswith(b'02TS')]
+    files = [f for f in root.glob('20*/*.pt3') if not dual_ay(f, f.read_bytes())]
     logs = sorted(root.glob('20*/*.psg'), key=lambda f: (f.parent.name, f.name), reverse=True)
     if not files or not logs:
         raise SystemExit('Expected Pator year folders containing PT3 and PSG files')
@@ -58,7 +66,7 @@ def pator(root):
 
 
 def albums(root, capacity):
-    files = reader['corpus'](root)
+    files = [f for f in reader['corpus'](root) if not dual_ay(f, f.read_bytes())]
     if not files:
         raise SystemExit('No PT3 files found; supply --library with the MmcM collection root')
     for path in files:
@@ -110,26 +118,13 @@ def by_year(root, scratch):
                 path = scratch / folder.name / path.with_suffix('.pt3').name
                 path.parent.mkdir(exist_ok=True)
                 path.write_bytes(data)
-            parts = [path]
-            if data.endswith(b'02TS'):
-                cut = int.from_bytes(data[-12:-10], 'little')
-                if data[-16:-12] != b'PT3!' or data[-10:-6] != b'PT3!' or cut + int.from_bytes(data[-6:-4], 'little') != len(data)-16:
-                    raise ValueError(path.name)
-                parts = []
-                dest = scratch / folder.name
-                dest.mkdir(exist_ok=True)
-                for chip, payload in enumerate((data[:cut], data[cut:-16]), 1):
-                    part = dest / f'MmcM_-_AY{chip}_{title(path)}.pt3'
-                    if part.exists():
-                        raise ValueError(part.name)
-                    part.write_bytes(payload)
-                    parts.append(part)
-            for part in parts:
-                try:
-                    song = reader['validate'](part.read_bytes(), archive=True)
-                except ValueError as error:
-                    raise ValueError(f'{folder.name}/{part.name}: {error}') from error
-                groups.setdefault((song.version <= 4, 2 if song.table == 3 else song.table, song.version <= 3), []).append(part)
+            if dual_ay(path, data):
+                continue
+            try:
+                song = reader['validate'](data, archive=True)
+            except ValueError as error:
+                raise ValueError(f'{folder.name}/{path.name}: {error}') from error
+            groups.setdefault((song.version <= 4, 2 if song.table == 3 else song.table, song.version <= 3), []).append(path)
         for files in groups.values():
             volumes = []
             for path in sorted(files, key=lambda p: -p.stat().st_size):
@@ -220,6 +215,11 @@ def emit(work, files, *, archive=False):
         if old_tuning and bank == 'ASM':
             bank = 'OLD_ASM'
         imported = kinds[0] if len(set(kinds)) == 1 else ''
+        if 'stc' in kinds:
+            # Read before trimming the PT3 header. Older imports lack metadata.
+            array('stc_cursor_map', [int(k == 'stc' and f.read_bytes()[30:37] == b'STCCUR1')
+                                     for f,k in zip(files,kinds)], 'byte')
+            print('#define STC_CURSOR 1', file=out)
         if 'pt3' in kinds:
             for kind in ('pt2','stc'):
                 if kind not in kinds:
@@ -267,7 +267,14 @@ def emit(work, files, *, archive=False):
         # Clamp percussion to the highest in-band AY note (period 29).
         lookup('tone_keys', [key(CLOCK / (16 * max(p, 29))) for p in divs])
         lookup('buzz_keys', [key(CLOCK / (256 * max(p, 1))) for p in range(347)])
-        array('noise_keys', [key(3600 / (1 + p / 6)) for p in range(32)])
+        # Packed GT steps indexed by AY R6, selected for low spectral peaks
+        # with the binary ROM noise table and a changing wavX mask.
+        array('noise_keys', [
+            31774, 32295, 31867, 32045, 15212, 32101, 31822, 25389,
+            22841, 20773, 19977, 5637, 8523, 16951, 6927, 620,
+            6755, 7282, 577, 7724, 518, 7022, 13178, 349,
+            7537, 7476, 6701, 5239, 308, 6657, 13134, 264,
+        ])
         # R13 resets the envelope, not the AY square. In an N:1 WT
         # choose the nearest envelope origin to the running carrier phase.
         array('wt_origins', [(((((2*i+1)*n+16)//32)*64+n-1)//n % 64)*4

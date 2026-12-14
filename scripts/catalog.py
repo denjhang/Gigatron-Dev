@@ -48,24 +48,15 @@ def tracks(folder, artist, kind):
                 print('Unsupported tracker:', f, file=sys.stderr)
             continue
         data = f.read_bytes()
-        parts = [f]
-        if data.endswith(b'02TS') and data[-16:-12] == data[-10:-6] == b'PT3!':
-            cut = int.from_bytes(data[-12:-10], 'little')
-            parts = []
-            for i, payload in enumerate((data[:cut], data[cut:-16]), 1):
-                dest = CACHE / artist / 'parts' / folder.name
-                dest.mkdir(exist_ok=True, parents=True)
-                part = dest / (artist + '_-_AY' + str(i) + '_' + f.stem.split('_-_', 1)[-1] + '.pt3')
-                part.write_bytes(payload)
-                parts.append(part)
-        for part in parts:
-            try:
-                song = PACK['reader']['validate'](part.read_bytes(), archive=True)
-            except ValueError as exc:
-                print('Unsupported module:', part, exc, file=sys.stderr)
-                continue
-            bank = 2 if song.table == 3 else song.table
-            groups[song.version <= 4, bank, song.version <= 3 and bank in (0, 2)].append(part)
+        if PACK['dual_ay'](f, data):
+            continue
+        try:
+            song = PACK['reader']['validate'](data, archive=True)
+        except ValueError as exc:
+            print('Unsupported module:', f, exc, file=sys.stderr)
+            continue
+        bank = 2 if song.table == 3 else song.table
+        groups[song.version <= 4, bank, song.version <= 3 and bank in (0, 2)].append(f)
     return plan_volumes(groups, logs)
 
 

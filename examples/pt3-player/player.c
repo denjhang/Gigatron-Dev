@@ -29,6 +29,7 @@ extern void extra_tick(void);
 #define LE(p) makew((p)[1], (p)[0])
 #define OBJECT(i) (song + (LE(song + ((i) - PT_TRIM)) - PT_TRIM))
 
+extern unsigned chop;
 unsigned int ticks, packet[8], preview[8], live[8], draw_regs[12];
 byte draw_stage;
 static void clear_lanes(void)
@@ -63,7 +64,7 @@ unsigned last_trigger, row_tick;
 byte sync_interval, attack;
 unsigned slow_phase;
 int env_add, noise_period;
-byte noise_base, noise_gain, slow_level;
+byte stc_cursor, noise_base, noise_gain, slow_level;
 
 #include "voice.h"
 /* pt3.s uses even word offsets and paired byte loads. */
@@ -195,27 +196,32 @@ static byte loaded;
 byte edge, scan_level;
 unsigned last_p, last_t, cached_key, cached_word;
 unsigned pair_lanes, mirror_lanes;
+unsigned pair_signature, pair_anchor, pair_key;
 byte pair_dirty;
 
 /* One to eight envelope cycles span one bass square and two octave squares.
    Both oscillators use the same phase step. Only the gate masks differ. */
 unsigned pt_pair(unsigned lanes, unsigned period, unsigned cycles)
 {
+    /* pair_dirty also identifies the upper voice gate bit. A change
+       between 2:1 and 4:1 must reload even at the same envelope stride. */
+    byte upper_mask = (cycles & 16) ? 8 : 16;
+    cycles &= 15;
     pair_lanes = lanes;
     if (retrigger) restart_lane = (byte)lanes;
     retrigger = slow_live = 0;
     last_p = 0;
     buzz_word = makew(shape == 8 ? 253 : 1,64);
-    if (loaded != 128 + shape || !pair_dirty || wt_stride != cycles) {
+    if (loaded != 128 + shape || pair_dirty != upper_mask || wt_stride != cycles) {
         loaded = 128 + shape;
         wt_left = edge = 0;
         wt_stride = cycles;
         wt_mask = 32;
         wt_curve = shape == 10 ? ay_down : shape == 14 ? ay_triangle : ay_saw;
         gate_load = wt_curve;
-        pair_dirty = 1;
+        pair_dirty = upper_mask;
     }
-    return buzz_keys[period >> 4][period & 15];
+    return pair_key = buzz_keys[period >> 4][period & 15];
 }
 int drift, fraction;
 static unsigned anchor;
@@ -235,7 +241,7 @@ static void reset_buzz(void)
     gate_load = 0;
     last_p = loaded = wt_left = restart_lane = slow_live = 0;
     retrigger = 1;
-    pair_lanes = pair_dirty = 0;
+    pair_signature = pair_lanes = pair_dirty = 0;
     scatter(classic ? ramp : ay_saw, 1, 0x703, 64);
 }
 
@@ -439,6 +445,9 @@ static void advance(void)
 static void init_module(void)
 {
     int i;
+#ifdef STC_CURSOR
+    stc_cursor = stc_cursor_map[song_index];
+#endif
     periods = song[99 - PT_TRIM] == 3 ? real_periods : asm_periods;
 #ifdef MIX_STC
     if (use_stc[song_index]) periods = stc_periods;
@@ -506,12 +515,12 @@ int poll_song(void)
 
 static void begin(void)
 {
-    sound_all_off();
+    chop = 0; sound_all_off();
     if (ready) { live[0] = live[1] = 0; clear_lanes(); }
     ready = 0;
     gate_tail = ticks = loops = paused = 0;
     for (;;) {
-        pair_lanes = 0;
+        pair_signature = pair_lanes = 0;
         gate_load = 0;
         last_p = loaded = wt_left = restart_lane = slow_live = 0;
         preview[0] = noise_period = panel_age = 0;
@@ -604,7 +613,7 @@ int main(void)
             if (pressed & buttonB) {
                 paused ^= 1;
                 if (paused) {
-                    sound_all_off();
+                    chop = 0; sound_all_off();
                     clear_lanes();
                     advance();
                 }

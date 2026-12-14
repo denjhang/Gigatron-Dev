@@ -118,6 +118,7 @@ class Song:
     patterns: dict
     samples: dict
     ornaments: dict
+    stc_loops: tuple = ()
 
     def rows(self, repeat=False):
         speed = self.speed
@@ -279,6 +280,8 @@ def validate(data: bytes, *, archive=False) -> Song:
         _check((archive and len(a) <= min(len(b),len(c))) or len(a) == len(b) == len(c), f'inconsistent column lengths in pattern {n}')
         patterns[n] = tuple(zip(a, b, c))
     song = Song(version, table, speed, loop, positions, patterns, samples, ornaments)
+    if archive and data[30:37] == b'STCCUR1':
+        song.stc_loops = tuple(data[pos-1] if pos else 0 for pos in unpack_from('<32H', data, 105))
     # A sample change on a hold does NOT rewind the sample. Walk the same
     # cursor and gate state as playback, including the first loop seam.
     player = Player(song)
@@ -434,7 +437,10 @@ class Voice:
         loop, lines = player.song.samples[self.sample]
         back, offsets = player.song.ornaments[self.ornament]
         flags, mix, offset = lines[self.sample_pos & 63] if self.sample_pos < len(lines) else (1, 0x90, 0)
-        note = max(0, min(95, self.note + (offsets[self.orn_pos] if self.orn_pos < len(offsets) else 0)))
+        index = self.orn_pos
+        if player.song.stc_loops and 31 <= self.sample_pos < 255 and len(offsets) == 32:
+            index = (self.sample_pos + player.song.stc_loops[self.sample]) & 31
+        note = max(0, min(95, self.note + (offsets[index] if index < len(offsets) else 0)))
         offset += self.tone_add
         if mix & 64:
             self.tone_add = offset
@@ -481,6 +487,9 @@ class Player:
         self.song = song
         self.periods = ((OLD_PT, ST, OLD_ASM, OLD_REAL, NATURAL) if song.version <= 3 else
                         (NEW_PT, ST, ASM, REAL, NATURAL))[song.table]
+        if song.stc_loops:
+            self.periods = list(self.periods)
+            self.periods[23], self.periods[46] = 0x3f0, 0x10b
         self.voices = [Voice() for _ in range(3)]
         self.noise_base = self.noise_period = 0
         self.env_base = self.env_period = self.shape = 0

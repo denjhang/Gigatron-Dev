@@ -150,7 +150,10 @@ def plan():
                     existing.update(info['tracks'])
             groups=defaultdict(list)
             for path in sorted(folder.glob('*.pt3')):
-                for label,data in channels(path.read_bytes(),c.PACK['title'](path)):
+                raw=path.read_bytes()
+                if c.PACK['dual_ay'](path,raw):
+                    continue
+                for label,data in channels(raw,c.PACK['title'](path)):
                     item=dict(source=str(path.relative_to(root)),track=label)
                     report.append(item)
                     if existing[label]:

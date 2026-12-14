@@ -122,6 +122,8 @@ def convert(path):
     result = bytearray(base + 6*len(unique))
     result[:14] = b'ProTracker 3.5'
     result[30:33] = b'STC' if stc else b'PT2'
+    if stc:
+        result[33:37] = b'CUR1'
     pack_into('<5BH',result,98,32,1,data[0],len(order),loop,base)
     result[201:base] = bytes([unique.index(key)*3 for key in order]+[255])
     offsets = {}
@@ -150,13 +152,20 @@ def convert(path):
                 v = (a & 240)*16 + c
                 rows.append(line(a&15,b&64,b&128,b,v if b&32 else -v))
             start,size = data[p+97:p+99]
-            if not start or start >= 32:
+            loop_row = 31
+            if start >= 32:
+                # A zero-length loop still emits row 31 on the wrap tick.
+                rows.append(bytes([1,144,0,0]))
+                loop_row = 32
+                start = 0
+            elif not start:
                 rows[-1] = bytes([1,144,0,0])
-                start = 32
             else:
-                start = min(32,start)
                 rows = rows[:31]+rows[start-1:min(31,start+size)]
-            obj(data[p]+1, start-1 if start==32 else 31, b''.join(rows),4)
+            # ZXTune SoundTracker uses one 32-row cursor for sample and
+            # ornament. Store the original loop before the PT3 object.
+            result.append(start & 31)
+            obj(data[p]+1, loop_row, b''.join(rows),4)
         for p in range(orn,unpack_from('<H',data,5)[0]-32,33):
             if data[p]<16:
                 obj(32+data[p],0,data[p+1:p+33],1)

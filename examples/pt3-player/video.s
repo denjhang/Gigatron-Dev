@@ -68,7 +68,7 @@ def scope():
         MOVQB(8,R22+1);LDW(R9);SUBI(80);BRA('.deadline')
         label('.reserve')
         LD(0x0a);XORI(10);BEQ('.dense')
-        LDW(R9);SUBI(109);BRA('.deadline')
+        LDW(R9);SUBI(100);BRA('.deadline')
         label('.dense')
         LDW(R9);SUBI(136)
         label('.deadline')
@@ -100,7 +100,7 @@ def scope():
         label('.compare_time')
         # Grant the shorter slot only for preparation or an update
         # that reuses the header (saved R14 high byte at offset 9).
-        SUBW(R10);BLE('.draw');SUBI(22);BGT('.stop')
+        SUBW(R10);BLE('.draw');SUBI(28);BGT('.stop')
         # 72 waits for pt_commit before any samples can be copied.
         # Grant the same short piano slot as an idle table in that state.
         LDWI('wt_left');PEEK();BEQ('.idle');XORI(72);BNE('.stop')
@@ -132,9 +132,9 @@ def scope():
         LDWI('wt_left');POKEA(R10)
         LDW(R10);BNE('.index')
         # DBNE consumes one count on return. Leave room for prepare + render.
-        MOVQB(3,R22+1);LDW(R9);SUBI(29);STW(R9)
+        MOVQB(3,R22+1);LDW(R9);SUBI(20);STW(R9)
         LD(0x0a);XORI(10);BNE('.resume')
-        LDW(R9);SUBI(27);STW(R9)
+        LDW(R9);SUBI(36);STW(R9)
         label('.resume')
         LDW(R10)
         label('.index')
@@ -148,9 +148,11 @@ def scope():
         LDWI('wt_curve');DEEKA(R12);LDWI('wt_stride');PEEK();STW(R13)
         # Unit stride never wraps inside an aligned eight-sample slice.
         LD(R13);XORI(1);BNE('.strided')
-        LDW(R10);ADDW(R12);STW(R12);MOVQB(8,R15)
+        LDW(R10);ADDW(R12);STW(R12);MOVQB(4,R15)
         label('.linear')
-        PEEKV(R12);POKE(R11);ADDSV(1,R12);ADDSV(4,R11);DBNE(R15,'.linear')
+        for i in range(2):
+            PEEKV(R12);POKE(R11);ADDSV(1,R12);ADDSV(4,R11)
+        DBNE(R15,'.linear')
         RET()
         label('.strided')
         LDW(R10);MULW(R13);ANDI(63);STW(R14)
@@ -170,18 +172,18 @@ def scope():
         LD(R12+1);BNE('.wide')
         LD(R12);ST(R12+1);MOVQB(0,R12);BRA('.norm')
         label('.wide')
-        LDW(R13);ADDI(96);STW(R13)
+        ADDSV(96,R13)
         label('.norm')
         # Normalize by 4, 2, 1 bits. Each shift halves the period
         # range and subtracts one octave per bit from the divider.
         LD(R12+1);SUBI(16);BGE('.bit')
-        LDW(R12);LSLW(4);STW(R12);LDW(R13);SUBI(48);STW(R13)
+        LDW(R12);LSLW(4);STW(R12);ADDSV(-48,R13)
         label('.bit')
         LD(R12+1);SUBI(64);BGE('.one_bit')
-        LDW(R12);LSLW();LSLW();STW(R12);LDW(R13);SUBI(24);STW(R13)
+        LDW(R12);LSLW();LSLW();STW(R12);ADDSV(-24,R13)
         label('.one_bit')
         LDW(R12);BLT('.note');LSLW();STW(R12)
-        LDW(R13);SUBI(12);STW(R13)
+        ADDSV(-12,R13)
         label('.note')
         LD(R12+1);SUBI(128);ADDWI('ay_note');PEEK();SUBW(R13)
         label('.low')
@@ -230,6 +232,14 @@ def scope():
             LD(R12);ORI(1<<i);ST(R12)
             label('.no_e'+tag)
             LD(R13);ANDI(128);_BEQ('.off_n'+tag)
+            # Keep E bits in R12 low. High = 0 none, 1..3 sole low T+N,
+            # 4 shared or too fast to sample. Never chop another voice's noise.
+            LD(R12+1);_BNE('.shared'+tag)
+            LD(R13);ANDI(16);_BEQ('.shared'+tag)
+            LDWI(v('live')+5+4*i);PEEK();SUBI(4);_BLT('.shared'+tag)
+            MOVQB(i+1,R12+1);_BRA('.have_n'+tag)
+            label('.shared'+tag);MOVQB(4,R12+1)
+            label('.have_n'+tag)
             LDW(R8)
             label('.off_n'+tag)
             STW(R13)
@@ -238,6 +248,9 @@ def scope():
             LDWI(0x100);PEEK();STW(R10);ADDI(26+i*18);STW(R11)
             MOVIW(v('lanes')+12*i,R18);CALLI('paint_noise');CALLI('paint_n_pixels')
             label('.skip_n'+tag)
+        LD(R12+1);ANDI(3);ST(T2+1);BEQ('.quiet_gate')
+        LDWI(0x4fa);PEEK()
+        label('.quiet_gate');ST(T2);LDWI('chop');DOKEA(T2);MOVQB(0,R12+1)
         LDWI('e_next');POKEA(R12)
         LDWI('live');DEEKA(R15);LDWI('raw_seen');DEEK();SUBW(R15);_BNE('.raw_change')
         LDWI('e_seen');PEEK();SUBW(R12)
@@ -314,7 +327,7 @@ def scope():
         LDWI('e_next');PEEK();STW(R11);LDWI('e_seen');PEEK();XORW(R11);STW(R16)
         LDWI('raw_seen');DOKEA(R15);LDWI('e_seen');POKEA(R11)
         LDW(R12);SUBW(R15);_BNE('.all_rows')
-        MOVW(R16,R19);_BRA('.row_mask')
+        MOVW(R16,R19);MOVQW(0,R12);_BRA('.row_mask')
         label('.all_rows');MOVQW(7,R19)
         label('.row_mask')
         LDWI(0x100);PEEK();STW(R18)
@@ -341,6 +354,10 @@ def scope():
         # The product fits in one word. Keep RDIVU for wider periods.
         LD(R15+1);_BNE('.divide')
         LD(R15);SUBI(10);_BLT('.units')
+        SUBI(90);_BGE('.wide_byte')
+        LDW(R15);LSLW();LDXW(vAC,'decimal_pair');STW(R17)
+        LD(R17+1);STW(R15);MOVQB(0,R17+1);_BRA('.draw_digit')
+        label('.wide_byte')
         MOVW(R15,R20);LDI(205);MULW(R15);STW(R21)
         LD(R21+1);_SHRIU(3);STW(R15)
         LSLW(2);ADDW(R15);LSLW();STW(R21)
@@ -351,6 +368,7 @@ def scope():
         LDI(10);RDIVU(R15);STW(R15);LD('sysArgs4')
         label('.glyph')
         LSLW(2);ADDI(200);STW(R17)
+        label('.draw_digit')
         for i in range(3):
             LD(R19);ANDI(1<<i);_BEQ('.same_digit'+str(i))
             LD(R18);ADDI(110);ST(T3+1)
@@ -358,10 +376,14 @@ def scope():
             LD(R18);ADDI(26+18*i);ST(T2+1);LD(R13);ST(T2)
             LDWI(0x0503);BLIT()
             label('.same_digit'+str(i))
+        LDW(R12);_BEQ('.next_digit')
         LD(R12+1);_BNE('.old_div')
         LD(R12);SUBI(10);_BGE('.old_mul')
         MOVQW(0,R12);_BRA('.next_digit')
         label('.old_mul')
+        LD(R12);SUBI(100);_BGE('.old_wide')
+        LD(R12);LSLW();LDXW(vAC,'decimal_pair');STW(R21);LD(R21+1);STW(R12);_BRA('.next_digit')
+        label('.old_wide')
         LDI(205);MULW(R12);STW(R21)
         LD(R21+1);_SHRIU(3);STW(R12);_BRA('.next_digit')
         label('.old_div')
@@ -464,13 +486,8 @@ def scope():
         # R12 holds the prior gain. The lane cache now stores E/T ink at +2.
         LD(R19+1);SUBW(R12);_BEQ('.painted')
         # Update only the changed rows of the ten-pixel meter.
-        for gain,dest in [(R12,R12),(R19+1,R11)]:
-            if gain==R12:
-                LD(gain);LSLW(2);ADDW(R12)
-            else:
-                # Use the gain byte alone, not the packed flags.
-                LD(gain);STW(R11);LSLW(2);ADDW(R11)
-            ADDI(31);_SHRIU(5);STW(dest)
+        LD(R12);ADDWI('meter_height');PEEK();STW(R12)
+        LD(R19+1);ADDWI('meter_height');PEEK();STW(R11)
         LDW(R11);SUBW(R12);_BEQ('.painted');_BLT('.shrink')
         ST(T0+1);LD(R21);STW(T3);_BRA('.meter')
         label('.shrink')
@@ -487,7 +504,7 @@ def scope():
         tryhop(2);POP();RET()
 
     code = [('IMPORT', name) for name in ('draw_regs', 'draw_stage', 'raw_seen', 'e_seen', 'n_seen', 'e_next', 'panel_dirty', 'live', 'noise_digits', 'noise_xy', 'n_last', 'ay_note', 'env_row', 'palettes', 'shades_e', 'scan_level',
-            'key_xy', 'key_level', 'lanes', 'wt_left', 'wt_mask', 'wt_stride', 'wt_curve')]
+            'meter_height', 'decimal_pair', 'chop', 'key_xy', 'key_level', 'lanes', 'wt_left', 'wt_mask', 'wt_stride', 'wt_curve')]
     for name, fn in [('pt_panel',panel),('paint_n_pixels',paint_n_pixels),('paint_noise',paint_noise), ('pt_noise',noise), ('dim_noise',dim_noise), ('pt_pitch',pitch), ('pt_paint',paint), ('pt_title', title), ('pt_box',box),('pt_column',column),('pt_strip',strip),('pt_spare',spare),('pt_refresh',refresh),('pt_lane',lane),('wt_slice',wt_slice)]:
         code.extend([('EXPORT',name), ('CODE',name,fn), ('PLACE',name,0x0200,0x7fff)])
     module(name='video.s', code=code)

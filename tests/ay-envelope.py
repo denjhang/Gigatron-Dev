@@ -26,7 +26,9 @@ def level(shape, step):
 
 
 def noise(gain):
-    return 127 - (gain if gain <= 32 else min(63, 32+(gain-32)//4))
+    # Production noise balance: linear up to 24, then a 4:1 slope.
+    # A full envelope (63) maps to gain 33, two such lanes to 49.
+    return 127 - (gain if gain <= 24 else min(63, 24+(gain-24)//4))
 
 
 def main():
@@ -91,10 +93,17 @@ def main():
     # envelope on entry, then leave for a plain ungated ramp.
     pairs = [(0,2,12), (2,0,10), (1,2,14), (2,1,8), (0,1,12), (1,0,12)]
     pairs = [(a,b,s,3) for a,b,s in pairs] + [(0,1,12,n) for n in range(1,9)]
-    for low,high,shape,n in pairs:
-        env = round(2366/(16*n*(2 if shape in (10,14) else 1)))
+    pairs = [(*pair,2) for pair in pairs]
+    # Change only the upper gate at equal stride, then reverse lanes.
+    pairs += [(0,1,12,8,4), (0,1,12,8,2), (1,0,8,4,4), (2,1,10,2,4),
+              (1,2,14,3,4), (2,0,12,2,4), (0,2,8,4,4)]
+    # Hold R11/R12 and shape while changing the required cycle count.
+    pairs = [(*pair,2366) for pair in pairs]
+    pairs += [(1,0,8,4,4,3832), (1,0,8,2,4,1920), (1,0,8,4,4,3832)]
+    for low,high,shape,n,ratio,bass_period in pairs:
+        env = round(bass_period/(16*n*(2 if shape in (10,14) else 1)))
         regs = {7:56,8:0,9:0,10:0,11:env,12:0,13:shape}
-        for lane,period in [(low,2366),(high,1183)]:
+        for lane,period in [(low,bass_period),(high,round(bass_period/ratio))]:
             regs[2*lane],regs[2*lane+1],regs[8+lane] = period&255,period>>8,16
         psg.append(255)
         for reg,value in sorted(regs.items()):
@@ -164,9 +173,9 @@ def main():
             direction = 1 if tone > 16*div else -1
             assert 5 <= (direction*phase[-1])%64 <= 16, phase
         start += 12*len(bass)
-        for i,(low,high,shape,n) in enumerate(pairs):
+        for i,(low,high,shape,n,ratio,bass_period) in enumerate(pairs):
             factor = n*(2 if shape in (10,14) else 1)
-            div = round(2366/(16*factor))*factor
+            div = round(bass_period/(16*factor))*factor
             k = pack['key'](pack['CLOCK'] / (256*div))
             for j in range(start+3*i,start+3*i+3):
                 for lane,slot in [(low,1),(high,3)]:
@@ -178,7 +187,7 @@ def main():
         independent = actual[last+11][2]
         k = pack['key'](pack['CLOCK'] / (16*160))
         assert independent[0]<127 and independent[2:]==[k&127,k>>8], independent
-        print('Shared envelope, all six octave orders and three active lanes OK')
+        print('Shared envelope, one- and two-octave pairs and three active lanes OK')
         print('Detuned 4:1 saw and triangle bass gates OK')
         for i, (period, tone) in enumerate(cases):
             start = len(expected)+len(checks)+96*i
