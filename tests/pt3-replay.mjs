@@ -14,7 +14,7 @@ import { FrameMeter, ROM_128K7S8, validMap } from '../emulator/runjs/resources/p
 
 const { values } = parseArgs({ options: {
     gt1: { type: 'string' }, frames: { type: 'string' }, song: { type: 'string' },
-    'gate-times': { type: 'string' }, edges: { type: 'string' }, buzz: { type: 'string' }, trace: { type: 'string' }, live: { type: 'string' }, classic: { type: 'boolean' }, high: { type: 'boolean' }, low: { type: 'boolean' }, dump: { type: 'string' }, controls: { type: 'boolean' },
+    'gate-times': { type: 'string' }, edges: { type: 'string' }, buzz: { type: 'string' }, trace: { type: 'string' }, live: { type: 'string' }, profile: { type: 'string' }, classic: { type: 'boolean' }, high: { type: 'boolean' }, low: { type: 'boolean' }, dump: { type: 'string' }, controls: { type: 'boolean' },
     scroll: { type: 'boolean' }, rapid: { type: 'boolean' }, loop: { type: 'boolean' },
     visual: { type: 'boolean' }, summary: { type: 'boolean' }, mode: { type: 'string' },
 } });
@@ -81,6 +81,12 @@ for (const f of map.fragments) {
     if (f.kind === 'CODE' && f.name === 'main') mainCode.fill(1, f.start, f.end);
 }
 const decodeCycles = [], gaps = [];
+const profile = values.profile ? [] : null;
+const starts = new Map();
+if (profile) for (const f of map.fragments) {
+    if (f.kind === 'CODE' && !starts.has(f.name)) starts.set(f.name, f.start);
+}
+const functionsAt = new Map([...starts].map(([name, addr]) => [addr, name]));
 const laneEntry = map.fragments.find(f => f.name === 'pt_lane')?.start;
 const restartAddr = values.visual && map.fragments.some(f=>f.name==='wt_origins') ? address('restart_lane') : 0;
 const gateTimes = values['gate-times'] ? [] : null;
@@ -101,6 +107,8 @@ function scan(measure = false, partial = false) {
     for (let cycle = 1; cycle <= frameCycles; cycle++) {
         if (measure && cpu.pc === 0x307) {
             const pc = cpu.y * 256 + cpu.x;
+            if (profile && functionsAt.has(pc))
+                profile.push([count, (frames * frameCycles + cycle) * 1000 / cpu.hz, functionsAt.get(pc)]);
             if (pc === gateEntry) gateTimes.push([count, (frames * frameCycles + cycle) * 1000 / cpu.hz]);
             if (restartAddr && pc===commitEntry) triggerLane=ram[restartAddr];
             if (triggerLane && !ram[restartAddr]) {
@@ -656,6 +664,7 @@ console.log('Playback', {
 });
 if (gateTimes) writeFileSync(values['gate-times'], JSON.stringify(gateTimes));
 if (edges) writeFileSync(values.edges, JSON.stringify(edges));
+if (profile) writeFileSync(values.profile, JSON.stringify(profile));
 if (livePackets) writeFileSync(values.live, Buffer.concat(livePackets));
 if (trace) writeFileSync(values.trace, JSON.stringify(trace));
 if (values.summary) console.log(JSON.stringify({song, mode, scheme, high: ram[high], initialTicks, count, frames, audioFrames,

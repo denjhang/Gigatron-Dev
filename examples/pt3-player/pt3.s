@@ -632,6 +632,19 @@ def scope():
         LDW(R19);ADDW(R21);STW(R19);DBNE(R20,'.quad')
         LDWI('gate_load');DOKEI(0);RET()
 
+    def bass4():
+        # For stride 4 the upper half repeats after 16 samples. Read each
+        # source point once and mirror it, preserving all other wave slots.
+        nohop();label('pt_bass4')
+        MOVIW(0x741,R13);MOVIW(0x781,R14);MOVIW(0x7c1,R15)
+        MOVQB(16,R12)
+        label('.repeat')
+        LDI(0);POKE(R11);POKE(R13)
+        PEEKV(R10);POKE(R14);POKE(R15)
+        for ptr in (R10,R11,R13,R14,R15): ADDSV(4,ptr)
+        DBNE(R12,'.repeat')
+        LDWI('gate_load');DOKEI(0);RET()
+
     def burst():
         nohop();label('pt_burst')
         MOVIW(0x701,R11)
@@ -639,6 +652,10 @@ def scope():
         PUSH();CALLI('pt_duofill');POP();RET()
         label('.pair_one')
         LDWI('wt_stride');PEEK();SUBI(1);BEQ('.packed_gate')
+        SUBI(3);BNE('.other_stride')
+        PUSH();CALLI('pt_bass4');POP();RET()
+        label('.other_stride')
+        ADDI(3)
         # A bass gate starts closed. Fill the upper half at stride N.
         ADDI(1);STW(R13)
         # First open bin is x=32, so odd strides start half a cycle later.
@@ -708,6 +725,6 @@ def scope():
            ('EXPORT', 'pt_instrument'), ('CODE', 'pt_instrument', instrument),
            ('EXPORT', 'pt_output'), ('CODE', 'pt_output', output),
            ('EXPORT', 'pt_wait'), ('CODE', 'pt_wait', wait_tick),
-           ('CODE','pt_duofill',duofill), ('CODE','pt_burst',burst), ('EXPORT', 'pt_commit'), ('CODE', 'pt_commit', commit)])
+           ('CODE','pt_bass4',bass4), ('CODE','pt_duofill',duofill), ('CODE','pt_burst',burst), ('EXPORT', 'pt_commit'), ('CODE', 'pt_commit', commit)])
 
 scope()

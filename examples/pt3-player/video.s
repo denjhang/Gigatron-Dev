@@ -65,7 +65,7 @@ def scope():
         LDWI('wt_left');PEEK();BEQ('.reserve');XORI(72);BEQ('.reserve')
         # Allow up to eight audio slices. wt_slice caps any remaining
         # graphics work to a single stage when it finishes the table.
-        MOVQB(8,R22+1);LDW(R9);SUBI(72);BRA('.deadline')
+        MOVQB(8,R22+1);LDW(R9);SUBI(80);BRA('.deadline')
         label('.reserve')
         LD(0x0a);XORI(10);BEQ('.dense')
         LDW(R9);SUBI(109);BRA('.deadline')
@@ -117,22 +117,30 @@ def scope():
         LDW(R8);POP();RET()
 
     def wt_slice():
-        # Eight adjacent samples. The gate is constant within each slice.
+        # A closed 16-bin quadrant costs less than eight strided reads.
+        # Merge aligned closed halves only. R15 counts zero-fill passes.
         nohop();label('wt_slice')
-        LDWI('wt_left');PEEK();SUBI(8);STW(R10);LDWI('wt_left');POKEA(R10)
+        LDWI('wt_left');PEEK();SUBI(8);STW(R10)
+        MOVQB(0,R15)
+        LDWI('wt_mask');PEEK();BEQ('.size');ANDW(R10);BNE('.size')
+        INC(R15);LD(R10);ANDI(8);BEQ('.size')
+        INC(R15);LDW(R10);SUBI(8);STW(R10)
+        label('.size')
+        LDWI('wt_left');POKEA(R10)
         LDW(R10);BNE('.index')
         # Return surplus time to one piano stage at the normal deadline.
-        MOVQB(2,R22+1);LDW(R9);SUBI(37);STW(R9)
+        MOVQB(2,R22+1);LDW(R9);SUBI(29);STW(R9)
         LD(0x0a);XORI(10);BNE('.resume')
         LDW(R9);SUBI(27);STW(R9)
         label('.resume')
         LDW(R10)
         label('.index')
         LSLW(2);ADDWI(0x701);STW(R11)
-        LDWI('wt_mask');PEEK();BEQ('.on');ANDW(R10);BNE('.on')
+        LD(R15);BEQ('.on')
+        label('.zeros')
         for i in range(8):
             LDI(0);POKE(R11);ADDSV(4,R11)
-        RET()
+        DBNE(R15,'.zeros');RET()
         label('.on')
         LDWI('wt_curve');DEEKA(R12);LDWI('wt_stride');PEEK();STW(R13)
         # Unit stride never wraps inside an aligned eight-sample slice.
