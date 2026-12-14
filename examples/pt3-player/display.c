@@ -42,7 +42,12 @@ static void small(unsigned dst, int colors, const char *s, int limit)
 /* 10x14 for short titles, 5x14 for medium, two 5x7 lines for long titles. */
 static void heading(const char *s)
 {
+#ifdef PT_TITLE_ON_STACK
+    /* Only live during title drawing, before playback begins. */
+    byte next[288];
+#else
     static byte next[288];
+#endif
     int n, i, j, ch, addr, bits, x, wide;
     for (n = 0; n < 48 && s[n]; n++);
     wide = n <= 12;

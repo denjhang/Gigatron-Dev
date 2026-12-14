@@ -523,12 +523,22 @@ def scope():
 
     def burst():
         nohop();label('pt_burst')
-        MOVIW(0x701,R11);MOVQB(8,R12)
+        MOVIW(0x701,R11)
+        LDWI('wt_stride');PEEK();SUBI(1);BEQ('.packed_gate')
+        # A bass gate starts closed. Fill the upper half at stride N.
+        ADDI(1);STW(R13);MOVQW(0,R14);MOVQB(32,R12);MOVIW(0x781,R15)
+        label('.bass')
+        LDI(0);POKE(R11);ADDSV(4,R11)
+        LDW(R14);ADDW(R10);PEEK();POKE(R15);ADDSV(4,R15)
+        LDW(R14);ADDW(R13);ANDI(63);STW(R14);DBNE(R12,'.bass')
+        BRA('.loaded')
+        label('.packed_gate')
+        MOVQB(8,R12)
         label('.burst')
         for i in range(8):
             PEEKV(R10);POKE(R11);ADDSV(1,R10);ADDSV(4,R11)
         DBNE(R12,'.burst')
-        LDWI('gate_load');DOKEI(0);RET()
+        label('.loaded');LDWI('gate_load');DOKEI(0);RET()
 
     def commit():
         nohop();label('pt_commit')

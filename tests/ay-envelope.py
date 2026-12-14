@@ -83,6 +83,10 @@ def main():
     gates += [(4*n,64,12) for n in range(3,9)]
     for env,period,shape in gates:
         psg.extend([255,2,period,3,0,11,env,12,0,13,shape,255])
+    # Spleen bass: 4 envelope cycles per square, +/-32 timer counts.
+    bass = [(37,2400,12), (19,2400,14), (32,2016,12)]
+    for env,tone,shape in bass:
+        psg.extend([255,2,tone&255,3,tone>>8,11,env,12,0,13,shape]+[255]*11)
     psg.append(253)
     with tempfile.TemporaryDirectory(dir=ROOT/'build') as folder:
         work = Path(folder)
@@ -102,7 +106,7 @@ def main():
                     sources+['sound.s'],tracks=['Shapes'])
         trace = work/'registers.json'
         subprocess.run(['node','tests/pt3-replay.mjs','--gt1',str(dest/'shapes.gt1'),
-                        '--gate-times',str(work/'times.json'),'--frames','3040','--visual','--edges',str(work/'edges.json'),'--trace',str(trace)],cwd=ROOT,check=True,
+                        '--gate-times',str(work/'times.json'),'--frames','3100','--visual','--edges',str(work/'edges.json'),'--trace',str(trace)],cwd=ROOT,check=True,
                        stdout=subprocess.DEVNULL)
         actual = json.loads(trace.read_text())
         assert len(actual) >= len(expected)+len(checks)
@@ -131,6 +135,18 @@ def main():
                 assert pulse == [64,253 if shape==8 else 1,k&127,k>>8], (tick,pulse)
         print('Percussion ceiling, fast-envelope slide and 3-8 gates OK')
         edges = json.loads((work/'edges.json').read_text())
+        start += 2*len(gates)
+        for i,(env,tone,shape) in enumerate(bass):
+            tick = start + 12*i
+            div = env*4*(2 if shape==14 else 1)
+            k = pack['key'](pack['CLOCK'] / (256*div))
+            for row in actual[tick:tick+12]:
+                assert row[1] == [64,1,k&127,k>>8], (tick,row)
+            phase = [e for j,m,e in edges if tick <= j < tick+12 and m==32]
+            assert len(phase)==12 and phase[0]==0, phase
+            direction = 1 if tone > 16*div else -1
+            assert 5 <= (direction*phase[-1])%64 <= 16, phase
+        print('Detuned 4:1 saw and triangle bass gates OK')
         for i, (period, tone) in enumerate(cases):
             start = len(expected)+len(checks)+96*i
             samples = [(m,e) for tick,m,e in edges if start+10 <= tick < start+96]

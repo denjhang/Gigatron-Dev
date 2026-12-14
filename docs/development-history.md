@@ -170,3 +170,19 @@ DEATHRIDE 默认改为三排键盘，汇编合并换键绘制。768 行显存检
 ## 2026-12-14 全量更新本地 AY 曲库
 
 推送 39ff635 后按原有曲目单重建 497 卷，修复 7 卷的布局问题，保留 2354 项及曲序。验证记录见 docs/audio/ay-performance.md。旧版备份在本地 build/wt-full-39ff635/previous。其他独立播放引擎未变更。
+
+## 2026-12-14 Spleen 前十秒对拍
+
+比对两首变体，输出本地 build/sp2/AB-*.wav 三路及混音，记录 C 慢速包络和 A、B 音量变化的频谱差异，详见 docs/audio/ay-performance.md。
+
+## 2026-12-14 Spleen 前 25 秒诊断
+
+定位 A 路 4 比 1 附近的方波门控消失。输出 build/sp2/25s-*.wav 与 bass-*.wav，未改合成。
+
+## 2026-12-14 修复 Spleen A 路贝斯
+
+仅更新 nq-2002-01.gt1。生成 build/sp2/bass-fixed-A.wav 和混音三段对照、前 25 秒 A/B，性能与测试见 docs/audio/ay-performance.md。
+
+## 2026-12-14 AY 全库发布 pt3-2026.12.14
+
+Spleen 试听确认后重建 497 卷。全库哈希、曲序和 2354 个内嵌曲目数据块校验通过，PT3 覆盖 1651 项，无缺卷。tests/verify.py 和 tests/ay-envelope.py 通过，另抽测 14 次 ROM 回放，未逐首试听。Pator 第 4 卷的内存调整见 docs/audio/ay-performance.md。发布包按作者、年份编排，含曲目索引和校验清单。

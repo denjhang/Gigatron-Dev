@@ -290,7 +290,13 @@ static unsigned tune_buzz(unsigned key, unsigned t, byte reverse)
                 n++;
             }
         }
-        if (delta > 24 || delta < -24) t = 0;
+        /* A small relative detune in the bass can exceed 24 timer
+           counts. Use the slide path's finer slope at the midpoint. */
+        if (!classic && n >= 4 && t >= 1024 &&
+            delta >= -(int)(t >> 5) && delta <= (int)(t >> 5)) {
+            drift = delta * slope[(2*t - delta) >> 6] / 4;
+            if (!high) drift /= 2;
+        } else if (delta > 24 || delta < -24) t = 0;
         else if (delta) {
             /* d = (fEnv/N - fTone)*4096/50. Linearize around the
                locked period. Two gates per cycle move half as far. */
@@ -333,7 +339,11 @@ static unsigned tune_buzz(unsigned key, unsigned t, byte reverse)
             if (shape == 14) wt_curve = ay_triangle;
             /* The packet currently sounding may still use slot 1. Let
                the fallback packet commit before editing that slot. */
-            wt_left = 72;
+            if (n >= 4 && t >= 1024) {
+                /* Short bass attacks cannot wait for a background fill. */
+                wt_left = 0;
+                gate_load = wt_curve;
+            } else wt_left = 72;
         }
         buzz_word = makew(1 ^ reverse, 64);
         if (n > 1) {

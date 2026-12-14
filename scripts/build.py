@@ -238,6 +238,11 @@ def compile_gt1(cc, work, name, overlay, sources, music=False, tracks=None):
             and not placed and header.is_file() and place_album_tracks(header)):
         print(f'{name}: retrying with contiguous track placement', flush=True)
         result = subprocess.run(command, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if ((result.returncode or not gt1.is_file()) and tracks is not None
+            and b'cannot fit BSS fragment' in result.stdout and 'display.c' in sources):
+        print(f'{name}: retrying with a temporary title buffer', flush=True)
+        result = subprocess.run([*command, '-DPT_TITLE_ON_STACK'], cwd=work,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if result.returncode or not gt1.is_file():
         sys.stdout.buffer.write(result.stdout)
         raise SystemExit(f'GLCC failed to produce {filename}')
