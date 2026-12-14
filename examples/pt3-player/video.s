@@ -63,7 +63,9 @@ def scope():
         nohop();label('pt_refresh');PUSH()
         MOVW(R8,R22);MOVQB(3,R22+1);MOVW(R10,R8)
         LDWI('wt_left');PEEK();BEQ('.reserve');XORI(72);BEQ('.reserve')
-        LDW(R9);SUBI(72);BRA('.deadline')
+        # Allow up to eight audio slices. wt_slice caps any remaining
+        # graphics work to a single stage when it finishes the table.
+        MOVQB(8,R22+1);LDW(R9);SUBI(72);BRA('.deadline')
         label('.reserve')
         LD(0x0a);XORI(10);BEQ('.dense')
         LDW(R9);SUBI(109);BRA('.deadline')
@@ -105,7 +107,7 @@ def scope():
         LDWI('draw_regs');ADDI(9);PEEK();ANDI(2);BEQ('.stop')
         label('.draw')
         LDWI('wt_left');PEEK();BEQ('.piano');XORI(72);BEQ('.piano')
-        CALLI('wt_slice');LD(R10);BEQ('.stop');BRA('.more')
+        CALLI('wt_slice');BRA('.more')
         label('.piano')
         CALLI('pt_lane');LDWI('draw_stage');PEEK();BNE('.more')
         INC(R8);LD(R8);XORI(3);BNE('.more');MOVQB(0,R8)
@@ -118,18 +120,35 @@ def scope():
         # Eight adjacent samples. The gate is constant within each slice.
         nohop();label('wt_slice')
         LDWI('wt_left');PEEK();SUBI(8);STW(R10);LDWI('wt_left');POKEA(R10)
-        LDW(R10);LSLW(2);ADDWI(0x701);STW(R11)
+        LDW(R10);BNE('.index')
+        # Return surplus time to one piano stage at the normal deadline.
+        MOVQB(2,R22+1);LDW(R9);SUBI(37);STW(R9)
+        LD(0x0a);XORI(10);BNE('.resume')
+        LDW(R9);SUBI(27);STW(R9)
+        label('.resume')
+        LDW(R10)
+        label('.index')
+        LSLW(2);ADDWI(0x701);STW(R11)
         LDWI('wt_mask');PEEK();BEQ('.on');ANDW(R10);BNE('.on')
         for i in range(8):
             LDI(0);POKE(R11);ADDSV(4,R11)
         RET()
         label('.on')
         LDWI('wt_curve');DEEKA(R12);LDWI('wt_stride');PEEK();STW(R13)
+        # Unit stride never wraps inside an aligned eight-sample slice.
+        LD(R13);XORI(1);BNE('.strided')
+        LDW(R10);ADDW(R12);STW(R12);MOVQB(8,R15)
+        label('.linear')
+        PEEKV(R12);POKE(R11);ADDSV(1,R12);ADDSV(4,R11);DBNE(R15,'.linear')
+        RET()
+        label('.strided')
         LDW(R10);MULW(R13);ANDI(63);STW(R14)
-        MOVQB(8,R15)
+        MOVQB(4,R15)
         label('.copy')
-        LDW(R14);ADDW(R12);PEEK();POKE(R11);ADDSV(4,R11)
-        LDW(R14);ADDW(R13);ANDI(63);STW(R14);DBNE(R15,'.copy')
+        for i in range(2):
+            LDW(R14);ADDW(R12);PEEK();POKE(R11);ADDSV(4,R11)
+            LDW(R14);ADDW(R13);ANDI(63);STW(R14)
+        DBNE(R15,'.copy')
         RET()
 
     def pitch():
@@ -142,13 +161,16 @@ def scope():
         label('.wide')
         LDW(R13);ADDI(96);STW(R13)
         label('.norm')
-        # Most AY periods are below 4096. Normalize one nibble at
-        # once, then at most three individual shifts remain.
+        # Normalize by 4, 2, 1 bits. Each shift halves the period
+        # range and subtracts one octave per bit from the divider.
         LD(R12+1);SUBI(16);BGE('.bit')
         LDW(R12);LSLW(4);STW(R12);LDW(R13);SUBI(48);STW(R13)
         label('.bit')
+        LD(R12+1);SUBI(64);BGE('.one_bit')
+        LDW(R12);LSLW();LSLW();STW(R12);LDW(R13);SUBI(24);STW(R13)
+        label('.one_bit')
         LDW(R12);BLT('.note');LSLW();STW(R12)
-        LDW(R13);SUBI(12);STW(R13);BRA('.bit')
+        LDW(R13);SUBI(12);STW(R13)
         label('.note')
         LD(R12+1);SUBI(128);ADDWI('ay_note');PEEK();SUBW(R13)
         label('.low')
@@ -216,8 +238,8 @@ def scope():
         nohop();label('dim_noise')
         LDW(R8);SUBI(1);STW(R12);LDWI('n_seen');POKEA(R12)
         LDWI(0x100);PEEK();STW(R10)
-        LDI(10);RDIVU(R12);LSLW(2);ADDI(200);ST(R16)
-        LD('sysArgs4');LSLW(2);ADDI(200);ST(R16+1)
+        # R6 has only 32 possible pairs of decimal glyph addresses.
+        LDW(R12);LSLW();LDXW(vAC,'noise_digits');STW(R16)
         # New or released gates are handled by paint_noise. Batch all
         # unchanged gray rows with the tile update in one bank visit.
         for i in range(3):
@@ -304,7 +326,20 @@ def scope():
         LDW(R12);_BEQ('.endnum')
         MOVQW(0,R8);MOVQW(0,R9);MOVQW(0,R10)
         label('.significant')
-        LDI(10);RDIVU(R15);STW(R15);LD('sysArgs4');LSLW(2);ADDI(200);STW(R17)
+        # For x <= 255, floor(x/10) == (205*x) >> 11 exactly.
+        # The product fits in one word. Keep RDIVU for wider periods.
+        LD(R15+1);_BNE('.divide')
+        LD(R15);SUBI(10);_BLT('.units')
+        MOVW(R15,R20);LDI(205);MULW(R15);STW(R21)
+        LD(R21+1);_SHRIU(3);STW(R15)
+        LSLW(2);ADDW(R15);LSLW();STW(R21)
+        LDW(R20);SUBW(R21);_BRA('.glyph')
+        label('.units')
+        LDW(R15);STW(R17);MOVQW(0,R15);LDW(R17);_BRA('.glyph')
+        label('.divide')
+        LDI(10);RDIVU(R15);STW(R15);LD('sysArgs4')
+        label('.glyph')
+        LSLW(2);ADDI(200);STW(R17)
         for i in range(3):
             LD(R19);ANDI(1<<i);_BEQ('.same_digit'+str(i))
             LD(R18);ADDI(110);ST(T3+1)
@@ -312,7 +347,15 @@ def scope():
             LD(R18);ADDI(26+18*i);ST(T2+1);LD(R13);ST(T2)
             LDWI(0x0503);BLIT()
             label('.same_digit'+str(i))
+        LD(R12+1);_BNE('.old_div')
+        LD(R12);SUBI(10);_BGE('.old_mul')
+        MOVQW(0,R12);_BRA('.next_digit')
+        label('.old_mul')
+        LDI(205);MULW(R12);STW(R21)
+        LD(R21+1);_SHRIU(3);STW(R12);_BRA('.next_digit')
+        label('.old_div')
         LDI(10);RDIVU(R12);STW(R12)
+        label('.next_digit')
         LD(R13);SUBI(4);ST(R13)
         LDW(R16);_BNE('.digit')
         LDW(R12);SUBW(R15);_BNE('.digit')
@@ -432,7 +475,7 @@ def scope():
         label('.done')
         tryhop(2);POP();RET()
 
-    code = [('IMPORT', name) for name in ('draw_regs', 'draw_stage', 'raw_seen', 'e_seen', 'n_seen', 'e_next', 'panel_dirty', 'live', 'noise_xy', 'n_last', 'ay_note', 'env_row', 'palettes', 'shades_e', 'scan_level',
+    code = [('IMPORT', name) for name in ('draw_regs', 'draw_stage', 'raw_seen', 'e_seen', 'n_seen', 'e_next', 'panel_dirty', 'live', 'noise_digits', 'noise_xy', 'n_last', 'ay_note', 'env_row', 'palettes', 'shades_e', 'scan_level',
             'key_xy', 'key_level', 'lanes', 'wt_left', 'wt_mask', 'wt_stride', 'wt_curve')]
     for name, fn in [('pt_panel',panel),('paint_n_pixels',paint_n_pixels),('paint_noise',paint_noise), ('pt_noise',noise), ('dim_noise',dim_noise), ('pt_pitch',pitch), ('pt_paint',paint), ('pt_title', title), ('pt_box',box),('pt_column',column),('pt_strip',strip),('pt_spare',spare),('pt_refresh',refresh),('pt_lane',lane),('wt_slice',wt_slice)]:
         code.extend([('EXPORT',name), ('CODE',name,fn), ('PLACE',name,0x0200,0x7fff)])

@@ -243,7 +243,7 @@ def scope():
         # Effect 05 (target 254): R12 retains this tick's state, even when
         # the countdown changes enabled for the next tick. Muted ticks count
         # too, but do not advance either instrument. A zero delay stays put.
-        LDW(R8);ADDI(30);PEEK();XORI(254);_BNE('.enabled')
+        LDXW(R8,30);STW(R23);LD(R23);XORI(254);_BNE('.enabled')
         LDXW(R8,22);_BEQ('.enabled');SUBI(1);_BNE('.gate_count')
         LD(R12);XORI(1);ST(R20);LDW(R8);ADDI(8);POKEA(R20)
         LDXW(R8,20);STW(R21);LD(R20);_BEQ('.gate_off')
@@ -260,14 +260,14 @@ def scope():
         # Keep original cursors in R21 and compute next cursors in R14.
         MOVW(R14,R21)
         for ptr, cursor, done in [(R9,R14,'.sample'), (R10,R14+1,'.orn')]:
-            LD(cursor);ADDI(1);STW(R20)
-            LDW(ptr);ADDI(1);PEEK();SUBW(R20);BGT(done+'_inc')
-            BLT(done+'_stub')
-            LDW(ptr);PEEKA(cursor);BRA(done)
-            label(done+'_stub')
-            LDW(ptr);PEEKA(cursor);MOVQB(255,R21+cursor-R14);BRA(done)
-            label(done+'_inc')
-            INC(cursor)
+            # Save the old cursor for the sample read, then advance in place.
+            # Position 255 is always a stub, even when INC would wrap.
+            LD(cursor);ADDI(1);STW(R20);ST(cursor)
+            LDW(ptr);ADDI(1);PEEK();SUBW(R20);BGT(done)
+            BEQ(done+'_loop')
+            MOVQB(255,R21+cursor-R14)
+            label(done+'_loop')
+            LDW(ptr);PEEKA(cursor)
             label(done)
         LD(R21);XORI(255);BNE('.read_sample')
         MOVIW(0x9001,R17);MOVQW(0,R18);BRA('.tone_offset')
@@ -277,19 +277,18 @@ def scope():
         label('.tone_offset')
         # Track the signed carry separately. The AY period only needs
         # 12 bits, but portamento tests the unwrapped sample offset.
-        LDW(R8);ADDI(31);PEEKA(R9)
         LDW(R15);_BEQ('.sum_ready')
         ADDW(R18);STW(R11);XORW(R15);_BGE('.no_wrap')
         LDW(R18);XORW(R15);_BLT('.no_wrap')
         LDW(R15);_BLT('.negative_wrap')
-        INC(R9);_BRA('.no_wrap')
+        INC(R23+1);_BRA('.no_wrap')
         label('.negative_wrap')
-        DEC(R9)
+        DEC(R23+1)
         label('.no_wrap')
         MOVW(R11,R18)
         label('.sum_ready')
         LD(R17+1);ANDI(64);_BEQ('.pitch')
-        LDW(R18);STXW(R8,14);LDW(R8);ADDI(31);POKEA(R9)
+        LDW(R18);STXW(R8,14);LDW(R8);ADDI(31);POKEA(R23+1)
         label('.pitch')
         LD(R21+1);XORI(255);_BEQ('.plain')
         LD(R21+1);ADDI(2);ADDW(R10);PEEK();_BEQ('.plain')
@@ -313,9 +312,9 @@ def scope():
         LDXW(R8,18);STW(R21)
         LDXW(R8,20);STW(R22);ADDW(R21);STXW(R8,18)
         LD(R20);ST(R20+1)
-        LDW(R8);ADDI(30);PEEK();ST(R23);XORI(255);_BEQ('.counter')
+        LD(R23);XORI(255);_BEQ('.counter')
         LDW(R22);_BEQ('.counter')
-        LDSB(R9);_BNE('.wide_offset')
+        LDSB(R23+1);_BNE('.wide_offset')
         LDXW(R8,22);SUBW(R21);SUBW(R22);CMPWS(R18)
         _BEQ('.counter');_BLT('.positive_offset')
         LDW(R22);_BGT('.counter');_BRA('.land')

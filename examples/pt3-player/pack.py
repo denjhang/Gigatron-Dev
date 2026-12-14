@@ -210,6 +210,7 @@ def emit(work, files, *, archive=False):
         print('const byte *fast_gate[] = {fast_gate_3,fast_gate_4,fast_gate_5,'
               'fast_gate_6,fast_gate_7,fast_gate_8};', file=out)
         array('ay_triangle', tri, 'byte')
+        array('noise_digits', [(200 + 4*(n//10)) | ((200 + 4*(n%10)) << 8) for n in range(32)])
         array('ay_down', tri[32:] + tri[:32], 'byte')
         primary = next((f for f,k in zip(files,kinds) if k == 'pt3'), files[0])
         header = primary.read_bytes()[:100] if archive else None
