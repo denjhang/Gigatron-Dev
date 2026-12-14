@@ -87,6 +87,22 @@ def main():
     bass = [(37,2400,12), (19,2400,14), (32,2016,12)]
     for env,tone,shape in bass:
         psg.extend([255,2,tone&255,3,tone>>8,11,env,12,0,13,shape]+[255]*11)
+    # Lower/upper octave lanes in every order, changing the shared
+    # envelope on entry, then leave for a plain ungated ramp.
+    pairs = [(0,2,12), (2,0,10), (1,2,14), (2,1,8), (0,1,12), (1,0,12)]
+    for low,high,shape in pairs:
+        env = 24 if shape in (10,14) else 49
+        regs = {7:56,8:0,9:0,10:0,11:env,12:0,13:shape}
+        for lane,period in [(low,2366),(high,1183)]:
+            regs[2*lane],regs[2*lane+1],regs[8+lane] = period&255,period>>8,16
+        psg.append(255)
+        for reg,value in sorted(regs.items()):
+            psg.extend([reg,value])
+        psg.extend([255,255])
+    psg.extend([255,7,63,8,16,9,0,10,0,11,49,12,0,13,12,255])
+    # Three equal notes and one independent square sharing the envelope.
+    psg.extend([255,0,64,1,1,2,64,3,1,4,64,5,1,7,56,8,16,9,16,10,16,11,20,12,0,13,12])
+    psg.extend([255]*10+[255,4,160,5,0])
     psg.append(253)
     with tempfile.TemporaryDirectory(dir=ROOT/'build') as folder:
         work = Path(folder)
@@ -106,7 +122,7 @@ def main():
                     sources+['sound.s'],tracks=['Shapes'])
         trace = work/'registers.json'
         subprocess.run(['node','tests/pt3-replay.mjs','--gt1',str(dest/'shapes.gt1'),
-                        '--gate-times',str(work/'times.json'),'--frames','3100','--visual','--edges',str(work/'edges.json'),'--trace',str(trace)],cwd=ROOT,check=True,
+                        '--gate-times',str(work/'times.json'),'--frames','3170','--visual','--edges',str(work/'edges.json'),'--trace',str(trace)],cwd=ROOT,check=True,
                        stdout=subprocess.DEVNULL)
         actual = json.loads(trace.read_text())
         assert len(actual) >= len(expected)+len(checks)
@@ -146,6 +162,21 @@ def main():
             assert len(phase)==12 and phase[0]==0, phase
             direction = 1 if tone > 16*div else -1
             assert 5 <= (direction*phase[-1])%64 <= 16, phase
+        start += 12*len(bass)
+        for i,(low,high,shape) in enumerate(pairs):
+            div = 144 if shape in (10,14) else 147
+            k = pack['key'](pack['CLOCK'] / (256*div))
+            for j in range(start+3*i,start+3*i+3):
+                for lane,slot in [(low,1),(high,3)]:
+                    assert actual[j][lane] == [64,slot^(252 if shape==8 else 0),k&127,k>>8], (j,actual[j])
+        assert actual[start+3*len(pairs)][0][1] == 3
+        last = start+3*len(pairs)+2
+        for row in actual[last:last+11]:
+            assert row[0]==row[1]==row[2] and row[0][0]<127, row
+        independent = actual[last+11][2]
+        k = pack['key'](pack['CLOCK'] / (16*160))
+        assert independent[0]<127 and independent[2:]==[k&127,k>>8], independent
+        print('Shared envelope, all six octave orders and three active lanes OK')
         print('Detuned 4:1 saw and triangle bass gates OK')
         for i, (period, tone) in enumerate(cases):
             start = len(expected)+len(checks)+96*i

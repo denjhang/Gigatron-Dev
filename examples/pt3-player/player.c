@@ -194,6 +194,29 @@ extern void scatter(const byte *curve, unsigned stride, unsigned dst, unsigned c
 static byte loaded;
 byte edge, scan_level;
 unsigned last_p, last_t, cached_key, cached_word;
+unsigned pair_lanes, mirror_lanes;
+byte pair_dirty;
+
+/* Three envelope cycles span one bass square and two octave squares.
+   Both oscillators use the same phase step. Only the gate masks differ. */
+unsigned pt_pair(unsigned lanes, unsigned period)
+{
+    pair_lanes = lanes;
+    if (retrigger) restart_lane = (byte)lanes;
+    retrigger = slow_live = 0;
+    last_p = 0;
+    buzz_word = makew(shape == 8 ? 253 : 1,64);
+    if (loaded != 128 + shape || !pair_dirty) {
+        loaded = 128 + shape;
+        wt_left = edge = 0;
+        wt_stride = 3;
+        wt_mask = 32;
+        wt_curve = shape == 10 ? ay_down : shape == 14 ? ay_triangle : ay_saw;
+        gate_load = wt_curve;
+        pair_dirty = 1;
+    }
+    return buzz_keys[period >> 4][period & 15];
+}
 int drift, fraction;
 static unsigned anchor;
 extern int pt_gate(int offset);
@@ -212,6 +235,7 @@ static void reset_buzz(void)
     gate_load = 0;
     last_p = loaded = wt_left = restart_lane = slow_live = 0;
     retrigger = 1;
+    pair_lanes = pair_dirty = 0;
     scatter(classic ? ramp : ay_saw, 1, 0x703, 64);
 }
 
@@ -487,6 +511,7 @@ static void begin(void)
     ready = 0;
     gate_tail = ticks = loops = paused = 0;
     for (;;) {
+        pair_lanes = 0;
         gate_load = 0;
         last_p = loaded = wt_left = restart_lane = slow_live = 0;
         preview[0] = noise_period = panel_age = 0;

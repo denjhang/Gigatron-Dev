@@ -504,6 +504,8 @@ const chord = Buffer.alloc(6);
 let buzzTicks = 0, tableTicks = 0, gateTicks = 0, gateChanges = 0, oldEdge = 0;
 const [left, mask, stride, edge, table] = hasTables ?
     ['wt_left', 'wt_mask', 'wt_stride', 'edge', 'wt_curve'].map(name => address(name)) : [];
+const pairDirty = hasTables && map.fragments.some(f => f.name === 'pair_dirty')
+    ? address('pair_dirty') : 0;
 function checkWave() {
     const base = ram[table] + 256 * ram[table+1];
     const offset = base >= 32768 ? 32768 : 0;
@@ -538,6 +540,19 @@ function recordTick(cycle) {
             tableTicks++;
             assert.equal(ram[left], 0, 'Selected unfinished wave');
             checkWave();
+        }
+    }
+    if (pairDirty && ram[pairDirty] && ram[stride] === 3 && ram[mask] === 32) {
+        const lanes = [0x1fa,0x2fa,0x3fa].filter(a => key(a) && (ram[a+1]&1));
+        const bass = lanes.find(a => (ram[a+1]&3) === 1);
+        const octave = lanes.find(a => (ram[a+1]&3) === 3);
+        if (bass && octave) {
+            assert.equal(key(bass),key(octave),'Shared step at '+count);
+            const src = ram[table] + 256*ram[table+1];
+            for (let x=0;x<64;x++) {
+                const value = ram[src+(src>=32768?32768:0)+((3*x)&63)];
+                assert.equal(ram[0x703+4*x],x&16 ? value : 0,'Octave gate at '+count+' bin '+x);
+            }
         }
     }
     pitches.update(chord);
