@@ -160,7 +160,10 @@ def emit(work, files, *, archive=False):
         # Dense albums already carry titles and credits.
         # Omit the duplicate PT3 text, retaining the table at byte 99.
         trim = 0
-        if sum(f.stat().st_size for f in files) > 42900 and all(f.suffix.lower() == '.pt3' for f in files):
+        # The standalone PT3/Pator player needs space for the fast
+        # triangle path and display buffers even below the archive limit.
+        trim_limit = 42900 if archive else 39000
+        if sum(f.stat().st_size for f in files) > trim_limit and all(f.suffix.lower() == '.pt3' for f in files):
             trim = 99
             versions = [f.read_bytes()[13] for f in files]
             if len(set(versions)) == 1 and 49 <= min(versions) <= 56:
