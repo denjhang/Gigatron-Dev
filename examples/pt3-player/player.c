@@ -685,10 +685,10 @@ int main(void)
            bounded turn for pending work instead of waiting indefinitely
            for a free scanline. 72 still waits for the next commit. */
         if (RASTER_B == 10 && (signed char)(frameCount-frame) >= 0 &&
-            !pt_spare(frame, line)) {
+            (frameCount != frame || !pt_spare(frame, line))) {
             if (ticks & 1) {
                 if (wt_left && wt_left != 72) wt_slice();
-                else if ((ticks & 7) == 1) {
+                else if ((ticks & 3) == 1) {
                     pt_lane(bar);
                     if (!draw_stage && ++bar == 3) bar = 0;
                 }
@@ -710,16 +710,18 @@ int main(void)
                 clock_pending = 0;
             } else {
                 list_step();
-                if (list_dirty && RASTER_C == 246 && pt_spare(frame, line)) list_step();
+                if (list_dirty && RASTER_C == 246 && pt_spare(frame, line + 60)) list_step();
             }
         }
+        /* A strip resets transport_age. Avoid forcing the decimal panel
+           into the same busy tick, but still use available raster time. */
         if (!panel_dirty) panel_age = 0;
-        else if (pt_spare(frame, line) || panel_age >= 5) {
+        else if (pt_spare(frame, line) || (panel_age >= 5 && (!list_dirty || transport_age))) {
             pt_panel();
             panel_age = 0;
         } else panel_age++;
-        /* A ten-column plot can take 165 scanlines in A-C-. The
-           normal refresh guard already reserves the first 100. */
+        /* A 16-column plot can take 165 scanlines in A-C-. The
+           normal refresh guard already reserves the first 110. */
         bar = pt_refresh(frame, draw_stage == 4 ? line - 72 : line, bar);
     }
 }

@@ -8,6 +8,19 @@ def scope():
     def leave():
         MOVIW('SYS_ExpanderControl_v4_40','sysFn');LDW(R23);SYS(40)
 
+    def window():
+        # Derive the 32 display pages from the ring origin on scroll
+        # instead of reserving 112 bytes for four overlapping copies.
+        nohop();label('pt_window')
+        LDWI(0x100);PEEK();ADDI(88);STW(R9)
+        LDW(R8);LSLW(3);STW(R8);ADDW(R9);STW(R10)
+        LDWI(0x1b0);PEEK();SUBW(R10);BEQ('.same_window')
+        MOVIW(0x1b0,R10);MOVQB(32,R11)
+        label('.window_row')
+        LD(R8);ANDI(31);ADDW(R9);DOKE(R10)
+        INC(R8);INC(R10);INC(R10);DBNE(R11,'.window_row')
+        label('.same_window');RET()
+
     def box():
         nohop();label('pt_box')
         enter()
@@ -81,10 +94,17 @@ def scope():
         LDWI('wt_left');PEEK();BEQ('.reserve');XORI(72);BEQ('.reserve')
         # Allow up to eight audio slices. wt_slice caps any remaining
         # graphics work to two stages, each checked against the deadline.
-        MOVQB(8,R22+1);LDW(R9);SUBI(80);BRA('.deadline')
+        MOVQB(8,R22+1);LDW(R9);SUBI(88);BRA('.deadline')
         label('.reserve')
         LD(0x0a);XORI(10);BEQ('.dense')
-        LDW(R9);SUBI(100);BRA('.deadline')
+        LD(0x0b);XORI(246);BNE('.normal')
+        # In A--- allow a pending continuation plus three new stages.
+        # Each stage still checks the audio deadline independently.
+        LDWI('draw_stage');PEEK();BEQ('.three');INC(R22+1)
+        label('.three')
+        LDW(R9);SUBI(84);BRA('.deadline')
+        label('.normal')
+        LDW(R9);SUBI(110);BRA('.deadline')
         label('.dense')
         LDW(R9);SUBI(136)
         label('.deadline')
@@ -94,12 +114,7 @@ def scope():
         # an old (late) line on the new frame only shortens the budget.
         LD('videoY');ST(T0)
         LD('frameCount');SUBW(R22);ST(T1);LDSB(T1);BGT('.stop');BEQ('.current_frame')
-        # Before the deadline frame, a full vertical blank yields extra
-        # vCPU slots in ABC-. Don't credit a partial blank or mode 2/3.
-        ADDI(1);BLT('.draw');LDW(R9);BGE('.draw');ADDI(105);BLT('.prior')
-        LD(0x0a);XORW(0x0c);ANDI(255);BEQ('.prior')
-        LDW(R9);ADDI(64);BGE('.draw');ADDWI(521);BRA('.test')
-        label('.prior')
+        ADDI(1);BLT('.draw')
         LDW(R9);ADDWI(521);BRA('.test')
         label('.current_frame')
         LDW(R9)
@@ -107,8 +122,10 @@ def scope():
         STW(R10);LD(T0);ANDI(1);BNE('.blank')
         LD(T0);LSLW();ADDI(44);BRA('.compare_time')
         label('.blank')
-        LD(0x0a);XORW(0x0c);ANDI(255);BNE('.credit')
-        LDI(41);BRA('.compare_time')
+        LD(0x0a);XORI(10);BEQ('.credit')
+        # In blanking videoY advances by two per line. Count the remaining
+        # work conservatively, without charging a full blank up front.
+        LD(T0);SUBI(179);ANDI(255);SUBI(37);BRA('.compare_time')
         label('.credit')
         # In ABC- one blank line provides over three visible lines of
         # work. videoY advances by two from $b3, including the wrap.
@@ -122,8 +139,8 @@ def scope():
         LDWI('wt_left');PEEK();BEQ('.idle');XORI(72);BNE('.stop')
         label('.idle')
         LD(0x0a);XORI(10);BEQ('.stop')
-        LDWI('draw_stage');PEEK();BEQ('.draw')
-        LDWI('draw_regs');ADDI(9);PEEK();ANDI(2);BEQ('.stop')
+        LDWI('draw_stage');PEEK();BEQ('.draw');SUBI(1);BNE('.stop')
+        LDWI(v('draw_regs')+9);PEEK();ANDI(2);BEQ('.stop')
         label('.draw')
         LDWI('wt_left');PEEK();BEQ('.piano');XORI(72);BEQ('.piano')
         CALLI('wt_slice');BRA('.more')
@@ -148,16 +165,17 @@ def scope():
         LDWI('wt_left');POKEA(R10)
         LDW(R10);BNE('.index')
         # DBNE consumes one count on return. Leave room for prepare + render.
-        MOVQB(3,R22+1);LDW(R9);SUBI(20);STW(R9)
+        MOVQB(3,R22+1);LDW(R9);SUBI(22);STW(R9)
         LD(0x0a);XORI(10);BNE('.resume')
-        LDW(R9);SUBI(36);STW(R9)
+        LDW(R9);SUBI(26);STW(R9)
         label('.resume')
         LDW(R10)
         label('.index')
         LSLW(2);ADDWI(0x701);STW(R11)
         LD(R15);_BEQ('.on')
-        tryhop(60);label('.zeros')
-        for i in range(8):
+        LSLW();ST(R15)
+        tryhop(44);label('.zeros')
+        for i in range(4):
             LDI(0);POKE(R11);ADDSV(4,R11)
         DBNE(R15,'.zeros');RET()
         tryhop(100);label('.on')
@@ -173,10 +191,11 @@ def scope():
         tryhop(100);label('.twice')
         LD(R13);XORI(2);_BNE('.strided')
         LDW(R10);LSLW();ANDI(63);ADDW(R12);STW(R12)
-        for i in range(8):
-            PEEKV(R12);POKE(R11)
-            if i < 7: ADDSV(2,R12);ADDSV(4,R11)
-        RET()
+        MOVQB(2,R15)
+        label('.double_step')
+        for i in range(4):
+            PEEKV(R12);POKE(R11);ADDSV(2,R12);ADDSV(4,R11)
+        DBNE(R15,'.double_step');RET()
         tryhop(60);label('.strided')
         LDW(R10);MULW(R13);ANDI(63);STW(R14)
         MOVQB(4,R15)
@@ -250,22 +269,23 @@ def scope():
         MOVQW(0,R12)
         for i in range(3):
             tag=str(i)
-            LDWI(v('live')+6+4*i);PEEK();STW(R13);ANDI(4);_BEQ('.no_e'+tag)
+            tryhop(112)
+            LDWI(v('live')+6+4*i);PEEK();STW(R13);ANDI(4);BEQ('.no_e'+tag)
             LD(R12);ORI(1<<i);ST(R12)
             label('.no_e'+tag)
-            LD(R13);ANDI(128);_BEQ('.off_n'+tag)
+            LD(R13);ANDI(128);BEQ('.off_n'+tag)
             # Keep E bits in R12 low. High = 0 none, 1..3 sole low T+N,
             # 4 shared or too fast to sample. Never chop another voice's noise.
-            LD(R12+1);_BNE('.shared'+tag)
-            LD(R13);ANDI(16);_BEQ('.shared'+tag)
-            LDWI(v('live')+5+4*i);PEEK();SUBI(4);_BLT('.shared'+tag)
-            MOVQB(i+1,R12+1);_BRA('.have_n'+tag)
+            LD(R12+1);BNE('.shared'+tag)
+            LD(R13);ANDI(16);BEQ('.shared'+tag)
+            LDWI(v('live')+5+4*i);PEEK();SUBI(4);BLT('.shared'+tag)
+            MOVQB(i+1,R12+1);BRA('.have_n'+tag)
             label('.shared'+tag);MOVQB(4,R12+1)
             label('.have_n'+tag)
             LDW(R8)
             label('.off_n'+tag)
             STW(R13)
-            LDWI(v('n_last')+i);PEEK();SUBW(R13);_BEQ('.skip_n'+tag)
+            LDWI(v('n_last')+i);PEEK();SUBW(R13);BEQ('.skip_n'+tag)
             MOVIW(v('n_last')+i,R9)
             LDWI(0x100);PEEK();STW(R10);ADDI(26+i*18);STW(R11)
             MOVIW(v('lanes')+12*i,R18);CALLI('paint_noise');CALLI('paint_n_pixels')
@@ -296,8 +316,7 @@ def scope():
             LD(R10);ADDI(110);ST(T3+1);LD(R16+digit);ST(T3)
             MOVQB(236+4*digit,T2);LD(R10);ADDI(80);ST(T2+1);LDWI(0x0503);BLIT()
         for i in range(3):
-            LD(R17+2*i);BEQ('.copy_n'+str(i));BRA('.dim_done'+str(i))
-            label('.copy_n'+str(i))
+            LD(R17+2*i);BNE('.dim_done'+str(i))
             LD(R10);ADDI(80);ST(T3+1);MOVQB(236,T3)
             LD(R10);ADDI(26+18*i);ST(T2+1);MOVQB(41,T2)
             LDWI(0x0507);BLIT()
@@ -428,28 +447,28 @@ def scope():
         # wavX includes both the slot and the phase XOR. The upper
         # octave of a pair uses slot 3. wavA=64 is unity in both slots.
         MOVQB(7,R11+1);LD(R10);SUBI(64);STW(R13)
-        # Sample one near each seventh bin, breaking 9:1 aliasing.
+        # Sample the eight display landmarks through the hardware address XOR.
         MOVIW('wave_bins',R12);MOVQW(R15,R14)
         tryhop(40);label('.read_wave')
         PEEKV(R12);XORW(R10+1);ST(R11);PEEKV(R11);ADDW(R13)
         ADDWI('wave_height');PEEK();POKE(R14)
-        INCV(R12);INC(R14);LD(R14);SUBI(R20);BNE('.read_wave')
+        INCV(R12);INC(R14);LD(R14);SUBI(R19);BNE('.read_wave')
         _BRA('.samples')
         label('.plain_shape')
         # Slow envelopes modulate a square. Show R13 rather than the
         # carrier, which has no separate envelope table in this mode.
         LDWI(v('live')+3);PEEK();ADDWI('env_offset');PEEK()
-        ADDWI('env_icons');STW(T3);MOVQW(R15,T2);COPYN(10)
+        ADDWI('env_icons');STW(T3);MOVQW(R15,T2);COPYN(8)
         label('.samples')
-        LDW(R8);LSLW(3);STW(R11);LDW(R8);LSLW();ADDW(R11)
+        LDW(R8);LSLW(3)
         ADDWI('wave_cache');STW(R11)
-        for j in range(5):
+        for j in range(4):
             LDXW(R11,2*j);SUBW(R15+2*j);_BNE('.wave_draw')
         _BRA('.wave_exit')
         label('.wave_draw')
         # Split sampling and painting so neither can occupy two raster
         # slots. The keyboard snapshot is dead after stage 1.
-        MOVIW('draw_regs',T2);MOVQW(R15,T3);COPYN(10)
+        MOVIW('draw_regs',T2);MOVQW(R15,T3);COPYN(8)
         # Same guard as main() when the plot follows in this tick.
         LDW(R9);SUBI(72);STW(R9)
         LDWI('draw_stage');POKEQ(4);tryhop(2);POP();RET()
@@ -458,21 +477,24 @@ def scope():
 
     def scope_pixels():
         label('pt_scope_pixels');PUSH()
-        LDW(R8);LSLW(3);ADDW(R8);ADDW(R8);ADDWI('wave_cache');STW(T2)
-        MOVIW('draw_regs',T3);COPYN(10)
-        MOVIW('draw_regs',T3);MOVQW(R15,T2);COPYN(10)
+        LDW(R8);LSLW(3);ADDWI('wave_cache');STW(T2)
+        MOVIW('draw_regs',T3);COPYN(8)
+        MOVIW('draw_regs',T3);MOVQW(R15,T2);COPYN(8)
         LDWI(0x100);PEEK();STW(R13);ADDI(115);ST(R12+1)
         LD(R8);LSLW(4);ADDW(R8);ADDW(R8);ADDI(26);ADDW(R13);ST(R14+1)
         MOVQB(87,R14);MOVQW(R15,R11);LD(R15);STW(R13)
         enter()
-        # One 1x5 BLIT per column. Zero page staging lets us read wave
+        # One 2x5 BLIT per pair of heights. Zero page staging lets us read wave
         # data above $8000 before selecting the display bank.
         tryhop(60);label('.wave_column')
-        LD(R13);LSLW(3);ADDI(200);STW(R20)
-        PEEKV(R11);ST(R13);ADDW(R20);ST(R12)
-        MOVW(R12,T3);MOVW(R14,T2);LDWI(0x0501);BLIT()
-        INC(R14);INC(R11);LD(R11);SUBI(R20);BNE('.wave_column')
+        LD(R13);LSLW(2);ADDW(R13);STW(R20)
+        PEEKV(R11);ST(R13);ADDW(R20);LSLW();ADDI(200);ST(R12)
+        MOVW(R12,T3);MOVW(R14,T2);LDWI(0x0502);BLIT()
+        INC(R14);INC(R14);INC(R11);LD(R11);SUBI(R19);BNE('.wave_column')
         leave()
+        # Release the extra plot guard before timing the next lane.
+        # In a forced single-stage call R9 is caller-saved.
+        LDW(R9);ADDI(72);STW(R9)
         LDWI('draw_stage');POKEQ(0);tryhop(2);POP();RET()
 
     def lane():
@@ -543,7 +565,7 @@ def scope():
         SUBI(1);LSLW();LDXW(vAC,'noise_xy')
         label('.no_overlay');STW(R17)
         LD(R19);ANDI(4);_BNE('.keep_wave')
-        LDW(R8);LSLW(3);ADDW(R8);ADDW(R8);ADDWI('wave_cache');POKEQ(255)
+        LDW(R8);LSLW(3);ADDWI('wave_cache');POKEQ(255)
         label('.keep_wave')
         enter()
         # A retained key will be fully overwritten, including shade changes.
@@ -565,11 +587,17 @@ def scope():
             label('.dim'+str(x));ADDI(src);ST(T3)
             LDWI(0x0503);BLIT()
         LD(R19);ANDI(4);_BNE('.bar')
-        MOVQB(87,T2);LD(R20+1);SUBI(6);ST(T2+1)
-        LD(R20);ANDI(127);STW(R11);LDWI(0x100);PEEK();ADDW(R11);ST(T3+1)
+        # Shared leading slope and shape-specific tail. Keep x=103
+        # clear before PERIOD and restrict both copies to five rows.
         LDSB(R20);BLT('.right_icon');LDI(232);BRA('.icon')
-        label('.right_icon');LDI(242)
-        label('.icon');ST(T3);LDWI(0x050a);BLIT()
+        label('.right_icon');LDI(240)
+        label('.icon');ST(R11)
+        LDWI(0x100);PEEK();STW(R13);ADDI(85);ST(R11+1)
+        MOVQB(87,T2);LD(R20+1);SUBI(6);ST(T2+1)
+        MOVW(R11,T3);LDWI(0x0508);BLIT()
+        MOVQB(95,T2);LD(R20+1);SUBI(6);ST(T2+1)
+        LD(R20);ANDI(127);ADDW(R13);ST(R11+1)
+        MOVW(R11,T3);LDWI(0x0508);BLIT()
         label('.bar')
         # R12 holds the prior gain. The lane cache now stores E/T ink at +2.
         LD(R19+1);SUBW(R12);_BEQ('.painted')
@@ -597,7 +625,7 @@ def scope():
 
     code = [('IMPORT', name) for name in ('wave_bins','wave_height','wave_cache','env_icons','env_offset','small_font', 'draw_regs', 'draw_stage', 'raw_seen', 'e_seen', 'n_seen', 'e_next', 'panel_dirty', 'live', 'noise_digits', 'noise_xy', 'n_last', 'ay_note', 'env_row', 'palettes', 'shades_e', 'scan_level',
             'meter_height', 'decimal_pair', 'chop', 'key_xy', 'key_level', 'lanes', 'wt_left', 'wt_mask', 'wt_stride', 'wt_curve')]
-    for name, fn in [('pt_panel',panel),('paint_n_pixels',paint_n_pixels),('paint_noise',paint_noise), ('pt_noise',noise), ('dim_noise',dim_noise), ('pt_pitch',pitch), ('pt_paint',paint), ('pt_title', title), ('pt_text4',text4), ('pt_box',box),('pt_column',column),('pt_strip',strip),('pt_spare',spare),('pt_refresh',refresh),('pt_lane',lane),('pt_scope',scope_wave),('pt_scope_pixels',scope_pixels),('wt_slice',wt_slice)]:
+    for name, fn in [('pt_panel',panel),('paint_n_pixels',paint_n_pixels),('paint_noise',paint_noise), ('pt_noise',noise), ('dim_noise',dim_noise), ('pt_pitch',pitch), ('pt_paint',paint), ('pt_title', title),('pt_window',window), ('pt_text4',text4), ('pt_box',box),('pt_column',column),('pt_strip',strip),('pt_spare',spare),('pt_refresh',refresh),('pt_lane',lane),('pt_scope',scope_wave),('pt_scope_pixels',scope_pixels),('wt_slice',wt_slice)]:
         code.extend([('EXPORT',name), ('CODE',name,fn), ('PLACE',name,0x0200,0x7fff)])
     module(name='video.s', code=code)
 

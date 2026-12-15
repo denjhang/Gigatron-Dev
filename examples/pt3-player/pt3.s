@@ -14,6 +14,10 @@ def scope():
         LDW(R8);ADDI(6);STW(R14);PEEK();_BEQ('.read')
         SUBI(1);POKE(R14);_BRA('.return')
         label('.read')
+        # Any command, even a control-only cell, can change the held note.
+        LDW(R8);ADDI(30);STW(R15);PEEK();XORI(253);_BNE('.new_cell')
+        POKE(R15)
+        label('.new_cell')
         DEEKV(R8);STW(R12);MOVQW(0,R9)
         label('.next')
         PEEKV(R12);INCV(R12);STW(R13)
@@ -190,26 +194,34 @@ def scope():
         LDWI('retrigger');PEEK();_BNE('.retune')
         # Do not hit the invalidated cache when the raw divider is zero.
         LDWI('last_p');DEEK();_BEQ('.retune');STW(R11)
-        LDWI('buzz_period');DEEK();SUBW(R11);_BNE('.retune')
+        LDWI('buzz_period');DEEK();SUBW(R11);_BNE('.free_check')
         MOVW(R22,R11);LDWI('last_t');DEEK();SUBW(R11);_BEQ('.tone_hit')
-        # Small bass slides stay on the existing WT. Take the absolute
-        # value before dividing, matching C truncation toward zero.
         ADDI(32);_BLT('.retune');SUBI(64);_BGT('.retune')
-        LD(R11+1);SUBI(4);_BLT('.retune')
-        LDWI('anchor');DEEK();_BNE('.has_anchor')
-        # A detuned, ungated triangle stays on its current curve until
-        # the square enters the +/-24 count lock window. Only take the
-        # central 3/4..5/4 band, where the nearest ratio is one.
+        LDWI('anchor');DEEK();_BEQ('.free_check');STW(R12)
+        LD(R11+1);SUBI(4);_BGE('.has_anchor');_BRA('.retune')
+        label('.free_check')
+        # A free triangle stays ungated between the 1:1 and 2:1
+        # lock windows, even when both chip dividers are sliding.
         LDWI('shape');PEEK();ANDI(11);XORI(10);_BNE('.retune')
         LDWI('wt_mask');PEEK();_BNE('.retune')
-        LDWI('buzz_period');DEEK();LSLW(2);STW(R12);LSLW(2);SUBW(R11)
-        _BGE('.distance');STW(R13);LDI(0);SUBW(R13)
-        label('.distance')
-        STW(R13);SUBW(R12);_BGT('.retune')
-        LDW(R13);SUBI(24);_BLE('.retune')
-        LDWI('last_t');DOKEA(R11);_BRA('.tone_hit')
+        LDWI('buzz_period');DEEK();STW(R14);SUBI(2);_BEQ('.min_tri')
+        LDW(R14);LSLW(4);STW(R13)
+        LDW(R22);SUBW(R13);SUBI(24);_BLE('.retune')
+        ADDI(48);SUBW(R13);_BGE('.retune');_BRA('.free_key')
+        label('.min_tri')
+        # Below 64 no ratio search runs. Up to 143 the slope is
+        # saturated at 255. A detune of >=2 always exceeds 128,
+        # even in half-rate mode. Preserve exact locks and their edges.
+        LDW(R22);_BEQ('.retune');SUBI(64);_BLT('.free_key')
+        SUBI(80);_BGE('.retune')
+        LDW(R22);ADDI(1);ANDI(31);SUBI(3);_BLT('.retune')
+        label('.free_key')
+        LDWI('last_p');DOKEA(R14);LDWI('last_t');DOKEA(R22)
+        LDW(R10);_SHRIU(4);LSLW();LDXW(vAC,'buzz_keys');STW(R9)
+        LD(R10);ANDI(15);LSLW();ADDW(R9);DEEK();STW(R8)
+        LDWI('cached_key');DOKEA(R8);_BRA('.tone_hit')
         label('.has_anchor')
-        STW(R12);SUBW(R11);STW(R13)
+        LDW(R12);SUBW(R11);STW(R13)
         _BGE('.abs_slide');LDI(0);SUBW(R13)
         label('.abs_slide')
         STW(R14);SUBI(96);_BGT('.retune')
@@ -328,6 +340,11 @@ def scope():
         label('pt_instrument')
         PUSH()
         sample_noise_gate('0')
+        # Target 253 tags an invariant, noise-free, single-line loop. Its
+        # cached period/gates/gain still go through pt_buzz and pt_output.
+        LDXW(R8,30);STW(R23);LD(R23);XORI(253);BNE('.uncached')
+        POP();RET()
+        label('.uncached')
         # Load sample, ornament, skip/distance, enabled/envelope, note/volume,
         # sp/op, tone offset and gain slide into R9..R16 in one transfer.
         LDW(R8);ADDI(2);STW(T3);MOVQW(R9,T2);COPYN(16)
@@ -335,7 +352,7 @@ def scope():
         # the countdown changes enabled for the next tick. Muted ticks count
         # too, but do not advance either instrument. A zero delay stays put.
         LDWI('stc_cursor');PEEK();STW(R22);_BNE('.enabled')
-        LDXW(R8,30);STW(R23);LD(R23);XORI(254);_BNE('.enabled')
+        LD(R23);XORI(254);_BNE('.enabled')
         LDXW(R8,22);_BEQ('.enabled');SUBI(1);_BNE('.gate_count')
         LD(R12);XORI(1);ST(R20);LDW(R8);ADDI(8);POKEA(R20)
         LDXW(R8,20);STW(R21);LD(R20);_BEQ('.gate_off')
@@ -469,7 +486,17 @@ def scope():
         # enough time to update another lane on some mode-1 ticks.
         LD(R17);ANDI(62);_BNE('.offset_delta')
         LDSB(R17+1);_BGE('.noise_zero')
-        LDXW(R8,24);_BEQ('.gate');STW(R15);_BRA('.env_add')
+        LDXW(R8,24);_BNE('.add_offset')
+        # No envelope delta, noise, pitch accumulation, gain slide,
+        # timer, or changing cursor. STC branches around this block.
+        LDXW(R8,12);SUBW(R14);_BNE('.gate')
+        LDW(R17);ANDI(128);_BNE('.gate')
+        LD(R17+1);ANDI(64);_BNE('.gate')
+        LDXW(R8,28);_BNE('.gate')
+        LD(R23);XORI(254);_BEQ('.gate')
+        LDW(R8);ADDI(30);POKEQ(253);_BRA('.gate')
+        label('.add_offset')
+        STW(R15);_BRA('.env_add')
         label('.noise_zero')
         LDXW(R8,26);STW(R15);_BRA('.period')
         label('.offset_delta')
@@ -860,9 +887,9 @@ def scope():
         label('.packed_gate')
         LDWI('gate_load');DOKEI(0)
         label('pt_copywave')
-        MOVQB(8,R12)
+        MOVQB(16,R12)
         label('.burst')
-        for i in range(8):
+        for i in range(4):
             PEEKV(R10);POKE(R11);ADDSV(1,R10);ADDSV(4,R11)
         DBNE(R12,'.burst')
         RET()

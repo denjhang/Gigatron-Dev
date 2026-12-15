@@ -132,6 +132,14 @@ def main():
         psg.extend([255,2,period&255,3,period>>8,7,61,8,0,9,16,10,0,11,0,12,0])
         if period == 400:
             psg.extend([13,shape])
+    # Sweep both dividers without R13 writes. The ungated triangle
+    # must change pitch, then yield to a real 2:1 lock at the boundary.
+    unlocked = [(40, 1920), (41, 1968), (42, 1369), (43, 2727), (44, 2816)]
+    for i,(env,tone) in enumerate(unlocked):
+        psg.extend([255,2,tone&255,3,tone>>8,11,env,12,0])
+        if not i:
+            psg.extend([13,14])
+        psg.extend([255]*11)
     psg.append(253)
     with tempfile.TemporaryDirectory(dir=ROOT/'build') as folder:
         work = Path(folder)
@@ -151,7 +159,7 @@ def main():
                     sources+['sound.s'],tracks=['Shapes'])
         trace = work/'registers.json'
         subprocess.run(['node','tests/pt3-replay.mjs','--gt1',str(dest/'shapes.gt1'),
-                        '--gate-times',str(work/'times.json'),'--frames','3300','--visual','--edges',str(work/'edges.json'),'--trace',str(trace)],cwd=ROOT,check=True,
+                        '--gate-times',str(work/'times.json'),'--frames','3400','--visual','--edges',str(work/'edges.json'),'--trace',str(trace)],cwd=ROOT,check=True,
                        stdout=subprocess.DEVNULL)
         actual = json.loads(trace.read_text())
         assert len(actual) >= len(expected)+len(checks)
@@ -222,6 +230,12 @@ def main():
                 assert pulse == [64,1,key&127,key>>8], (i,pulse)
             else:
                 assert pulse[:2] == [89,2], (i,pulse)
+        start = last + 12 + len(triangles)
+        for i,(env,tone) in enumerate(unlocked):
+            div = env * (4 if tone == env*64 else 2)
+            k = pack['key'](pack['CLOCK'] / (256*div))
+            assert actual[start+12*i+11][1] == [64,1,k&127,k>>8], (env,tone,actual[start+12*i+11])
+        print('Free triangle sweep and 2:1 lock OK')
         print('Minimum-period triangle with sliding tone gate OK')
         print('Shared envelope, one- and two-octave pairs and three active lanes OK')
         print('Detuned 4:1 saw and triangle bass gates OK')

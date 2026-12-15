@@ -34,28 +34,40 @@ def emit(array):
         shift = 8 - divisor.bit_length()
         return notes[(divisor << shift)-128] + shift*12
     array('ay_note', [short_note(i) for i in range(128)] + notes, 'byte')
-    # A falling/rising ramp followed by silence, hold, reset or reflection.
-    down = [4, 3, 2, 1, 0]
+    # Eight landmarks across 16 columns. Preserve flat rests and
+    # hard resets, but give a two-step slope a one-pixel midpoint.
+    def pair(a, b):
+        if abs(a-b) <= 1:
+            return [8 << b]*2
+        if abs(a-b) == 2:
+            return [8 << ((a+b)//2), 8 << b]
+        return [8 << a, sum(8 << y for y in range(min(a,b),max(a,b)+1))]
+    array('wave_tiles', [pixel for a in range(5) for b in range(5)
+                         for pixel in pair(a,b)], 'byte')
+
+    # Gray reference: store the two shared attacks at y=85 and the
+    # four possible tails at y=90..105. Bit 7 selects the rising half.
+    down = [4, 3, 1, 0]
     up = down[::-1]
-    reset = [5]
-    icons = [down+[0]*5, up+reset+[0]*4, down+reset+down[1:], down+up,
-             down+reset+[4]*4, up+reset+up[1:], up+[4]*5, up+down]
-    shapes = [0]*4+[1]*4+[2,0,3,4,5,6,7,1]
-    array('env_icons', sum(icons, []), 'byte')
-    array('env_row', [85+5*(i//2)+128*(i%2) for i in shapes], 'byte')
-    array('env_offset', [10*i for i in shapes], 'byte')
-    # A 1x5 tile joins the preceding point to this point. Adjacent
-    # heights need one pixel. A reset column (5) spans all five rows.
-    def column(a, b):
-        if b >= 5:
-            return 0xf8
-        if a >= 5 or abs(a-b) <= 1:
-            return 8 << b
-        return sum(8 << n for n in range(min(a,b),max(a,b)+1))
-    array('wave_tiles', [column(a,b) for a in range(6) for b in range(8)], 'byte')
+    heads = [down, up]
+    tails = [[0]*4, [4]*4, down, up]
+    shapes = [0]*4+[4]*4+[2,0,3,1,7,5,6,4]
+    # A symmetric two-pixel apex reads as a triangle at 1x. A reset
+    # joins the last level vertically rather than leaving a gap.
+    rise = [8 << y for y in (0,0,1,1,2,3,3,4)]
+    fall = [8 << y for y in (4,4,3,3,2,1,1,0)]
+    gray = fall + rise
+    for tail in ([8]*8, [128]*8, list(reversed(rise)), list(reversed(fall))):
+        for previous in (8,128):
+            gray.extend([tail[0] if previous == tail[0] else 0xf8] + tail[1:])
+    array('env_gray', gray, 'byte')
+    array('env_icons', [v for head in heads for tail in tails for v in head+tail], 'byte')
+    array('env_row', [90+5*(i%4)+128*(i//4) for i in shapes], 'byte')
+    array('env_offset', [8*i for i in shapes], 'byte')
     # The five levels compress the AY DAC's exponential curve. Include
     # wavA offsets 0..31, saturating with the ROM's seventh-bit clamp.
-    array('wave_bins', [4*x for x in (0,7,14,20,28,34,42,49,55,63)], 'byte')
+    # Stagger the taps to keep octave gates from collapsing to one phase.
+    array('wave_bins', [4*x for x in (0,10,17,27,36,46,53,63)], 'byte')
     array('wave_height', [sum(i >= t for t in (3, 10, 22, 45))
                           for i in range(96)], 'byte')
     # High byte: narrow white stem, full white (C/F), or black palette offset.

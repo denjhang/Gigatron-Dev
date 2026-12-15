@@ -18,8 +18,8 @@ extern int poll_song(void);
 
 enum { INK = 0x10, PANEL = 0x20, SKY = 0x39, WHITE = 0x3f,
        CYAN = 0x3c, GOLD = 0x0f, RED = 0x03, GREEN = 0x0c, KEY = 0x3f };
-extern const byte env_icons[], wave_tiles[], shades_e[];
-byte wave_cache[3][10];
+extern const byte env_gray[], wave_tiles[], shades_e[];
+byte wave_cache[3][8];
 const byte *palettes[] = {shades_a, shades_b, shades_c};
 const byte lane_colors[] = {RED, GOLD, GREEN};
 /* T key, E/T inks, E key, flags and level, icon and page, ink and scan. */
@@ -127,18 +127,13 @@ static const char *options[] = {
     "BUZZ  WAVETABLE ", "BUZZ  SAW       ", "BUZZ  WAVA      ", "BUZZ  WAVX      ",
     "BUZZ  WAVA+WAVX ", "OCT   1X        ", "OCT   2X        ", "OCT   AUTO      "
 };
-/* Four 32-row views overlap by 24 rows. */
-static byte windows[112];
+extern void pt_window(int first_row);
 byte list_dirty;
 
 static void cache_list(void)
 {
     int i, j, y;
     char text[28];
-    for (j = 0; j < 56; j++) {
-        windows[j*2] = videoTable[0] + 88 + (j & 31);
-        windows[j*2+1] = 0;
-    }
     for (i = 0, y = 0; i < total; i++, y += 10) {
         BOX(160,y,72,10,INK);
         number(160,y,makew(CYAN,INK),i+1);
@@ -234,7 +229,7 @@ void list_step(void)
                 if (rebuild || settings) part = 0;
             }
         } else {
-            memcpy(videoTable + 176, windows+16*top, 64);
+            pt_window(top);
             part = 0;
         }
         return;
@@ -248,7 +243,7 @@ void list_step(void)
             incoming = first + slot;
             if (incoming >= total) incoming -= total;
             part = 1;
-        } else if (!rebuild) memcpy(videoTable + 176, windows, 64);
+        } else if (!rebuild) pt_window(0);
         return;
     }
     next = locate(cursor);
@@ -287,7 +282,7 @@ static void backdrop(void)
     for (lane = 0, y = 32; lane < 3; lane++, y += 18) {
         wave_cache[lane][0] = 255;
         color = lane_colors[lane];
-        lanes[lane][4] = makew(videoTable[0]+y, 85);
+        lanes[lane][4] = makew(videoTable[0]+y, 90);
         lanes[lane][5] = color;
         TYPE(7,y-6,color,INK,"ABC" + lane,1);
         TYPE(13,y-6,SKY,INK,"MODE:",5);
@@ -313,23 +308,24 @@ static void backdrop(void)
     }
     TYPE(232,80,0x15,INK,"N00000",6);
     for (k = 0; k < 80; k++)
-        pt_column(0x1510,wave_tiles[40+env_icons[k]],AT(232+k%20,85+5*(k/20)));
+        pt_column(0x1510,env_gray[k],AT(232+k%16,85+5*(k/16)));
     TYPE(160,110,0x3b,INK,"0123456789",10);
     TYPE(200,110,0x15,INK,"0123456789TE",12);
     TYPE(248,110,CYAN,INK,"T",1);
     TYPE(252,110,0x33,INK,"E",1);
     for (y=32;y<80;y+=18) {
-        pt_strip(AT(87,y-6),AT(232,85),0x050a);
+        pt_strip(AT(87,y-6),AT(232,85),0x0508);
+        pt_strip(AT(95,y-6),AT(232,90),0x0508);
     }
     /* Stage eight-row glyphs here, then keep just the five useful
        rows beside the clock. A VDrawBits on the panel hits the keys. */
-    for (k = 0; k < 48; ++k) pt_column(0x3310,wave_tiles[k],AT(k,80));
-    pt_strip(AT(200,115),AT(0,80),0x0530);
+    for (k = 0; k < 50; ++k) pt_column(0x3310,wave_tiles[k],AT(k,80));
+    pt_strip(AT(200,115),AT(0,80),0x0532);
     /* Stage on the empty panel. Eight-row glyphs cannot start at y=115. */
     TYPE(0,80,0x3b,PANEL,"0123456789",10);
     pt_strip(AT(160,115),AT(0,80),0x0528);
     BOX(0,79,160,7,PANEL);
-    BOX(0,86,48,2,INK);
+    BOX(0,86,50,2,INK);
     BOX(26,81,76,3,0x15);
     TYPE(118,80,WHITE,PANEL,":",1);
     TYPE(130,80,SKY,PANEL,"/",1);

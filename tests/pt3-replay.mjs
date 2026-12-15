@@ -102,14 +102,16 @@ const gateEntry = gateTimes && map.fragments.find(f => f.name === 'pt_gate')?.st
 const commitEntry = map.fragments.find(f=>f.name==='pt_commit')?.start;
 let triggerLane=0, restartCount=0, nonzeroOrigin=0;
 const waitEntry = map.fragments.find(f => f.name === 'pt_wait')?.start;
-let laneCalls = 0, pendingLanes = 0;
+let laneCalls = 0, pendingLanes = 0, laneBudget = 3;
 // Current player splits preparation, painting and digits across raster slots.
 // Charge scheduler overhead up to the next slot or wait, including blanking.
 const stageAddr = values.visual && map.fragments.some(f => f.name === 'draw_stage') ? address('draw_stage') : 0;
 // pt_scope starts with PUSH; LDW(R8). Capture the actual table before
 // a subsequent tick can move a gate or switch to another wave slot.
 const scopePC = map.fragments.find(f=>f.name==='pt_scope')?.start;
-const waveCache = scopePC ? address('wave_cache',30) : 0;
+const wideWave = map.fragments.some(f=>f.name==='env_gray');
+const taps = wideWave ? [0,10,17,27,36,46,53,63] : [0,7,14,20,28,34,42,49,55,63];
+const waveCache = scopePC ? address('wave_cache',3*taps.length) : 0;
 const expectedWave = [null, null, null];
 const scopePlot = map.fragments.find(f=>f.name==='pt_scope_pixels')?.start;
 let scopeChecks = 0, pendingWave;
@@ -120,14 +122,14 @@ function sampleScope() {
     const base = 0x1fa + 256*i, x = ram[base+1], a = ram[base];
     let samples;
     if (x&1) {
-        samples = [0,7,14,20,28,34,42,49,55,63].map(n=>{
+        samples = taps.map(n=>{
             const value = Math.min(63,ram[0x700+((4*n)^x)]+a-64);
             return [3,10,22,45].filter(t=>value>=t).length;
         });
     } else {
         const offset = ram[address('env_offset') + ram[liveBase+3]];
         const src = address('env_icons')+offset;
-        samples = Array.from(ram.slice(src,src+10));
+        samples = Array.from(ram.slice(src,src+taps.length));
     }
     pendingWave = [i,samples];
     scopeChecks++;
@@ -181,7 +183,10 @@ function scan(measure = false, partial = false) {
             }
             if (values.visual && pc === laneEntry) {
                 laneCalls++;
-                assert(++pendingLanes <= 3, 'More than three lanes in a tick');
+                // A--- may finish a previous stage before the three normal
+                // calls. Never permit a fourth call starting from stage 0.
+                if (!pendingLanes) laneBudget = ram[11] === 246 && stageAddr && ram[stageAddr] ? 4 : 3;
+                assert(++pendingLanes <= laneBudget, 'Exceeded the raster lane budget');
             }
             if (liveBase && pc === waitEntry && count && count!==sampledTick) sampleNoise();
             if (values.visual && pc === waitEntry && (pendingLanes || (noiseFace && count && count!==checkedTick))) {
@@ -476,20 +481,31 @@ function checkLanes() {
                 const pixel = fastNoise ? ram[((ram[0x100]+110)<<8)+256*r+(digit===' '?200:(period?160:200)+4*Number(digit))+j] : digit===' ' ? ram[((ram[0x100]+95+r)<<8)+232+j] : ram[((ram[0x100]+85+5*(digit>=5)+r)<<8)+232+4*(digit%5)+j];
                 assert.equal(ram[((y-6+r)<<8)+134+4*c+j],pixel,'period '+period+' row '+i);
             }
-            if (waveCache && ram[waveCache+10*i]!==255 && expectedWave[i]) {
+            if (waveCache && ram[waveCache+taps.length*i]!==255 && expectedWave[i]) {
                 const wave = expectedWave[i];
-                for (let x=0;x<10;x++) {
+                for (let x=0;x<taps.length;x++) {
                     const a=wave[x?x-1:0], b=wave[x];
-                    assert.equal(ram[waveCache+10*i+x],b,'WT sample '+count);
+                    assert.equal(ram[waveCache+taps.length*i+x],b,'WT sample '+count);
                     for (let h=0;h<5;h++) {
+                        if (wideWave) {
+                            const jump = Math.abs(a-b);
+                            const left = jump>2 ? a : jump===2 ? (a+b)/2 : b;
+                            const right = jump>2 ? h>=Math.min(a,b) && h<=Math.max(a,b) : h===b;
+                            const dst = ((y-2-h)<<8)+87+2*x;
+                            assert.equal(ram[dst],h===left?51:16,'ENV left '+i+' '+x+' '+count);
+                            assert.equal(ram[dst+1],right?51:16,'ENV right '+i+' '+x+' '+count);
+                            continue;
+                        }
                         const lit = b===5 || h===b || (a<5 && Math.abs(a-b)>1 && h>=Math.min(a,b) && h<=Math.max(a,b));
                         assert.equal(ram[((y-2-h)<<8)+87+x],lit?51:16,'ENV pixel '+i+' '+x+' '+count);
                     }
                 }
             } else if (!waveCache || !(flags&4)) {
-                for (let r=0;r<5;r++) for (let j=0;j<10;j++) {
+                for (let r=0;r<5;r++) for (let j=0;j<(wideWave?16:10);j++) {
                     const pixel = ram[((y-6+r)<<8)+87+j];
-                    assert.equal(pixel,ram[((ram[0x100]+(ram[p+8]&127)+r)<<8)+232+(ram[p+8]>>7)*10+j]);
+                    const row = wideWave && j<8 ? 85 : ram[p+8]&127;
+                    const src = wideWave ? (ram[p+8]>>7)*8+(j&7) : (ram[p+8]>>7)*10+j;
+                    assert.equal(pixel,ram[((ram[0x100]+row+r)<<8)+232+src]);
                     if (waveCache) assert(pixel===16 || pixel===21,'Inactive envelope tint');
                 }
             }
