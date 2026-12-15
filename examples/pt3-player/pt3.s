@@ -606,8 +606,8 @@ def scope():
         LDXW(R9,34);STW(R13)
         LD(R13);_BNE('.enveloped')
         LDXW(R9,36);STXW(R18,2);ADDSV(4,R18)
-        # Fixed squares only (PT3 and PSG). Compensate the 3.82 kHz
-        # pitch clamp before it turns ultrasonic hats into narrow whistles.
+        label('.square_gain')
+        # Compensate the 3.82 kHz clamp for both kinds of square.
         # Use the original period, not the clamped key. Round upward so
         # quiet slides survive. Noise and the AY display level stay intact.
         LDW(R15);SUBI(40);_BGE('.pulse')
@@ -645,6 +645,35 @@ def scope():
         LDWI('buzz_word');DEEK();DOKE(R10);LDW(R8);_BRA('.key')
         label('.ordinary')
         LDW(R12);_BNE('.used')
+        # A single short square may sweep far above the 3..8 gated
+        # table range. Keep that square audible alongside a free ramp.
+        LD(R15+1);_BNE('.normal_first')
+        LD(R13);XORI(1);_BNE('.normal_first')
+        LD(R15);SUBI(14);_BLT('.normal_first')
+        LDWI('classic');PEEK();_BNE('.normal_first')
+        # Pending tables use slot 3; completed triangles use slot 1.
+        # A negative key already encodes the 3..8 carrier divisor.
+        LDW(R8);_BLT('.normal_first')
+        LDWI('buzz_word');PEEK();XORI(64);_BNE('.normal_first')
+        LDW(R15);LSLW(4);ADDW(R15);STW(R16)
+        LDWI('buzz_period');DEEK();LSLW(5);SUBW(R16);_BLE('.normal_first')
+        # Another envelope user can carry the ramp. Do not duplicate
+        # it on channel four or interfere with the common reset.
+        LD(R11);SUBI(1);_BEQ('.solo_sweep')
+        LDWI(v('voices')+110);PEEK();_BNE('.normal_first')
+        LD(R11);SUBI(2);_BEQ('.solo_sweep')
+        LDWI(v('voices')+72);PEEK();_BNE('.normal_first')
+        label('.solo_sweep')
+        # R20 holds a noise level (0..63). Only use channel four when
+        # silent. The smallest nonzero buzz key (divisor 346) is 84.
+        LDW(R20);_BNE('.sfx_gain')
+        MOVW(R8,R20)
+        LDWI('restart_lane');PEEK();_BEQ('.sfx_gain')
+        LDWI('restart_lane');POKEQ(4)
+        label('.sfx_gain')
+        MOVQB(20,R13+1);LD(R19);ANDI(128);_BEQ('.square_gain')
+        MOVQB(10,R13+1);_BRA('.square_gain')
+        label('.normal_first')
         MOVW(R9,R12);LDI(4);SUBW(R11);ST(R21+1);_BRA('.emit_shared')
         label('.used')
         # In unison retain the common waveform. For unrelated pitches
@@ -672,6 +701,7 @@ def scope():
         # Linear steps above 511 fit in 10 bits. Recover the two high
         # bits from the period, then repack into the GT 7+8 format.
         SUBI(2);_BLT('.exact')
+        SUBI(8);_BGE('.deep')
         LDW(R15);_SHRIU(2);ADDWI(768);STW(R16)
         LDW(R15);ADDWI(-1820);_BLT('.one')
         LDI(0);_BRA('.base')
@@ -689,6 +719,15 @@ def scope():
         INC(R17+1);LD(R17);ANDI(127);ST(R17)
         label('.packed')
         LDW(R17);_BRA('.key')
+        label('.deep')
+        # For q=period>>2 in 768..1023 the original quantized key
+        # equals 111 + (232332-221*q)/(2*q+1). The numerator fits
+        # a word after modular subtraction. Save 256 bytes of LUT.
+        LDW(R15);_SHRIU(2);STW(R16)
+        LDI(221);MULW(R16);STW(R17);LDWI(35724);SUBW(R17);STW(R17)
+        LDW(R16);LSLW();ADDI(1);RDIVU(R17);ADDI(111)
+        SUBI(128);_BLT('.low_key');ADDI(128)
+        label('.low_key');ADDI(128);_BRA('.key')
         label('.lookup')
         LDW(R15);_SHRIU(4);LSLW();LDXW(vAC,'tone_keys');STW(R16)
         LD(R15);ANDI(15);LSLW();ADDW(R16);DEEK()
@@ -697,6 +736,9 @@ def scope():
         DEC(R11);LD(R11);_BNE('.channel')
         # Vary the noise read order without touching the table. Bits 0..1
         # of wavX stay zero so the oscillator always reads slot 0.
+        LDW(R20);SUBI(64);_BLT('.noise_packet')
+        LDWI('buzz_word');DEEK();ADDI(26);DOKE(R10);LDW(R20);_BRA('.silent')
+        label('.noise_packet')
         LD('frameCount');LSLW(2);ST(R14+1)
         LDI(127);SUBW(R20);ST(R14);LDW(R14);DOKE(R10)
         LDW(R20);_BEQ('.silent')
@@ -714,7 +756,8 @@ def scope():
         CALLI('pt_copywave')
         label('.load')
         LDWI('gate_load');DEEKA(R10);LDW(R10);_BEQ('.out')
-        for lane in range(3):
+        # A companion triangle on oscillator four may still read slot 1.
+        for lane in range(4):
             LDWI(0x1fb + 256*lane);PEEK();ANDI(3);XORI(1);_BEQ('.out')
         CALLI('pt_burst')
         label('.out');tryhop(2);POP();RET()

@@ -253,7 +253,11 @@ def emit(work, files, *, archive=False):
         steps = [round(CLOCK * 32768 / (16 * 7812.5 * p)) for p in tail]
         for p, k in zip(tail, steps):
             assert k >> 8 == (p < 606) + (p < 909) + (p < 1820)
-        array('step_lo', [k & 255 for k in steps], 'byte')
+        # pt_output computes the rare 3072..4095 range directly.
+        # Verify every four-period bin against the previous full LUT.
+        for q in range(768, 1024):
+            assert steps[256+q] == 111 + (232332-221*q)//(2*q+1)
+        array('step_lo', [k & 255 for k in steps[:1024]], 'byte')
         # Gate displacement in 1/64 bin per tick per period of detuning.
         array('slope', [min(255, round(16 * 4096 * CLOCK / (256 * 50 * (16*i+8)**2)))
                         for i in range(256)], 'byte')

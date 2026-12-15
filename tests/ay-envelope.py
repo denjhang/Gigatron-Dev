@@ -140,6 +140,17 @@ def main():
         if not i:
             psg.extend([13,14])
         psg.extend([255]*11)
+    # Don't Think About Link: a high square slides over a much slower
+    # triangle. On the middle tick noise must reclaim oscillator four.
+    sweep = [(31,61), (35,45), (37,61), (39,61), (41,61), (62,61), (74,61)]
+    for i,(tone,mixer) in enumerate(sweep):
+        psg.extend([255,2,tone,3,0,7,mixer,11,41,12,0])
+        if not i:
+            psg.extend([13,14])
+    # Cover every compressed bin as well as both sides of the cutoff.
+    deep = [3071] + list(range(3072,4096,4)) + [4095]
+    for tone in deep:
+        psg.extend([255,2,tone&255,3,tone>>8,9,15])
     psg.append(253)
     with tempfile.TemporaryDirectory(dir=ROOT/'build') as folder:
         work = Path(folder)
@@ -159,7 +170,7 @@ def main():
                     sources+['sound.s'],tracks=['Shapes'])
         trace = work/'registers.json'
         subprocess.run(['node','tests/pt3-replay.mjs','--gt1',str(dest/'shapes.gt1'),
-                        '--gate-times',str(work/'times.json'),'--frames','3400','--visual','--edges',str(work/'edges.json'),'--trace',str(trace)],cwd=ROOT,check=True,
+                        '--gate-times',str(work/'times.json'),'--frames','3750','--visual','--edges',str(work/'edges.json'),'--trace',str(trace)],cwd=ROOT,check=True,
                        stdout=subprocess.DEVNULL)
         actual = json.loads(trace.read_text())
         assert len(actual) >= len(expected)+len(checks)
@@ -235,6 +246,22 @@ def main():
             div = env * (4 if tone == env*64 else 2)
             k = pack['key'](pack['CLOCK'] / (256*div))
             assert actual[start+12*i+11][1] == [64,1,k&127,k>>8], (env,tone,actual[start+12*i+11])
+        start += 12*len(unlocked)
+        for i,(tone,mixer) in enumerate(sweep):
+            _,pulse,_,aux = actual[start+i]
+            k = pack['key'](pack['CLOCK'] / (16*tone))
+            gain = square_gain(tone, 10 if mixer == 45 else 20)
+            assert pulse == [127-gain,2,k&127,k>>8], (i,pulse)
+            if mixer == 45:
+                assert aux[0] == noise(38) and not aux[1]&3, aux
+            else:
+                k = pack['key'](pack['CLOCK'] / (256*82))
+                assert aux[0] == 90 and aux[1]&1 and aux[2:] == [k&127,k>>8], aux
+        for i,tone in enumerate(deep):
+            k = pack['key'](pack['CLOCK'] / (16*((tone&~3)+2)))
+            pulse = actual[start+len(sweep)+i][1]
+            assert pulse[2:] == [k&127,k>>8], (tone,pulse,k)
+        print('High square sweep, noise priority and deep tone keys OK')
         print('Free triangle sweep and 2:1 lock OK')
         print('Minimum-period triangle with sliding tone gate OK')
         print('Shared envelope, one- and two-octave pairs and three active lanes OK')

@@ -291,6 +291,11 @@ def scope():
             MOVIW(v('lanes')+12*i,R18);CALLI('paint_noise');CALLI('paint_n_pixels')
             label('.skip_n'+tag)
         LD(R12+1);ANDI(3);ST(T2+1);BEQ('.quiet_gate')
+        # A zero-level T+N lane may leave oscillator four free for
+        # the high sweep's companion envelope. Never chop that ramp.
+        LDWI(0x4fb);PEEK();ANDI(3);BEQ('.chop_noise')
+        MOVQB(0,T2+1);LDI(0);BRA('.quiet_gate')
+        label('.chop_noise')
         LDWI(0x4fa);PEEK()
         label('.quiet_gate');ST(T2);LDWI('chop');DOKEA(T2);MOVQB(0,R12+1)
         LDWI('e_next');POKEA(R12)
