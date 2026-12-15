@@ -25,11 +25,9 @@ def level(shape, step):
     return step % 32 if rising else 31-step%32
 
 
-def noise(gain, pure=False):
-    # Shared gain is compressed once, then the mixer restores the
-    # noise-only attack or rounds mixed noise up to half amplitude.
-    level = min(gain, 24 + max(0, gain-24)//4, 63)
-    return 127 - (min(63, level + level//2) if pure else (level+1)//2)
+def noise(gain, pure=0):
+    level = gain if gain <= 40 else 40 + (gain-40)//4
+    return 127 - min(63, (level+1)//2 + min(27, pure//2))
 
 
 def main():
@@ -59,7 +57,15 @@ def main():
                 if not tick:
                     psg.extend([7,63 ^ (((1<<gates)-1)<<3),8,vol,9,vol,10,vol,
                                 11,255,12,255,13,8])
-                checks.append(noise(level0*gates, pure=vol != 16))
+                checks.append(noise(level0*gates, pure=level0*gates if vol != 16 else 0))
+    # A silent or weak N-only lane must not boost the whole T+N bus.
+    # C slides through the GT pitch ceiling as in Vision Re.
+    mixed_start = len(expected) + len(checks)
+    mixed_cases = [(332,0,0), (166,0,0), (83,0,0), (41,1,2), (21,15,58),
+                   (55,0,0), (56,0,0), (111,0,0), (112,0,0)]
+    for period,vol,pure in mixed_cases:
+        psg.extend([255,4,period&255,5,period>>8,6,4,7,19,8,vol,9,0,10,13])
+        checks.append(noise((20 if period < 56 else 39)+pure, pure))
     # Four sustained detunes. Each runs over a full table, advancing
     # by both one and two bins. The 2:1 case has two mirrored gates.
     cases = [(20,321), (20,319), (40,322), (40,318)]
@@ -114,6 +120,14 @@ def main():
     # Three equal notes and one independent square sharing the envelope.
     psg.extend([255,0,64,1,1,2,64,3,1,4,64,5,1,7,56,8,16,9,16,10,16,11,20,12,0,13,12])
     psg.extend([255]*10+[255,4,160,5,0])
+    # Vision Re B: the minimum-period triangle must survive a sliding
+    # tone gate. Include both sides of the bounded ratio range.
+    triangles = [(shape,period) for shape in (14,10)
+                 for period in (400,399,332,332,314,278,242,206,179,144,143)]
+    for shape,period in triangles:
+        psg.extend([255,2,period&255,3,period>>8,7,61,8,0,9,16,10,0,11,0,12,0])
+        if period == 400:
+            psg.extend([13,shape])
     psg.append(253)
     with tempfile.TemporaryDirectory(dir=ROOT/'build') as folder:
         work = Path(folder)
@@ -143,12 +157,17 @@ def main():
                 assert channels[i][0] == value, (ref,i,channels)
         for value, channels in zip(checks, actual[len(expected):]):
             assert channels[3][0] == value, (value,channels)
+        for i,(period,_,_) in enumerate(mixed_cases):
+            pulse = actual[mixed_start+i][2]
+            key = pack['key'](pack['CLOCK'] / (16*max(29, period)))
+            gain = 39 if period < 56 else 30 if period < 112 else 20
+            assert pulse == [127-gain,2,key&127,key>>8], pulse
         peak = pack['key'](pack['CLOCK'] / (16*29))
         for i,(period,mixed) in enumerate(probes):
             channels = actual[probe_start+i]
             pulse = channels[1]
-            assert pulse[0] < 127 and pulse[2:] == [peak&127,peak>>8], channels
-            assert channels[3][0] == (noise(58) if mixed else 127), channels
+            assert pulse[0] == 69 and pulse[2:] == [peak&127,peak>>8], channels
+            assert channels[3][0] == (noise(29) if mixed else 127), channels
         for i,period in enumerate(slide):
             pulse = actual[probe_start+len(probes)+i][1]
             k = pack['key'](pack['CLOCK'] / (16*period))
@@ -188,6 +207,15 @@ def main():
         independent = actual[last+11][2]
         k = pack['key'](pack['CLOCK'] / (16*160))
         assert independent[0]<127 and independent[2:]==[k&127,k>>8], independent
+        for i,(_,period) in enumerate(triangles):
+            pulse = actual[last+12+i][1]
+            if 144 <= period < 400:
+                n = (period+16)//32
+                key = pack['key'](pack['CLOCK'] / (512*n))
+                assert pulse == [64,1,key&127,key>>8], (i,pulse)
+            else:
+                assert pulse[:2] == [89,2], (i,pulse)
+        print('Minimum-period triangle with sliding tone gate OK')
         print('Shared envelope, one- and two-octave pairs and three active lanes OK')
         print('Detuned 4:1 saw and triangle bass gates OK')
         for i, (period, tone) in enumerate(cases):

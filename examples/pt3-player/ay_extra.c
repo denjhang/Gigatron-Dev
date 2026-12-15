@@ -103,8 +103,14 @@ void extra_tick(void)
         if (!(mixer & 8)) {
             if (v->buzz) env_noise++;
             else {
-                if (mixer & 1) pure_n = 1;
-                noise_gain += gain;
+                if (mixer & 1) pure_n += gain;
+                if (!(mixer & 1) && v->period < 56) {
+                    noise_gain += (gain + 1) >> 1;
+                } else {
+                    noise_gain += gain;
+                    if (!(mixer & 1))
+                        gain = v->period < 112 ? gain - (gain >> 2) : (gain + 1) >> 1;
+                }
             }
         }
         v->gain = mixer & 1 ? 0 : gain;

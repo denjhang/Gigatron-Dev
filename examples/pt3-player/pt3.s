@@ -490,7 +490,7 @@ def scope():
         MOVIW('env_noise',R20);PEEKV(R20);ADDI(1);POKE(R20);_BRA('.gate')
         label('.fixed_noise')
         LD(R17+1);ANDI(16);_BEQ('.sum_fixed')
-        LDWI('pure_n');POKEQ(1)
+        MOVIW('pure_n',R20);PEEKV(R20);ADDW(R16);POKE(R20)
         label('.sum_fixed')
         MOVIW('noise_gain',R20);PEEKV(R20);ADDW(R16);POKE(R20)
         label('.gate')
@@ -506,6 +506,18 @@ def scope():
         ANDI(16);_BEQ('.snare_plain')
         MOVQB(0,R16);LD(R19);LSLW();ST(R19);_BRA('.snare_plain')
         label('.half_noise')
+        # Above ~1 kHz the separate GT noise masks the square, especially
+        # near the pitch ceiling. Keep 3/4 of its level instead of 1/2.
+        LDXW(R8,32);SUBI(112);_BGE('.low_mixed')
+        ADDI(56);_BGE('.mid_mixed')
+        # At the top of a sweep the GT hold attenuates the fundamental.
+        # Keep the carrier and subtract only this lane's excess noise.
+        LD(R16);_SHRIU(1);STW(R20)
+        LDWI('noise_gain');PEEK();SUBW(R20);STW(R20)
+        LDWI('noise_gain');POKEA(R20);_BRA('.snare_plain')
+        label('.mid_mixed')
+        LD(R16);_SHRIU(2);STW(R20);LD(R16);SUBW(R20);ST(R16);_BRA('.snare_plain')
+        label('.low_mixed')
         LD(R16);ADDI(1);_SHRIU(1);ST(R16)
         label('.snare_plain')
         LD(R16);ST(R19+1);LDW(R19);STXW(R8,34)
@@ -536,20 +548,22 @@ def scope():
         STW(R14);LDWI('noise_gain');PEEK();ADDW(R14);_BRA('.sum_gain')
         label('.no_env_noise')
         LDWI('noise_gain');PEEK()
-        # Keep quiet hits linear. Above 24, add one step per four
-        # summed DAC steps so shared noise leaves room for the melody.
+        # T AND N has a half-amplitude noise component. Use a
+        # soft knee just above AY level 13 (39 GT steps).
+        # Beyond that knee each extra 8 DAC steps adds one GT step.
         label('.sum_gain')
-        STW(R20);SUBI(24);_BLE('.noise_ready')
-        _SHRIU(2);ADDI(24);STW(R20);SUBI(63);_BLE('.noise_ready')
-        MOVQW(63,R20)
+        STW(R20);SUBI(40);_BLE('.noise_ready')
+        _SHRIU(2);ADDI(40);STW(R20)
         label('.noise_ready')
-        # Half gain for mixed noise. Keep the drum attack when a
-        # fixed-volume, noise-only voice shares the generator.
-        LDWI('pure_n');PEEK();_BEQ('.blended')
-        LDW(R20);_SHRIU(1);ADDW(R20);STW(R20);SUBI(63);_BLE('.direct')
-        MOVQW(63,R20);_BRA('.direct')
-        label('.blended')
         LDW(R20);ADDI(1);_SHRIU(1);STW(R20)
+        # Only the fixed N-only contribution bypasses the tone gate.
+        # Leave headroom for shared hits and preserve 49 at full scale.
+        LDWI('pure_n');PEEK();_BEQ('.direct')
+        _SHRIU(1);STW(R14);SUBI(27);_BLE('.add_pure')
+        MOVQW(27,R14)
+        label('.add_pure')
+        LDW(R14);ADDW(R20);STW(R20);SUBI(63);_BLE('.direct')
+        MOVQW(63,R20)
         label('.direct')
         label('.voices')
         LDWI('noise_period');PEEKA(R18);LDWI('shape');PEEKA(R18+1)
@@ -573,6 +587,10 @@ def scope():
         LDWI('buzz_period');DEEK();SUBI(3);_BGE('.carrier')
         LD(R13);SUBI(1);_BNE('.carrier')
         LDW(R15);SUBI(29);_BLT('.carrier')
+        # Retain the gated high triangle selected by tune_buzz.
+        LDWI('buzz_word');ADDI(1);PEEK();XORI(1);_BNE('.fast_square')
+        LDWI('wt_stride');PEEK();SUBI(5);_BGE('.carrier')
+        label('.fast_square')
         MOVQB(38,R13+1);_BRA('.pulse')
         label('.carrier')
         LDWI('pair_lanes');DEEK();_BEQ('.ordinary')

@@ -290,6 +290,25 @@ static unsigned tune_buzz(unsigned key, unsigned t, byte reverse)
     drift = 0;
     unit = p << 4;
     n = 1;
+    /* A minimum-period AY triangle is audible at 3463.7 Hz. Put N
+       triangle cycles inside one square period. Lock the upper partial
+       and follow the sliding gate at the nearest integer ratio. */
+    if (!classic && high && p == 2 && (shape == 10 || shape == 14) &&
+        t >= 144 && t < 400) {
+        n = (t + 16) >> 5;
+        id = (shape == 14 ? 144 : 160) + n;
+        if (id != loaded) {
+            loaded = id;
+            wt_stride = n;
+            wt_mask = 32;
+            wt_left = edge = 0;
+            gate_load = wt_curve = shape == 14 ? ay_triangle : ay_down;
+        }
+        /* The origin table only covers ratios up to eight. */
+        restart_lane = retrigger = 0;
+        cached_word = buzz_word = 0x0140;
+        return cached_key = buzz_keys[n >> 3][(2*n) & 15];
+    }
     /* A faster square can carry several cycles per saw. Pitch the
        whole table from the tone so the upper partial follows portamento.
        A negative packet key encodes the divisor for pt_output. */

@@ -316,3 +316,12 @@ Cherry Tobacco 在 WT 全速模式实现四倍方波配对、共享相位和缓�
 采用第七卷双限频率表和军鼓增益，修正切换显存时电平与周期查表的地址问题。重建 452 卷 1,922 首及 45 个预览，重新转换 66 首 STC。pt3-03 原第 7 首 Dizzy seasidev4 mod remmcmix 移至 pt3-04 第 4 首，给播放器留出内存。其余曲序保持不变。
 
 116 组短测及 18 组模拟器抽测通过。nq-2002-01 第 2 首回归测试在 360 帧推进 300 拍。通过 tests/verify.py、tests/ay-envelope.py，逐个校验 GT1 数据与内存布局，备份后覆盖本地文件，HTTP 读回 497 个文件的 SHA-256 全部一致。归档位于 build/single-20261215/Gigatron-PT3-Single-AY.zip。
+### 2026-12-15 高音方波与共享噪音
+
+MmcM 2023 全卷与 NQ 第七卷两首对拍，修正静音 N 门放大其他声部、过早压缩和高音掩蔽。PT3 与 PSG 同步调整。整曲寄存器、短程画面、tests/ay-envelope.py 与 tests/verify.py 通过。限高和 NQ 军鼓平衡仍需试听，详见 audio/ay-performance.md。两卷试听文件独立保留。
+### 2026-12-15 Vision Re 上滑试听
+
+对拍 13–15 秒，补偿固定方波叠加噪音的高频掩蔽，保留原限高。Vision Re 和 NQ 第七卷 01、05 各 1200 帧，live 与 sfx 一致。117 拍共享噪音、1920 拍包络与 tests/verify.py 通过。对照音频放在 build/m23，指标及限制见 audio/ay-performance.md。
+### 2026-12-15 Vision Re 延长对拍
+
+补回 B 最短周期三角包络与上滑方波的组合。新增形状、滑动和 144–399 周期边界测试，tests/ay-envelope.py 通过。详情见 audio/ay-performance.md。独立试听 m23-tri.gt1，保留正式库。
