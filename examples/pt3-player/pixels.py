@@ -4,7 +4,7 @@ from math import log2
 # Three columns per glyph, bit 7 at the top (SYS_VDrawBits). One blank column
 # separates adjacent glyphs. Slashes and accidentals are not ROM glyphs.
 GLYPHS = {
-    ' ': '000000', '!': '00e800', '"': 'c000c0', '#': 'f850f8', '&': '70a858',
+    '%': '9820c8', ' ': '000000', '!': '00e800', '"': 'c000c0', '#': 'f850f8', '&': '70a858',
     "'": '00c000', '(': '708800', ')': '008870', '*': '507050', '+': '207020',
     ',': '081800', '-': '202020', '.': '000800', '/': '186080', ':': '005000',
     '<': '205088', '=': '505050', '>': '885020', '?': '80a840', '_': '080808',
@@ -66,8 +66,6 @@ def emit(array):
     array('env_offset', [8*i for i in shapes], 'byte')
     # The five levels compress the AY DAC's exponential curve. Include
     # wavA offsets 0..31, saturating with the ROM's seventh-bit clamp.
-    # Stagger the taps to keep octave gates from collapsing to one phase.
-    array('wave_bins', [4*x for x in (0,10,17,27,36,46,53,63)], 'byte')
     array('wave_height', [sum(i >= t for t in (3, 10, 22, 45))
                           for i in range(96)], 'byte')
     # High byte: narrow white stem, full white (C/F), or black palette offset.

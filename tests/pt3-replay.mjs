@@ -16,6 +16,7 @@ import { FrameMeter, ROM_128K7S8, validMap } from '../emulator/runjs/resources/p
 const { values } = parseArgs({ options: {
     gt1: { type: 'string' }, frames: { type: 'string' }, song: { type: 'string' },
     'gate-times': { type: 'string' }, edges: { type: 'string' }, buzz: { type: 'string' }, trace: { type: 'string' }, live: { type: 'string' }, profile: { type: 'string' }, classic: { type: 'boolean' }, high: { type: 'boolean' }, low: { type: 'boolean' }, dump: { type: 'string' }, controls: { type: 'boolean' },
+    'settings-test': { type: 'string' }, // synthetic inputs from pt3-settings.py
     scroll: { type: 'boolean' }, rapid: { type: 'boolean' }, loop: { type: 'boolean' },
     'start-every': { type: 'string' }, 'tick-cycles': { type: 'string' },
     visual: { type: 'boolean' }, summary: { type: 'boolean' }, mode: { type: 'string' },
@@ -102,7 +103,7 @@ const gateEntry = gateTimes && map.fragments.find(f => f.name === 'pt_gate')?.st
 const commitEntry = map.fragments.find(f=>f.name==='pt_commit')?.start;
 let triggerLane=0, restartCount=0, nonzeroOrigin=0;
 const waitEntry = map.fragments.find(f => f.name === 'pt_wait')?.start;
-let laneCalls = 0, pendingLanes = 0, laneBudget = 3;
+let laneCalls = 0, pendingLanes = 0, laneBudget = 3, startsThisTick = 0;
 // Current player splits preparation, painting and digits across raster slots.
 // Charge scheduler overhead up to the next slot or wait, including blanking.
 const stageAddr = values.visual && map.fragments.some(f => f.name === 'draw_stage') ? address('draw_stage') : 0;
@@ -115,6 +116,10 @@ const waveCache = scopePC ? address('wave_cache',3*taps.length) : 0;
 const expectedWave = [null, null, null];
 const scopePlot = map.fragments.find(f=>f.name==='pt_scope_pixels')?.start;
 let scopeChecks = 0, pendingWave;
+// Count completed waveforms separately from sampled or deferred work.
+const waveStats = Array.from({length:3},()=>({active:0, visible:0, plots:0, longestMiss:0, changes:0}));
+const missingWave = [0,0,0];
+const previousWave = [null,null,null];
 function sampleScope() {
     const i = ram[ram[scopePC+2]];
     assert(i < 3);
@@ -151,7 +156,10 @@ function scan(measure = false, partial = false) {
         if (measure && cpu.pc === 0x307) {
             const pc = cpu.y * 256 + cpu.x;
             if (values.visual && pc===scopePC) sampleScope();
-            if (values.visual && pc===scopePlot) expectedWave[pendingWave[0]]=pendingWave[1];
+            if (values.visual && pc===scopePlot) {
+                expectedWave[pendingWave[0]]=pendingWave[1];
+                waveStats[pendingWave[0]].plots++;
+            }
             if (profile && functionsAt.has(pc))
                 profile.push([count, (frames * frameCycles + cycle) * 1000 / cpu.hz, functionsAt.get(pc)]);
             if (pc === gateEntry) gateTimes.push([count, (frames * frameCycles + cycle) * 1000 / cpu.hz]);
@@ -183,9 +191,13 @@ function scan(measure = false, partial = false) {
             }
             if (values.visual && pc === laneEntry) {
                 laneCalls++;
-                // A--- may finish a previous stage before the three normal
-                // calls. Never permit a fourth call starting from stage 0.
-                if (!pendingLanes) laneBudget = ram[11] === 246 && stageAddr && ram[stageAddr] ? 4 : 3;
+                // A lane has at most four stages, each gated by raster time.
+                if (!pendingLanes) {
+                    startsThisTick = 0;
+                    laneBudget = repeatExtra ? 12 : ram[11] === 246 && stageAddr && ram[stageAddr] ? 4 : 3;
+                }
+                if (repeatExtra && stageAddr && !ram[stageAddr])
+                    assert(++startsThisTick <= 3, 'Repeated a keyboard lane within one tick');
                 assert(++pendingLanes <= laneBudget, 'Exceeded the raster lane budget');
             }
             if (liveBase && pc === waitEntry && count && count!==sampledTick) sampleNoise();
@@ -260,9 +272,24 @@ const menuCursor = settings ? address('cursor',1,'player.c') : 0;
 function menuToggle() {
     tap(START, settings, 'Start (settings)');
 }
+const mixGain = map.fragments.some(f=>f.name==='mix_gain') ? address('mix_gain',2) : 0;
 const choice = settings && map.fragments.some(f=>f.name==='choice') ? address('choice') : 0;
+const repeatExtra = map.fragments.some(f=>f.name==='repeat_extra') ? address('repeat_extra') : 0;
+const loopOne = repeatExtra ? address('loop_one') : 0;
+const instantSettings = mixGain && !choice;
+const localUpdates = map.fragments.some(f=>f.name==='patch_end');
+const initialGains = localUpdates ? [6,10] : [4,4];
+const editedGains = [initialGains[0]+1,initialGains[1]+2];
 function applyOption(row,target,field) {
-    if (ram[menuCursor] !== row) tap(DOWN,menuCursor,'Next setting');
+    for (let j=0; j<6 && ram[menuCursor] !== row; j++) tap(DOWN,menuCursor,'Next setting');
+    assert.equal(ram[menuCursor],row);
+    if (instantSettings) {
+        for (let i=0; i<5 && ram[field]!==target; i++) tap(A,field,'Next value');
+        assert.equal(ram[field],target);
+        assert.equal(ram[settings],1);
+        assert.equal(ram[menuCursor],row);
+        return;
+    }
     const old = ram[field];
     for (let i=0;i<5 && ram[choice]!==target;i++) tap(RIGHT,choice,'Preview');
     assert.equal(ram[choice],target);
@@ -271,7 +298,7 @@ function applyOption(row,target,field) {
     assert.equal(ram[field],target);
 }
 function chooseBuzz(target) {
-    if (choice) return applyOption(0,target,classic);
+    if (choice || instantSettings) return applyOption(0,target,classic);
     if (!settings) return tap(START, classic, 'Start (Buzz)');
     while (ram[menuCursor] !== target) tap(DOWN,menuCursor,'Next setting');
     tap(A,classic,'Select Buzz');
@@ -291,7 +318,7 @@ const octaveTarget = values.low ? 0 : values.high || !hasTables ? 1 : 2;
 function nextOctave() {
     if (!settings) return tap(A,high,'A');
     menuToggle();
-    if (choice) {
+    if (choice || instantSettings) {
         applyOption(1,(ram[high]+1)%3,high);
         return menuToggle();
     }
@@ -311,6 +338,109 @@ const raster = () => rasters.findIndex(r => r.every((v, i) => ram[10 + i] === v)
 if (values.mode !== undefined) ram.set(rasters[values.mode], 10);
 const mode = raster();
 assert.notEqual(mode, -1, 'Unknown raster');
+if (values['settings-test']) {
+    // Run through the same ROM and button path as a normal listening test.
+    const test = values['settings-test'];
+    const turn = n => { while (n-- > 0) scan(); };
+    turn(8);
+    if (test === 'gain') {
+        const levels = () => [0x1fa,0x2fa,0x3fa,0x4fa].map(p=>127-ram[p]);
+        const initial = levels();
+        assert.deepEqual(Array.from(ram.slice(mixGain,mixGain+2)),initialGains);
+        menuToggle();
+        tap(DOWN,menuCursor,'Octave');
+        for (let i=0; i<2; i++) {
+            tap(DOWN,menuCursor,'Gain');
+            for (let n=4; n<initialGains[i]; n++) tap(LEFT,mixGain+i,'Unity');
+        }
+        turn(6);
+        const base = levels();
+        assert(base.every(v=>v>0));
+        const scale = [4,initialGains[1],initialGains[1],initialGains[0]];
+        assert.deepEqual(initial,base.map((v,k)=>Math.min(63,(v*scale[k]+2)>>2)));
+        tap(UP,menuCursor,'Noise');
+        tap(UP,menuCursor,'Octave');
+        for (let i=0; i<2; i++) {
+            tap(DOWN,menuCursor,'Gain');
+            const field = mixGain+i;
+            for (let n=0; n<4; n++) tap(LEFT,field,'Decrease');
+            for (let j=0; j<=(i ? 16 : 8); j++) {
+                if (j) tap(j%2 ? RIGHT : A,field,'Increase');
+                assert.equal(ram[field],j);
+                assert.equal(ram[settings],1);
+                turn(6);
+                // Period 40 stays untouched. 29 and 13 are high squares.
+                const expected = base.map((v,k) => (i ? k===1 || k===2 : k===3)
+                    ? Math.min(63,(v*j+2)>>2) : v);
+                assert.deepEqual(levels(),expected);
+            }
+            while (ram[field] > 4) tap(LEFT,field,'Restore unity gain');
+        }
+        tap(A,mixGain+1,'Raise hi-hat');
+        tap(UP,menuCursor,'Noise row');
+        tap(LEFT,mixGain,'Noise 75%');
+        menuToggle();
+        turn(6);
+        const adjusted = levels();
+        assert.deepEqual(adjusted,base.map((v,k)=>Math.min(63,(v*[4,5,5,3][k]+2)>>2)));
+        menuToggle();
+        turn(6);
+        assert.deepEqual(levels(),adjusted);
+        assert.deepEqual(Array.from(ram.slice(mixGain,mixGain+2)),[3,5]);
+    } else {
+        assert.equal(test,'order');
+        const it = address('loops'), sec = address('elapsed',2);
+        function boundary(loop) {
+            let last = tickWord();
+            waitFor(() => {
+                if (!ram[ready] || ram[it] !== loop) return true;
+                last = tickWord();
+                return false;
+            },500,'No track boundary');
+            // The last tick and counter reset can share a single VSYNC.
+            const end = 200 + 100*loop;
+            assert(last === end-1 || last === end);
+            turn(3);
+        }
+        function loaded(track) {
+            waitFor(()=>ram[ready] && tickWord()>=1,800,'New track');
+            assert.equal(ram[index],track);
+            assert.equal(ram[it],0);
+            assert.equal(ram[sec],0);
+        }
+        function repeat(loop,track) {
+            boundary(loop);
+            assert.equal(ram[it],loop+1);
+            assert.equal(ram[sec],2);
+            assert.equal(ram[index],track);
+        }
+        boundary(0);
+        loaded(1);
+        menuToggle();
+        tap(DOWN,menuCursor,'Octave');
+        tap(DOWN,menuCursor,'Noise');
+        tap(RIGHT,mixGain,'Raise noise');
+        tap(DOWN,menuCursor,'Hi-hat');
+        tap(LEFT,mixGain+1,'Lower hi-hat');
+        applyOption(4,1,repeatExtra);
+        repeat(0,1);
+        boundary(1);
+        loaded(0);
+        assert.equal(ram[settings],1);
+        assert.equal(ram[menuCursor],4);
+        assert.deepEqual(Array.from(ram.slice(mixGain,mixGain+2)),[initialGains[0]+1,initialGains[1]-1]);
+        applyOption(5,1,loopOne);
+        menuToggle();
+        for (let j=0; j<3; j++) repeat(j,0);
+        menuToggle();
+        applyOption(5,0,loopOne);
+        menuToggle();
+        boundary(3);
+        loaded(1);
+    }
+    console.log('Settings OK',test);
+    process.exit(0);
+}
 if (values.rapid) {
     // Unlike tap(), never wait for setup between presses. A missed pair can
     // land on the right song, so check every edge as well as the final title.
@@ -352,6 +482,7 @@ const laneData = values.visual && map.fragments.some(f => f.name === 'lanes') ? 
 const meter = values.visual && new FrameMeter(0);
 const rawSeen = values.visual && map.fragments.some(f=>f.name==='raw_seen') ? address('raw_seen',2) : 0;
 const eSeen = rawSeen && address('e_seen');
+const lampBits = map.fragments.some(f => f.name === 'pt_badge') ? address('e_next') : eSeen;
 let rawMissed=0, rawLag=0, rawLongest=0, caught=true;
 let rawMax=0, rawTicks=0, rawLate=0, rawFullFrames=0, previousRaw=-1;
 const nVisible = [false,false,false];
@@ -431,7 +562,7 @@ function checkLanes() {
                 if (fastNoise && j===1) continue;
                 assert.equal(!!ram[p+2*j],!!(flags&mask));
                 assert([0,1,64].includes(ram[p+2*j+1]));
-                assert.equal(ram[((y-6)<<8)+33+[0,4,16][j]], (rawSeen && j===2 ? ram[eSeen] & (1<<i) : flags&mask) ? [60,42,51][j] : 21);
+                assert.equal(ram[((y-6)<<8)+33+[0,4,16][j]], (rawSeen && j===2 ? ram[lampBits] & (1<<i) : flags&mask) ? [60,42,51][j] : 21);
             }
             const overlay = noiseFace && (ram[liveBase+6+4*i]&128) ? noiseKeys[ram[liveBase+2]] : null;
             if (fastNoise) for (let row=0; row<10; row++) {
@@ -481,6 +612,19 @@ function checkLanes() {
                 const pixel = fastNoise ? ram[((ram[0x100]+110)<<8)+256*r+(digit===' '?200:(period?160:200)+4*Number(digit))+j] : digit===' ' ? ram[((ram[0x100]+95+r)<<8)+232+j] : ram[((ram[0x100]+85+5*(digit>=5)+r)<<8)+232+4*(digit%5)+j];
                 assert.equal(ram[((y-6+r)<<8)+134+4*c+j],pixel,'period '+period+' row '+i);
             }
+            if (lampBits !== eSeen) {
+                // Inspect VRAM even before a sampled waveform has been cached.
+                const ink = ram[lampBits] & (1<<i) ? 51 : 21;
+                for (let x=87; x<103; x++) {
+                    let hits = 0;
+                    for (let h=0; h<5; h++) {
+                        const pixel=ram[((y-6+h)<<8)+x];
+                        if (pixel === ink) hits++;
+                        else assert.equal(pixel,16,'ENV tint at tick '+count+' lane '+i+' x '+x);
+                    }
+                    assert(hits,'Missing ENV column at tick '+count+' lane '+i+' x '+x);
+                }
+            }
             if (waveCache && ram[waveCache+taps.length*i]!==255 && expectedWave[i]) {
                 const wave = expectedWave[i];
                 for (let x=0;x<taps.length;x++) {
@@ -500,11 +644,12 @@ function checkLanes() {
                         assert.equal(ram[((y-2-h)<<8)+87+x],lit?51:16,'ENV pixel '+i+' '+x+' '+count);
                     }
                 }
-            } else if (!waveCache || !(flags&4)) {
+            } else if (!waveCache || (lampBits !== eSeen ? !(ram[lampBits] & (1<<i)) : !(flags&4))) {
+                const icon = ram[p+8];
                 for (let r=0;r<5;r++) for (let j=0;j<(wideWave?16:10);j++) {
                     const pixel = ram[((y-6+r)<<8)+87+j];
-                    const row = wideWave && j<8 ? 85 : ram[p+8]&127;
-                    const src = wideWave ? (ram[p+8]>>7)*8+(j&7) : (ram[p+8]>>7)*10+j;
+                    const row = wideWave && j<8 ? 85 : icon&127;
+                    const src = wideWave ? (icon>>7)*8+(j&7) : (ram[p+8]>>7)*10+j;
                     assert.equal(pixel,ram[((ram[0x100]+row+r)<<8)+232+src]);
                     if (waveCache) assert(pixel===16 || pixel===21,'Inactive envelope tint');
                 }
@@ -585,6 +730,28 @@ function sampleNoise() {
         previousRaw=raw;
     }
     for (let i=0;i<3;i++) {
+        if (waveCache && (ram[liveBase+6+4*i]&4) && (ram[0x1fb+256*i]&1)) {
+            const stats = waveStats[i];
+            stats.active++;
+            // Ignore lamp flashes. Compare only the actual purple pixels
+            // on successive active WT ticks, including the gate preview.
+            const top = ((ram[0x100]+26+18*i)<<8)+87;
+            let image = 0n;
+            for (let row=0;row<5;row++) for (let x=0;x<16;x++)
+                image = (image<<1n) | BigInt(ram[top+256*row+x]===51);
+            if (previousWave[i]!==null && image!==previousWave[i]) stats.changes++;
+            previousWave[i]=image;
+            if (ram[waveCache+i*taps.length]!==255) {
+                stats.visible++;
+                missingWave[i]=0;
+            } else {
+                stats.longestMiss=Math.max(stats.longestMiss,++missingWave[i]);
+            }
+        }
+        if (lampBits !== eSeen) {
+            const color = ram[liveBase+6+4*i] & 4 ? 51 : 21;
+            assert.equal(ram[((ram[0x100]+26+18*i)<<8)+49],color,'Stale E gate at tick '+count);
+        }
         const gate = ram[liveBase+6+4*i] & (fastNoise ? 128 : 8);
         const on = ram[((ram[0x100]+26+i*18)<<8)+37] === 42;
         if (fastNoise) {
@@ -630,8 +797,11 @@ function anomaly(reason, frame = frames + 1) {
 const pitches = createHash('sha256'), registers = createHash('sha256');
 const chord = Buffer.alloc(6);
 let buzzTicks = 0, tableTicks = 0, gateTicks = 0, gateChanges = 0, oldEdge = 0;
-const [left, mask, stride, edge, table] = hasTables ?
-    ['wt_left', 'wt_mask', 'wt_stride', 'edge', 'wt_curve'].map(name => address(name)) : [];
+const [mask, stride, edge, table] = hasTables ?
+    ['wt_mask', 'wt_stride', 'edge', 'wt_curve'].map(name => address(name)) : [];
+// Released players can still have a background fill in progress.
+const left = hasTables && map.fragments.some(f => f.name === 'wt_left') ? address('wt_left') : 0;
+const loadAddr = hasTables && map.fragments.some(f => f.name === 'gate_load') ? address('gate_load') : 0;
 const pairDirty = hasTables && map.fragments.some(f => f.name === 'pair_dirty')
     ? address('pair_dirty') : 0;
 function checkWave() {
@@ -670,7 +840,8 @@ function recordTick(cycle) {
         }
         if (hasTables && k && (ram[addr+1] & 3) === 1) {
             tableTicks++;
-            assert.equal(ram[left], 0, 'Selected unfinished wave');
+            if (left) assert.equal(ram[left], 0, 'Selected unfinished wave');
+            if (loadAddr) assert.equal(ram[loadAddr] | ram[loadAddr+1], 0, 'Selected uncommitted wave');
             checkWave();
         }
     }
@@ -754,7 +925,8 @@ try {
         }
         if (values.scroll && ram[cursor] !== oldCursor) moves++;
         if (count - before > 1) anomaly(`${count - before} ticks in one VSYNC period`);
-        assert.equal(ram[index], song - 1, 'Unexpected song change during measurement');
+        const ended = values.loop && (ram[loops] !== initialLoops || !ram[ready]);
+        if (!ended) assert.equal(ram[index], song - 1, 'Unexpected song change during measurement');
         assert.equal(raster(), mode, 'Display mode changed during playback');
         assert.equal(ram[paused], 0, 'Unexpected pause during measurement');
         if (noiseOn()) noiseFrames++;
@@ -764,7 +936,7 @@ try {
             if (frames < 120) opening.push(picture());
         }
         frames++;
-        if (values.loop && ram[loops] !== initialLoops) {
+        if (ended) {
             looped = true;
             break;
         }
@@ -832,14 +1004,25 @@ if (trace) writeFileSync(values.trace, JSON.stringify(trace));
 if (values.summary) console.log(JSON.stringify({song, mode, scheme, high: ram[high], initialTicks, count, frames, audioFrames,
     cadence,
     buzzTicks, tableTicks, gateTicks, gateChanges, gapMs, decodeMs, late, maxGapMs: maxGap * 1000 / cpu.hz,
-    ...(stageAddr && {visual: {scopeChecks,restartCount,nonzeroOrigin,rawMissed,rawLongest,rawMax,rawTicks,rawLate,rawFullFrames,dimN, dimP, gateHits, visibleHits, noiseSamples, noiseMiss, noiseFalse, noiseShort, noiseShortMiss, changes: meter.changes, stageCalls: stageCosts.map(a => a.length),
+    ...(stageAddr && {visual: {scopeChecks,waveStats,restartCount,nonzeroOrigin,rawMissed,rawLongest,rawMax,rawTicks,rawLate,rawFullFrames,dimN, dimP, gateHits, visibleHits, noiseSamples, noiseMiss, noiseFalse, noiseShort, noiseShortMiss, changes: meter.changes, stageCalls: stageCosts.map(a => a.length),
         visitGaps: visitGaps.map(g => ({count:g.length,...timings(g)})), renderGaps: renderGaps.map(g => ({count:g.length,...timings(g)})), stageMs: stageCosts.map(timings), paintLagMs: timings(paintLag)}}),
     pitchHash: pitches.digest('hex'), registerHash: registers.digest('hex')}));
 assert(count || frames < 3, 'No music ticks');
 if (startEvery) assert.equal(pageChanges.length, startPresses.length, 'Lost Start presses');
 if (values.loop) assert(looped, `No loop within ${budget} frames; increase --frames`);
 
-if (settings && values.loop) {
+if (repeatExtra && values.loop && !ram[loopOne] && !ram[repeatExtra]) {
+    waitFor(() => !ram[ready], 30, 'Missed track end');
+    waitFor(() => ram[ready], 1200, 'Next track never started');
+    assert.equal(ram[index], song % map.tracks.length, 'Wrong track after end');
+    assert.equal(ram[loops], 0);
+    assert.equal(ram[address('elapsed',2)], 0);
+    if (values.controls && map.tracks.length > 1) {
+        if (ram[settings]) menuToggle();
+        tap(LEFT,index,'Return to measured track');
+        assert.equal(ram[index],song-1);
+    }
+} else if (settings && values.loop) {
     const ptr = address('loop_seconds')+2*(song-1), elapsed = address('elapsed',2);
     scan(); scan();
     const delta = (ram[elapsed]+256*ram[elapsed+1])-(ram[ptr]+256*ram[ptr+1]);
@@ -866,17 +1049,58 @@ if (values.controls) {
                 const image = picture(), font = address('small_font',256);
                 const labels = ['BUZZ  '+['WAVETABLE','SAW','WAVA','WAVX','WAVA+WAVX'][original],
                                 'OCT   '+['1X','2X','AUTO'][ram[high]]];
+                if (mixGain) labels.push('NOISE GAIN  '+25*initialGains[0]+'%',
+                                         'HIHAT GAIN  '+25*initialGains[1]+'%');
                 for (const [row, label] of labels.entries()) {
                     for (let x=0; x<64; x++) {
                         const ch = label.padEnd(16).charCodeAt(x>>2);
                         const bits = ram[font+4*(ch-32)+(x&3)];
                         for (let y=0; y<5; y++) {
-                            const expected = (bits & (128>>y)) ? (x<16 ? 57 : 63) : 16;
+                            const expected = (bits & (128>>y)) ? (x<(row < 2 ? 16 : 48) ? 57 : 63) : 16;
                             assert.equal(image[(89+row*8+y)*160+11+x], expected,
                                 'Menu glyph at row '+row+', x '+x+', y '+y);
                         }
                     }
                 }
+            }
+            if (localUpdates && ram[cursor]===0) {
+                const stable = picture().subarray(88*160);
+                const rebuild = address('rebuild',1,'display.c');
+                const startTick = tickWord();
+                let changes = 0;
+                // A real hold must still count down the stock soft reset timer.
+                menuToggle();
+                settle('holding');
+                for (let n=0; n<60; n++) {
+                    cpu.inReg = 255 ^ START;
+                    scan();
+                    if (n>=8) assert.equal(ram[settings],1,'Repeated Start while held');
+                }
+                assert(ram[0x12]>0 && ram[0x12]<90,'Stock long-press reset was disabled');
+                cpu.inReg=255;
+                settle('held');
+                assert(tickWord()>startTick+25,'Held Start stopped playback');
+                assert.equal(ram[0x12],128,'ROM reset timer still armed');
+                // Force overlapping edits without waiting for the row to finish.
+                for (let n=0; n<240; n++) {
+                    cpu.inReg = 255 ^ (n%4<2 ? [A,LEFT,RIGHT][Math.floor(n/4)%3] : 0);
+                    const old = ram[classic];
+                    scan();
+                    if (ram[classic]!==old) changes++;
+                    assert.equal(ram[rebuild],0,'Choice restarted menu rebuild');
+                    assert(ram[ready] && ram[settings] && ram[index]===track && !ram[paused]);
+                    const current = picture().subarray(88*160);
+                    assert(current.subarray(8*160).equals(stable.subarray(8*160)), 'Another row flickered');
+                    for (let y=0; y<8; y++)
+                        assert(current.subarray(y*160,y*160+35).equals(stable.subarray(y*160,y*160+35)),
+                            'Choice erased the row label');
+                }
+                cpu.inReg=255;
+                scan(); scan(); scan();
+                assert(changes>20);
+                applyOption(0,original,classic);
+                settle('afterBurst');
+                assert(stable.equals(picture().subarray(88*160)),'Stale value after rapid edits');
             }
             const option = ram[cursor];
             tap(B,paused,'Pause from settings');
@@ -893,15 +1117,83 @@ if (values.controls) {
         }
         assert.equal(ram[classic], original);
         if (settings) {
-            if (choice) {
+            if (instantSettings) {
+                tap(LEFT,classic,'Previous Buzz');
+                tap(RIGHT,classic,'Restore Buzz');
+                assert.equal(ram[classic],original);
+                applyOption(1,(octaveTarget+1)%3,high);
+                tap(LEFT,high,'Restore octave');
+                assert.equal(ram[high],octaveTarget);
+                tap(DOWN,cursor,'Noise gain');
+                settle('noise');
+                tap(RIGHT,mixGain,'Raise noise');
+                settle('raisedNoise');
+                tap(DOWN,cursor,'Hi-hat gain');
+                tap(A,mixGain+1,'Raise hi-hat');
+                tap(RIGHT,mixGain+1,'Raise hi-hat again');
+                settle('gains');
+                const gainPage = picture().subarray(88*160);
+                menuToggle();
+                settle('listAfterGain');
+                menuToggle();
+                settle('savedGains');
+                assert.equal(ram[cursor],3);
+                assert.deepEqual(Array.from(ram.slice(mixGain,mixGain+2)),editedGains);
+                assert(gainPage.equals(picture().subarray(88*160)), 'Gain display changed on re-entry');
+                applyOption(4,1,repeatExtra);
+                applyOption(5,1,loopOne);
+                settle('playmode');
+                tap(DOWN,cursor,'Wrap settings');
+                assert.equal(ram[cursor],0);
+                tap(UP,cursor,'Wrap backwards');
+                tap(RIGHT,loopOne,'Restore order');
+                tap(UP,cursor,'Repeat count');
+                tap(LEFT,repeatExtra,'Restore single pass');
+                assert.equal(ram[loopOne] | ram[repeatExtra],0);
+                settle('order');
+            } else if (choice) {
                 tap(LEFT,choice,'Preview previous');
                 assert.equal(ram[classic],original);
                 tap(DOWN,cursor,'Discard preview');
                 settle('octaves');
                 assert.equal(ram[choice],octaveTarget);
-                assert(picture().subarray(104*160).every(x=>x===0x10),'Repeated settings rows');
+                if (!mixGain) assert(picture().subarray(104*160).every(x=>x===0x10),'Repeated settings rows');
                 applyOption(1,(octaveTarget+1)%3,high);
                 applyOption(1,octaveTarget,high);
+                if (mixGain) {
+                    const saved = address('saved_gain',2);
+                    for (let i=0; i<2; i++) {
+                        tap(DOWN,cursor,'Gain row');
+                        assert.equal(ram[cursor],2+i);
+                        assert.equal(ram[choice],4);
+                        tap(RIGHT,choice,'Gain preview');
+                        assert.equal(ram[mixGain+i],5);
+                        assert.equal(ram[saved+i],4);
+                        tap(A,saved+i,'Confirm gain');
+                        assert.equal(ram[saved+i],5);
+                        tap(LEFT,choice,'Restore 100%');
+                        tap(A,saved+i,'Confirm 100%');
+                        tap(LEFT,choice,'Preview 75%');
+                        assert.equal(ram[mixGain+i],3);
+                        assert.equal(ram[mixGain+1-i],4);
+                    }
+                    if (repeatExtra) {
+                        assert.equal(ram[repeatExtra] | ram[loopOne], 0);
+                        applyOption(4,1,repeatExtra);
+                        assert.equal(ram[mixGain+1],4);
+                        applyOption(5,1,loopOne);
+                        settle('playmode');
+                        assert.equal(ram[repeatExtra],1);
+                        tap(DOWN,cursor,'Wrap settings');
+                        assert.equal(ram[cursor],0);
+                        tap(UP,cursor,'Wrap backwards');
+                        assert.equal(ram[cursor],5);
+                        applyOption(5,0,loopOne);
+                        tap(UP,cursor,'Repeat count');
+                        applyOption(4,0,repeatExtra);
+                        settle('order');
+                    }
+                }
             } else {
                 while (ram[cursor] !== 7) tap(DOWN,cursor,'Scroll options');
                 settle('octaves');
@@ -913,6 +1205,7 @@ if (values.controls) {
             }
             menuToggle();
             settle('restored');
+            if (mixGain) assert.deepEqual(Array.from(ram.slice(mixGain,mixGain+2)),instantSettings ? editedGains : [4,4]);
             assert(beforeMenu.equals(picture().subarray(88*160)), 'Playlist pixels changed across settings');
             assert.equal(ram[cursor],saved);
             assert.equal(ram[index],track);
@@ -990,5 +1283,6 @@ if (values.controls) {
         assert.notEqual(tickWord(), before, `No playback in mode ${expected}`);
         modes.push(expected);
     }
+    if (instantSettings) assert.deepEqual(Array.from(ram.slice(mixGain,mixGain+2)),editedGains);
     console.log('Controls OK', { pausedTicks: frozen, resumed: true, songs: [song, next, song], modes });
 }

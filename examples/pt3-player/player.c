@@ -12,7 +12,10 @@ extern void pt_commit(const unsigned *packet);
 extern void show_song(int count);
 extern void show_mode(void);
 extern void show_choice(void);
-byte choice;
+byte repeat_extra, loop_one;
+/* The menu and mixer share the same quarter-scale gain settings. */
+byte mix_gain[2] = {6,10};
+extern byte option_value(byte item);
 extern void switch_list(int count);
 extern void clock_paint(unsigned elapsed, unsigned duration);
 byte settings, clock_pending;
@@ -26,7 +29,6 @@ extern int pt_refresh(int frame, int line, int bar);
 /* ROM scanline dispatch entries B/C/D at $0a..$0c. */
 #define RASTER_B (*(volatile byte *)0x0a)
 #define RASTER_C (*(volatile byte *)0x0b)
-extern void wt_slice(void);
 extern void pt_lane(int lane);
 extern void pt_noise(void);
 extern void pt_panel(void);
@@ -62,7 +64,7 @@ byte ready, song_index, cursor, paused, high, loops, classic;
 unsigned buzz_period, buzz_word;
 byte env_noise, slow_gain, slow_sample, slow_half, slow_live;
 const byte *gate_load;
-byte retrigger, wt_left, wt_mask, wt_stride, restart_lane;
+byte retrigger, wt_mask, wt_stride, restart_lane;
 const byte *wt_curve;
 
 const unsigned *periods;
@@ -204,7 +206,8 @@ static const byte ramp[64] = {
     48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63
 };
 extern void scatter(const byte *curve, unsigned stride, unsigned dst, unsigned count);
-static byte loaded;
+byte loaded;
+extern unsigned pt_fast(unsigned t, unsigned unit);
 byte edge, scan_level;
 unsigned last_p, last_t, cached_key, cached_word;
 unsigned pair_lanes, mirror_lanes;
@@ -226,14 +229,14 @@ unsigned pt_pair(unsigned lanes, unsigned period, unsigned cycles)
     buzz_word = makew(shape == 8 ? 253 : 1,64);
     if (loaded != 128 + shape || pair_dirty != upper_mask || wt_stride != cycles) {
         loaded = 128 + shape;
-        wt_left = edge = 0;
+        edge = 0;
         wt_stride = cycles;
         wt_mask = 32;
         wt_curve = shape == 10 ? ay_down : shape == 14 ? ay_triangle : ay_saw;
         gate_load = wt_curve;
         pair_dirty = upper_mask;
     }
-    return pair_key = buzz_keys[period >> 4][period & 15];
+    return pair_key = buzz_keys[period];
 }
 int drift, fraction;
 unsigned anchor;
@@ -251,7 +254,7 @@ int pt_split(int step)
 static void reset_buzz(void)
 {
     gate_load = 0;
-    last_p = loaded = wt_left = restart_lane = slow_live = 0;
+    last_p = loaded = restart_lane = slow_live = 0;
     retrigger = 1;
     pair_signature = pair_lanes = pair_dirty = 0;
     scatter(classic ? ramp : ay_saw, 1, 0x703, 64);
@@ -279,7 +282,7 @@ static unsigned tune_buzz(unsigned key, unsigned t, byte reverse)
     if (retrigger || !t) fraction = 0;
     /* A sliding square can leave the lock window while its envelope
        stays fixed. Keep the existing WT ratio across that continuous slide. */
-    if (!classic && !retrigger && !wt_left && p == last_p && anchor &&
+    if (!classic && !retrigger && p == last_p && anchor &&
         t >= 1024 && t < 4096 && t - last_t + 32 <= 64) {
         delta = t - anchor;
         if (delta >= -320 && delta <= 320) {
@@ -302,46 +305,41 @@ static unsigned tune_buzz(unsigned key, unsigned t, byte reverse)
     drift = 0;
     unit = p << 4;
     n = 1;
-    /* A minimum-period AY triangle is audible at 3463.7 Hz. Put N
-       triangle cycles inside one square period. Lock the upper partial
-       and follow the sliding gate at the nearest integer ratio. */
-    if (!classic && high && p == 2 && (shape == 10 || shape == 14) &&
-        t >= 144 && t < 400) {
+    /* Minimum triangle = 3464 Hz. Fold a minimum saw (6927 Hz)
+       down one octave into the same band. Keep the square's own
+       divisor for the saw so its pitch survives the folded SFX. */
+    if (!classic && high && t < 400 &&
+        ((p == 2 && (shape & 2) && t >= 144) || (p == 1 && t >= 128))) {
         n = (t + 16) >> 5;
-        id = (shape == 14 ? 144 : 160) + n;
+        id = (p == 1 ? 176 : shape == 14 ? 144 : 160) + n;
         if (id != loaded) {
             loaded = id;
             wt_stride = n;
             wt_mask = 32;
-            wt_left = edge = 0;
-            gate_load = wt_curve = shape == 14 ? ay_triangle : ay_down;
+            edge = 0;
+            gate_load = wt_curve = p == 1 ? ay_saw : shape == 14 ? ay_triangle : ay_down;
         }
         /* The origin table only covers ratios up to eight. */
         restart_lane = retrigger = 0;
-        cached_word = buzz_word = 0x0140;
-        return cached_key = buzz_keys[n >> 3][(2*n) & 15];
+        cached_word = buzz_word = makew(1 ^ reverse, 64);
+        if (p == 1) return cached_key = 0x8000 | t;
+        return cached_key = buzz_keys[2*n];
     }
     /* A faster square can carry several cycles per saw. Pitch the
        whole table from the tone so the upper partial follows portamento.
        A negative packet key encodes the divisor for pt_output. */
-    if (!classic && high && (shape == 8 || shape == 12) && t >= 29 &&
-        t < 512 && unit >= 2*t + (t >> 1) && unit <= 8*t + (t >> 1)) {
-        n = 3;
-        while (n < 8 && unit > n*t + (t >> 1)) n++;
-        id = 96 + n;
-        if (loaded != id) {
-            loaded = id;
-            wt_left = wt_mask = edge = 0;
-            wt_stride = 1;
-            gate_load = wt_curve = fast_gate[n-3];
-        }
-        retrigger = 0;
-        cached_word = buzz_word = makew(1 ^ reverse, 64);
-        return cached_key = 0x8000 | (n*t);
-    }
-    /* Derive the ratio from live chip periods. 0 denotes two gates per cycle. */
+    if (!classic && high && (shape == 8 || shape == 12) &&
+        t >= 29 && t < 512 && unit >= 2*t + (t >> 1) &&
+        (unit <= 8*t + (t >> 1) || p == t))
+        return pt_fast(t, unit);
+    /* 0 and 9 denote two gates per table with one or three ramps.
+       Three ramps must still fit in the 346-entry pitch table. */
     if (t >= 64 && t < 4096) {
-        if (t < unit - (unit >> 2)) {
+        if (!classic && high && p <= 115 &&
+            t - unit - (unit >> 1) + 24 <= 48) {
+            n = 9;
+            delta = t - unit - (unit >> 1);
+        } else if (t < unit - (unit >> 2)) {
             n = 0;
             delta = t - (unit >> 1);
         } else {
@@ -353,7 +351,7 @@ static unsigned tune_buzz(unsigned key, unsigned t, byte reverse)
         }
         /* A small relative detune in the bass can exceed 24 timer
            counts. Use the slide path's finer slope at the midpoint. */
-        if (!classic && n >= 4 && t >= 1024 &&
+        if (!classic && n >= 2 && n != 9 && t >= 1024 &&
             delta >= -(int)(t >> 5) && delta <= (int)(t >> 5)) {
             drift = delta * slope[(2*t - delta) >> 6] / 4;
             if (!high) drift /= 2;
@@ -362,9 +360,12 @@ static unsigned tune_buzz(unsigned key, unsigned t, byte reverse)
             /* d = (fEnv/N - fTone)*4096/50. Linearize around the
                locked period. Two gates per cycle move half as far. */
             drift = delta * slope[t >> 4];
-            if (!n && !classic) drift /= 2;
+            if ((!n || n == 9) && !classic) drift /= 2;
             if (!high) drift /= 2;
-            if (!classic && (drift > 128 || drift < -128)) { drift = 0; t = 0; }
+            /* Two gates need up to three bins on a slightly detuned
+               octave. Stay below the 192-unit split threshold. */
+            if (!classic && (drift > 128 || drift < -128) &&
+                (n || drift >= 192 || drift <= -192)) { drift = 0; t = 0; }
         }
     } else t = 0;
     if (reverse) drift = -drift;
@@ -380,7 +381,7 @@ static unsigned tune_buzz(unsigned key, unsigned t, byte reverse)
     buzz_word = makew(3 ^ reverse, 64);
     if (t || (shape & 2)) {
         if (!t) n = 1;
-        if (n && t >= 1024) anchor = t - delta;
+        if (n && n != 9 && t >= 1024) anchor = t - delta;
         id = n + 1;
         if (shape == 10) id += 64;
         if (shape == 14) id += 16;
@@ -388,37 +389,24 @@ static unsigned tune_buzz(unsigned key, unsigned t, byte reverse)
         if (id != loaded) {
             loaded = id;
             edge = fraction = 0;
-            wt_stride = n;
-            wt_mask = 32;
-            if (!n) {
-                wt_stride = 1;
-                wt_mask = 16;
-            }
-            if (!t) wt_mask = 0;
+            wt_mask = !t ? 0 : (!n || n == 9) ? 16 : 32;
+            wt_stride = n == 9 ? 3 : n ? n : 1;
             wt_curve = ay_saw;
             if (shape == 10) wt_curve = ay_down;
             if (shape == 14) wt_curve = ay_triangle;
-            /* The packet currently sounding may still use slot 1. Let
-               the fallback packet commit before editing that slot. */
-            if (n >= 4 && t >= 1024) {
-                /* Short bass attacks cannot wait for a background fill. */
-                wt_left = 0;
-                gate_load = wt_curve;
-            } else wt_left = 72;
+            /* A short gate can end before a background fill would finish.
+               pt_output prepares a free slot, pt_commit handles a live one. */
+            gate_load = wt_curve;
         }
         buzz_word = makew(1 ^ reverse, 64);
         if (n > 1) {
-            unsigned div = p * n;
-            cached_key = buzz_keys[div >> 4][div & 15];
+            unsigned div = p * wt_stride;
+            cached_key = buzz_keys[div];
             if (!high) cached_key = ((cached_key >> 1) & 0x7f3f) | ((cached_key & 256) >> 2);
         }
     }
     retrigger = 0;
     cached_word = buzz_word;
-    if (wt_left) {
-        buzz_word = makew(3 ^ reverse, 64);
-        return key;
-    }
     return cached_key;
 }
 
@@ -507,7 +495,13 @@ static void init_module(void)
     last_trigger = 0xff9c;
     /* Resolve the module's unaligned pointers once, not on every note. */
     for (i = 0; i < 32; i++) samples[i] = OBJECT(105 + 2 * i);
-    for (i = 0; i < 16; i++) ornaments[i] = OBJECT(169 + 2 * i);
+    /* A one-step zero ornament has no pitch or cursor state, including
+       out-of-range effect 04 (silent stub, then loop to zero). */
+    for (i = 0; i < 16; i++) {
+        unsigned offset = LE(song + (169 + 2 * i - PT_TRIM));
+        const byte *p = offset ? song + (offset - PT_TRIM) : NULL;
+        ornaments[i] = p && p[1] == 1 && !p[2] ? NULL : p;
+    }
     memset(voices, 0, sizeof(voices));
     for (i = 0; i < 3; i++) {
         voices[i].sample = empty;
@@ -535,7 +529,7 @@ int poll_song(void)
     byte keys = ~buttonState & (buttonLeft | buttonRight);
     byte pressed = keys & ~held;
     held = (held & ~(buttonLeft | buttonRight)) | keys;
-    if (pressed) navigate(pressed);
+    if (pressed && !settings) navigate(pressed);
     return requested != song_index;
 }
 
@@ -548,9 +542,10 @@ static void begin(void)
     for (;;) {
         pair_signature = pair_lanes = 0;
         gate_load = 0;
-        last_p = loaded = wt_left = restart_lane = slow_live = 0;
+        last_p = loaded = restart_lane = slow_live = 0;
         preview[0] = noise_period = panel_age = 0;
-        cursor = song_index = requested;
+        song_index = requested;
+        if (!settings) cursor = song_index;
         elapsed = subsecond = time_loop = clock_pending = transport_age = 0;
         show_song(SONG_COUNT);
         clock_paint(0, durations[song_index]);
@@ -621,10 +616,15 @@ int main(void)
             pressed = keys & ~last;
             last = keys;
             if (pressed & buttonStart) {
+                /* Leave sustained Start to the ROM soft-reset timer. */
                 switch_list(SONG_COUNT);
                 pressed = 0;
             }
             if (pressed & buttonB) {
+                /* Mode 1 can spend the entire release in clear_lanes.
+                   Accept a new press even if we missed the idle frame. */
+                buttonState |= buttonB;
+                last &= ~buttonB;
                 paused ^= 1;
                 if (paused) {
                     chop = 0; sound_all_off();
@@ -637,26 +637,40 @@ int main(void)
             }
             if (settings) {
                 if (pressed & (buttonUp | buttonDown)) {
-                    show_choice();
-                    cursor ^= 1;
-                    choice = cursor ? high : classic;
-                } else if (pressed & (buttonLeft | buttonRight)) {
-                    int limit = cursor ? 3 : 5;
-                    if (pressed & buttonLeft) choice = choice ? choice - 1 : limit - 1;
-                    else choice = choice + 1 == limit ? 0 : choice + 1;
-                    show_choice();
-                } else if (pressed & buttonA) {
-                    if (!cursor) {
-                        classic = choice;
-                        reset_buzz();
-                    } else {
-                        high = choice;
-                        last_p = 0;
-                    }
+                    if (pressed & buttonDown) cursor = cursor == 5 ? 0 : cursor + 1;
+                    else cursor = cursor ? cursor - 1 : 5;
+                    list_dirty = 1;
+                } else if (pressed & (buttonLeft | buttonRight | buttonA)) {
+                    /* A steps forward like Right. Only Start changes pages. */
+                    byte value = option_value(cursor);
+                    /* A waveform reset can span the idle frame between taps.
+                       Acknowledge only the edit keys in the ROM latch. */
+                    byte edits = pressed & (buttonA | buttonLeft | buttonRight);
+                    buttonState |= edits;
+                    last &= ~edits;
+                    if (cursor < 2) {
+                        byte limit = cursor ? 3 : 5;
+                        if (pressed & buttonLeft) value = value ? value - 1 : limit - 1;
+                        else value = value + 1 == limit ? 0 : value + 1;
+                        if (cursor) {
+                            high = value;
+                            last_p = 0;
+                        } else {
+                            classic = value;
+                            reset_buzz();
+                        }
+                    } else if (cursor < 4) {
+                        if (pressed & buttonLeft) {
+                            if (value) --value;
+                        } else if (value < (cursor == 2 ? 8 : 16)) ++value;
+                        mix_gain[cursor-2] = value;
+                    } else if (cursor == 4) repeat_extra ^= 1;
+                    else loop_one ^= 1;
                     show_choice();
                 }
             } else if (pressed & (buttonRight | buttonLeft | buttonA)) {
                 navigate(pressed);
+change_song:
                 held = keys;
                 begin();
                 last = held;
@@ -676,6 +690,12 @@ int main(void)
         }
         advance();
         if (loops != time_loop) {
+            /* The final packet has played. Native repeats retain the PT3
+               loop point. Starting a new track replays its introduction. */
+            if (!loop_one && loops > repeat_extra) {
+                navigate(buttonRight);
+                goto change_song;
+            }
             time_loop = loops;
             elapsed = loop_seconds[song_index];
             subsecond = loop_fraction[song_index];
@@ -683,12 +703,13 @@ int main(void)
         }
         /* In ABC- a busy song can consume the whole frame. Reserve a
            bounded turn for pending work instead of waiting indefinitely
-           for a free scanline. 72 still waits for the next commit. */
+           for a free scanline. */
         if (RASTER_B == 10 && (signed char)(frameCount-frame) >= 0 &&
             (frameCount != frame || !pt_spare(frame, line))) {
             if (ticks & 1) {
-                if (wt_left && wt_left != 72) wt_slice();
-                else if ((ticks & 3) == 1) {
+                /* Start one lane per four ticks. Finish pending key and
+                   scope stages on the next available odd ticks. */
+                if ((ticks & 3) == 1 || draw_stage) {
                     pt_lane(bar);
                     if (!draw_stage && ++bar == 3) bar = 0;
                 }
@@ -710,7 +731,7 @@ int main(void)
                 clock_pending = 0;
             } else {
                 list_step();
-                if (list_dirty && RASTER_C == 246 && pt_spare(frame, line + 60)) list_step();
+                if (list_dirty && RASTER_B != 10 && pt_spare(frame, line + 32)) list_step();
             }
         }
         /* A strip resets transport_age. Avoid forcing the decimal panel
@@ -720,8 +741,7 @@ int main(void)
             pt_panel();
             panel_age = 0;
         } else panel_age++;
-        /* A 16-column plot can take 165 scanlines in A-C-. The
-           normal refresh guard already reserves the first 110. */
-        bar = pt_refresh(frame, draw_stage == 4 ? line - 72 : line, bar);
+        /* An occupied slot still needs its fill at pt_commit. */
+        bar = pt_refresh(frame, gate_load ? line - 84 : line, bar);
     }
 }

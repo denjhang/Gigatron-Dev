@@ -84,6 +84,22 @@ $(function() {
     // jQuery targets of current touches indexed by touch identifier
     let $touchTargets = {};
 
+    // Mouseup can land outside the SVG, or the window can lose focus
+    // before the operating system sends a release. Clear the visual state
+    // and forward releases through the same path as a normal mouseup.
+    function releaseButtons() {
+        $('.gamepad-btn.pressed').trigger('mouseup');
+        $touchTargets = {};
+    }
+    window.addEventListener('blur', releaseButtons);
+    window.addEventListener('pagehide', releaseButtons);
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) releaseButtons();
+    });
+    window.addEventListener('mouseup', event => {
+        if (event.button === 0 && !Object.keys($touchTargets).length) releaseButtons();
+    });
+
     // track touches within the fc30 and map them to mouse events
     $('.gamepad')
         .on('touchstart', (event) => {
@@ -106,7 +122,7 @@ $(function() {
                 let $currTarget = $(document.elementFromPoint(
                         touch.clientX, touch.clientY))
                     .filter('.gamepad-btn');
-                if ($prevTarget.get(0) != $currTarget.get(0)) {
+                if ($prevTarget && $prevTarget.get(0) != $currTarget.get(0)) {
                     $prevTarget.trigger('mouseup');
                     $touchTargets[touch.identifier] = $currTarget;
                     $currTarget.trigger('mousedown');
@@ -120,7 +136,7 @@ $(function() {
             event.preventDefault();
             for (let touch of event.changedTouches) {
                 let $prevTarget = $touchTargets[touch.identifier];
-                $prevTarget.trigger('mouseup');
+                $prevTarget?.trigger('mouseup');
                 delete $touchTargets[touch.identifier];
             }
         });
@@ -168,7 +184,7 @@ $(function() {
 
     let blinkenLights = new BlinkenLights(cpu);
 
-    const isMusic = name => /^(?:(?:pt3|pator|comet|adventura)(?:-[0-9]+)?|[a-z]+-(?:[0-9]{4}|unknown)-[0-9]+|music[\w.-]*|bwv[\w.-]+)[.]gt1$/i.test(name);
+    const isMusic = name => /^(?:(?:pt3|pator|comet|adventura)(?:-[0-9]+)?|[a-z]+-(?:[0-9]{4}|unknown)-[0-9]+|listen-[\w.-]+|music[\w.-]*|bwv[\w.-]+)[.]gt1$/i.test(name);
     const audio = new Audio(cpu, audiobits, isMusic(gt1));
 
     let gamepad = new Gamepad(cpu, {
@@ -187,7 +203,12 @@ $(function() {
     const monitor = attachMonitor(cpu, vga, loader, () => programName, audio);
 
     let spi = new Spi(cpu, 0);
-    spi.loadvhdurl('./sd.vhd');
+    if (params.get('sd') === '0') {
+        spi.vhdmounted = false;
+        spi.setvhdlabel();
+    } else {
+        spi.loadvhdurl('./sd.vhd');
+    }
 
     muteButton.click(function() {
         audio.mute = true;

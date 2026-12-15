@@ -27,11 +27,17 @@ def level(shape, step):
 
 def noise(gain, pure=0):
     level = gain if gain <= 40 else 40 + (gain-40)//4
-    return 127 - min(63, (level+1)//2 + min(27, pure//2))
+    mixed = min(63, (level+1)//2 + min(27, pure//2))
+    return 127 - min(63, (mixed*6+2)//4)
 
 
-def square_gain(period, gain):
-    return (gain * min(128, 3*period + 8) + 127) // 128
+def square_gain(period, gain, mixed=False):
+    if period >= 40:
+        return gain
+    gain = (gain * (3*period + 8) + 127) // 128
+    if mixed and period < 15:
+        gain = (gain+3)//4
+    return min(63, (gain*10+2)//4)
 
 
 def main():
@@ -132,9 +138,9 @@ def main():
         psg.extend([255,2,period&255,3,period>>8,7,61,8,0,9,16,10,0,11,0,12,0])
         if period == 400:
             psg.extend([13,shape])
-    # Sweep both dividers without R13 writes. The ungated triangle
-    # must change pitch, then yield to a real 2:1 lock at the boundary.
-    unlocked = [(40, 1920), (41, 1968), (42, 1369), (43, 2727), (44, 2816)]
+    # Enter and leave 3:2 without R13 writes, changing both dividers.
+    # Outside the windows, retain a free triangle up to the 2:1 lock.
+    unlocked = [(40, 1820), (40, 1920), (41, 1968), (41, 2050), (42, 1369), (43, 2727), (44, 2816)]
     for i,(env,tone) in enumerate(unlocked):
         psg.extend([255,2,tone&255,3,tone>>8,11,env,12,0])
         if not i:
@@ -151,6 +157,17 @@ def main():
     deep = [3071] + list(range(3072,4096,4)) + [4095]
     for tone in deep:
         psg.extend([255,2,tone&255,3,tone>>8,9,15])
+    # MmcM short gates. Check the very first tick and repeated notes.
+    # (envelope, square, shape, table divisor, wavX, mask)
+    short = [(21,1989,14,2016,1,32), (21,994,14,2016,1,16),
+             (23,1116,14,2208,1,16), (23,372,14,736,1,16),
+             (25,395,14,800,1,16), (21,332,14,672,1,16),
+             (47,2980,14,3008,1,32),
+             (70,1116,12,1120,1,32), (132,132,12,2112,1,0),
+             (166,166,12,2656,1,0), (0,140,8,140,253,32),
+             (0,279,8,279,253,32), (1,352,12,352,1,32)]
+    for env,tone,shape,*_ in short:
+        psg.extend([255,2,tone&255,3,tone>>8,7,61,9,16,11,env,12,0,13,shape,255,255])
     psg.append(253)
     with tempfile.TemporaryDirectory(dir=ROOT/'build') as folder:
         work = Path(folder)
@@ -189,9 +206,7 @@ def main():
             channels = actual[probe_start+i]
             pulse = channels[1]
             key = pack['key'](pack['CLOCK'] / (16*max(29, period)))
-            gain = square_gain(period,58)
-            if mixed and period < 15:
-                gain = (gain+3)//4
+            gain = square_gain(period,58,mixed)
             assert pulse[0] == 127-gain and pulse[2:] == [key&127,key>>8], channels
             assert channels[3][0] == (noise(29) if mixed else 127), channels
         for i,period in enumerate(slide):
@@ -243,7 +258,9 @@ def main():
                 assert pulse[:2] == [89,2], (i,pulse)
         start = last + 12 + len(triangles)
         for i,(env,tone) in enumerate(unlocked):
-            div = env * (4 if tone == env*64 else 2)
+            div = env * (4 if tone == env*64 else 6 if tone == env*48 else 2)
+            mask = 32 if tone == env*64 else 16 if tone == env*48 else 0
+            assert any(j==start+12*i+11 and m==mask for j,m,_ in edges), (env,tone,mask)
             k = pack['key'](pack['CLOCK'] / (256*div))
             assert actual[start+12*i+11][1] == [64,1,k&127,k>>8], (env,tone,actual[start+12*i+11])
         start += 12*len(unlocked)
@@ -261,6 +278,15 @@ def main():
             k = pack['key'](pack['CLOCK'] / (16*((tone&~3)+2)))
             pulse = actual[start+len(sweep)+i][1]
             assert pulse[2:] == [k&127,k>>8], (tone,pulse,k)
+        start += len(sweep) + len(deep)
+        for i,(_,_,_,div,slot,mask) in enumerate(short):
+            tick = start + 3*i
+            key = pack['key'](pack['CLOCK'] / (16*div))
+            for j in range(tick,tick+3):
+                pulse = actual[j][1]
+                assert pulse == [64,slot,key&127,key>>8], (i,j,pulse,key)
+                assert any(k==j and m==mask for k,m,_ in edges), (i,j,mask)
+        print('Short 3:1, 3:2, 16x and minimum saw gates OK')
         print('High square sweep, noise priority and deep tone keys OK')
         print('Free triangle sweep and 2:1 lock OK')
         print('Minimum-period triangle with sliding tone gate OK')

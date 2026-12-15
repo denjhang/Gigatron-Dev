@@ -201,7 +201,7 @@ def emit(work, files, *, archive=False):
         array('ay_saw', saw, 'byte')
         # One AY ramp gated by several square cycles. Integrate partial
         # bins so non-power-of-two ratios keep an even duty cycle.
-        for n in range(3, 9):
+        for n in (*range(3, 9), 16):
             gated = [round(v * sum(((i*16+j)*n) % 1024 >= 512
                                    for j in range(16)) / 16) for i,v in enumerate(saw)]
             array(f'fast_gate_{n}', gated, 'byte')
@@ -257,23 +257,35 @@ def emit(work, files, *, archive=False):
         # Verify every four-period bin against the previous full LUT.
         for q in range(768, 1024):
             assert steps[256+q] == 111 + (232332-221*q)//(2*q+1)
+        # Large volumes can trade the 1 KiB LUT for one division and
+        # a quotient base per 32 or 64 periods. Keep the same rounding.
+        scale = round(CLOCK * 32768 / (16 * 7812.5))
+        assert scale == 464886
+        bases = [scale // end for end in (*range(287, 512, 32), *range(575, 4096, 64))]
+        for p in list(range(256, 512)) + tail:
+            k = round(CLOCK * 32768 / (16 * 7812.5 * p))
+            base = bases[(p >> 5) - 8 if p < 512 else p >> 6]
+            rem = scale + p//2 - base*p
+            assert 0 <= rem < 65536 and base + rem//p == k
+        print('#ifdef PT_SMALL_KEYS', file=out)
+        array('step_base', bases)
+        print('#else', file=out)
         array('step_lo', [k & 255 for k in steps[:1024]], 'byte')
+        print('#endif', file=out)
         # Gate displacement in 1/64 bin per tick per period of detuning.
         array('slope', [min(255, round(16 * 4096 * CLOCK / (256 * 50 * (16*i+8)**2)))
                         for i in range(256)], 'byte')
-        # Short fragments can fill gaps between code pages on both maps.
-        def lookup(name, values):
-            chunks = []
-            for i in range(0, len(values), 48):
-                chunk = f'{name}_{i}'
-                array(chunk, values[i:i+48])
-                # Three 16-word views avoid per-voice division by 48.
-                for off in range(0, min(len(values) - i, 48), 16):
-                    chunks.append(f'{chunk}+{off}')
-            print('const unsigned *' + name + '[] = {', ','.join(chunks), '};', file=out)
+        array('clamp_gain', [0]*15 + list(range(16)) + [15]*15, 'byte')
+        # Direct word addressing saves a pointer lookup on every audible
+        # pulse. The compact build shortens this table at period 256.
         # Clamp percussion to the highest in-band AY note (period 29).
-        lookup('tone_keys', [key(CLOCK / (16 * max(p, 29))) for p in divs])
-        lookup('buzz_keys', [key(CLOCK / (256 * max(p, 1))) for p in range(347)])
+        tone_keys = [key(CLOCK / (16 * max(p, 29))) for p in divs]
+        print('#ifdef PT_SMALL_KEYS', file=out)
+        array('tone_keys', tone_keys[:256])
+        print('#else', file=out)
+        array('tone_keys', tone_keys)
+        print('#endif', file=out)
+        array('buzz_keys', [key(CLOCK / (256 * max(p, 1))) for p in range(347)])
         # Bound slot 0 to 80..833 Hz of table rotation. Avoid short
         # repeating phase patterns (notably a third of the phase range).
         noise_steps = [

@@ -125,10 +125,11 @@ void clock_paint(unsigned seconds, unsigned duration)
 static byte first, top, selected, playing, slot, part, rebuild;
 static const char *options[] = {
     "BUZZ  WAVETABLE ", "BUZZ  SAW       ", "BUZZ  WAVA      ", "BUZZ  WAVX      ",
-    "BUZZ  WAVA+WAVX ", "OCT   1X        ", "OCT   2X        ", "OCT   AUTO      "
+    "BUZZ  WAVA+WAVX ", "OCT   1X        ", "OCT   2X        ", "OCT   AUTO      ",
+    "REPEAT  1X      ", "REPEAT  2X      ", "MODE    ORDER   ", "MODE    LOOP ONE"
 };
 extern void pt_window(int first_row);
-byte list_dirty;
+byte list_dirty, last_paint;
 
 static void cache_list(void)
 {
@@ -167,35 +168,41 @@ void show_mode(void)
 }
 
 static byte incoming;
-extern byte choice;
+extern byte mix_gain[], repeat_extra, loop_one;
+byte option_value(byte item)
+{
+    if (item < 2) return item ? high : classic;
+    if (item >= 4) return item == 4 ? repeat_extra : loop_one;
+    return mix_gain[item-2];
+}
+static const char gain_text[] =
+    "  0% 25% 50% 75%100%125%150%175%200%225%250%275%300%325%350%375%400%";
+/* One pending bit per logical setting. Finish the current strip before
+   touching the ring. A second press never restarts a full-page rebuild. */
+static byte changes, patch_end;
 void show_choice(void)
 {
-    /* Coalesce changes with an in-flight page switch. */
-    if (!rebuild && !part) {
-        slot = cursor;
-        incoming = cursor;
-        part = 1;
-    } else rebuild = 4;
+    changes |= 1 << cursor;
     list_dirty = 1;
 }
 
 /* Keep the song list's logical window independent of the settings cursor.
    Repaint one strip at a time, even if Start interrupts another scroll. */
+static byte song_cursor;
 void switch_list(int count)
 {
-    static byte song_first, song_cursor, option_first, option_cursor;
+    static byte song_first, option_first, option_cursor;
     if (!settings) {
         song_first = first; song_cursor = cursor;
         first = option_first; cursor = option_cursor;
-        total = 2;
-        choice = cursor ? high : classic;
+        total = 6;
     } else {
         option_first = first; option_cursor = cursor;
         first = song_first; cursor = song_cursor;
         total = count;
     }
     settings ^= 1;
-    part = top = 0;
+    changes = patch_end = part = top = 0;
     selected = 255;
     rebuild = 4;
     list_dirty = 1;
@@ -205,10 +212,14 @@ static void piece(int row, int item, int n)
 {
     int x = (n & 1) ? 36 : 0;
     if (settings) {
-        int active = item ? high : classic;
-        int value = item == cursor ? choice : active;
-        pt_text4(AT(11 + n*16,89 + 8*row), makew(n == 0 ? SKY : value == active ? WHITE : GOLD, INK),
-                 options[value + (item ? 5 : 0)]+4*n);
+        int value = option_value(item);
+        const char *text;
+        if (item < 2) text = options[value + (item ? 5 : 0)] + 4*n;
+        else if (item >= 4) text = options[2*item + value] + 4*n;
+        else if (n == 3) text = gain_text + 4*value;
+        else text = (item == 2 ? "NOISE GAIN  " : "HIHAT GAIN  ") + 4*n;
+        pt_text4(AT(11 + n*16,89 + 8*row),
+                 makew(n < (item < 2 ? 1 : item < 4 ? 3 : 2) ? SKY : WHITE, INK), text);
         return;
     }
     pt_strip(AT(11 + 36*n,89 + 8*row), AT(160 + x,10*item + (n >= 2 ? 5 : 0)), 0x0524);
@@ -223,8 +234,13 @@ void list_step(void)
     if (part) {
         if (part <= 4) {
             piece(slot, incoming, part++ - 1);
+            if (patch_end) {
+                if (part == patch_end) patch_end = part = 0;
+                return;
+            }
             if (part == 5) {
                 if (!settings && incoming == song_index) marker(slot, 1);
+                if (settings && !rebuild) pt_window(top);
                 /* An intermediate row does not change the video window. */
                 if (rebuild || settings) part = 0;
             }
@@ -269,6 +285,21 @@ void list_step(void)
         BOX(0,88 + 8*next,2,7,CYAN);
         selected = next;
     }
+    if (settings && changes) {
+        /* Only value columns can change. BUZZ spans chunks 1..3,
+           OCT 1..2, percentages 3, REPEAT 2, and MODE 2..3. */
+        byte mask = 1;
+        incoming = 0;
+        while (!(changes & mask)) { mask <<= 1; ++incoming; }
+        changes ^= mask;
+        next = locate(incoming);
+        if (next != 255) {
+            slot = next;
+            part = incoming < 2 ? 2 : incoming < 4 ? 4 : 3;
+            patch_end = incoming == 1 || incoming == 4 ? 4 : 5;
+        }
+        return;
+    }
     list_dirty = 0;
 }
 
@@ -309,6 +340,11 @@ static void backdrop(void)
     TYPE(232,80,0x15,INK,"N00000",6);
     for (k = 0; k < 80; k++)
         pt_column(0x1510,env_gray[k],AT(232+k%16,85+5*(k/16)));
+    /* The last eight hidden columns hold the four distinct purple
+       half-waves. The gate update adds vertical resets as needed. */
+    for (k = 0; k < 32; k++)
+        pt_column(0x3310,env_gray[16+2*(k&24)+(k&7)+
+                  (k>=8 && k<24 ? 8 : 0)],AT(248+(k&7),90+5*(k>>3)));
     TYPE(160,110,0x3b,INK,"0123456789",10);
     TYPE(200,110,0x15,INK,"0123456789TE",12);
     TYPE(248,110,CYAN,INK,"T",1);
@@ -351,15 +387,21 @@ void show_song(int count)
     show_mode();
     TYPE(134,80,WHITE,PANEL,lengths[song_index],5);
     BOX(106,86,54,2,INK);
-    old = locate(playing);
-    if (playing != 255 && old != 255) marker(old, 0);
-    list_dirty = 1;
-    while (list_dirty) {
-        list_step();
-        poll_song();
+    if (settings) {
+        /* Auto-advance while adjusting a setting keeps the editor open. */
+        song_cursor = song_index;
+        playing = song_index;
+    } else {
+        old = locate(playing);
+        if (playing != 255 && old != 255) marker(old, 0);
+        list_dirty = 1;
+        while (list_dirty) {
+            list_step();
+            poll_song();
+        }
+        playing = song_index;
+        marker(locate(playing), 1);
     }
-    playing = song_index;
-    marker(locate(playing), 1);
     if (previous != song_index) {
         if (previous < 0 || strcmp(credits[previous], credits[song_index])) {
             int end = 7 + 4 * strlen(credits[song_index]);

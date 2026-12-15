@@ -76,45 +76,61 @@ export class Gamepad {
         for (let fnKey=1; fnKey<=12; fnKey++) {
           this.asciiMap['F' + fnKey] = 0xc0 + fnKey;
         }
+
+        this.onDown = event => {
+            const bit = this.keyMap[event.key];
+            if (bit) {
+                // A repeat delivered after focus returns is not a fresh press.
+                if (!event.repeat) this.pressed |= bit;
+                event.preventDefault();
+                return;
+            }
+            let ascii = this.asciiMap[event.key];
+            if (ascii) {
+                if (event.ctrlKey) {
+                    if (ascii === 63) ascii = 127;
+                    else if (ascii === 32) ascii = 0;
+                    else ascii &= 31;
+                }
+                this.pressed = ascii ^ 0xff;
+                event.preventDefault();
+            }
+        };
+        this.onUp = event => {
+            const bit = this.keyMap[event.key];
+            if (bit) this.pressed &= ~bit;
+            else this.pressed = 0;
+        };
+        this.release = () => {
+            this.pressed = 0;
+            if (this.enabled) this.cpu.inReg = 0xff;
+        };
+        this.onVisibility = () => {
+            if (document.hidden) this.release();
+        };
     }
 
     /** start handling key events */
     start() {
-        $(document)
-            .on('keydown', (event) => {
-                let bit = this.keyMap[event.key];
-                if (bit) {
-                    this.pressed |= bit;
-                    event.preventDefault();
-                } else {
-                    let ascii = this.asciiMap[event.key];
-                    if (ascii) {
-                        if (event.ctrlKey) {
-                            // Control codes (e.g. Ctrl-C for ETX or BREAK)
-                            if      (ascii == 63 /*'?'*/) ascii = 127;
-                            else if (ascii == 32 /*' '*/) ascii = 0;
-                            else                          ascii &= 31;
-                        }
-                        this.pressed = ascii ^ 0xff; /// will be inverted again in tick()
-                        event.preventDefault();
-                    }
-                }
-            })
-            .on('keyup', (event) => {
-                let bit = this.keyMap[event.key];
-                if (bit) {
-                    this.pressed &= ~bit;
-                } else {
-                    this.pressed = 0;
-                }
-                event.preventDefault();
-            });
+        if (this.enabled) return;
+        // The library may stop key events after focus moves to its search
+        // field. Observe releases in capture, but let it consume keydowns.
+        document.addEventListener('keydown', this.onDown);
+        document.addEventListener('keyup', this.onUp, true);
+        document.addEventListener('visibilitychange', this.onVisibility);
+        window.addEventListener('blur', this.release);
+        window.addEventListener('pagehide', this.release);
         this.enabled = true;
     }
 
     /** stop handling key events */
     stop() {
-        $(document).off('keydown keyup');
+        this.release();
+        document.removeEventListener('keydown', this.onDown);
+        document.removeEventListener('keyup', this.onUp, true);
+        document.removeEventListener('visibilitychange', this.onVisibility);
+        window.removeEventListener('blur', this.release);
+        window.removeEventListener('pagehide', this.release);
         this.enabled = false;
     }
 

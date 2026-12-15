@@ -228,6 +228,12 @@ def compile_gt1(cc, work, name, overlay, sources, music=False, tracks=None):
                '--fragments', *sources]
     gt1 = work / filename
     header = work / 'album.h'
+    # Keep the generic assembly for STC imports and manual GLCC builds.
+    # A volume with only native PT3 cursor semantics can omit three checks
+    # per instrument tick, including the STC-only ornament adjustment.
+    if ('pt3.s' in sources and header.is_file()
+            and '#define STC_CURSOR' not in header.read_text(encoding='ascii')):
+        command.append('--option=pt_no_stc')
     # glink 2.6.37 oscillates instead of reporting a fit error for these
     # volumes. Use the same placement pass before starting the linker.
     preplace = name in {'pt3', 'fatalsnipe-unknown-72', 'kuvo-2020-01', 'mmcm-2015-01'}
@@ -242,6 +248,13 @@ def compile_gt1(cc, work, name, overlay, sources, music=False, tracks=None):
             and b'cannot fit BSS fragment' in result.stdout and 'display.c' in sources):
         print(f'{name}: retrying with a temporary title buffer', flush=True)
         result = subprocess.run([*command, '-DPT_TITLE_ON_STACK'], cwd=work,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if ((result.returncode or not gt1.is_file()) and tracks is not None
+            and b'cannot fit ' in result.stdout and 'pt3.s' in sources
+            and header.is_file() and 'PT_SMALL_KEYS' in header.read_text(encoding='ascii')):
+        print(f'{name}: retrying with compact pitch table', flush=True)
+        result = subprocess.run([*command, '-DPT_TITLE_ON_STACK', '-DPT_SMALL_KEYS',
+                                 '--option=pt_small_keys'], cwd=work,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if result.returncode or not gt1.is_file():
         sys.stdout.buffer.write(result.stdout)
