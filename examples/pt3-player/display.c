@@ -96,8 +96,8 @@ static void clock_pair(int x, int v)
 {
     int tens = 0;
     while (v >= 10) { v -= 10; tens++; }
-    pt_strip(AT(x,81), AT(160+4*tens,110), 0x0504);
-    pt_strip(AT(x+4,81), AT(160+4*v,110), 0x0504);
+    pt_strip(AT(x,80), AT(160+4*tens,115), 0x0504);
+    pt_strip(AT(x+4,80), AT(160+4*v,115), 0x0504);
 }
 
 void clock_paint(unsigned seconds, unsigned duration)
@@ -109,8 +109,8 @@ void clock_paint(unsigned seconds, unsigned duration)
     clock_pair(122, seconds - minutes*60);
     while (duration > 800) { duration >>= 1; seconds >>= 1; }
     width = seconds >= duration ? 76 : seconds*76 / duration;
-    if (width < fill) BOX(26+width,82,fill-width,3,0x15);
-    if (width > fill) BOX(26+fill,82,width-fill,3,CYAN);
+    if (width < fill) BOX(26+width,81,fill-width,3,0x15);
+    if (width > fill) BOX(26+fill,81,width-fill,3,CYAN);
     fill = width;
 }
 
@@ -162,6 +162,7 @@ static int locate(int index)
 void show_mode(void)
 {
     TYPE(5,80,GOLD,PANEL,paused ? "HOLD" : "PLAY",4);
+    BOX(5,86,16,2,INK);
 }
 
 static byte incoming;
@@ -291,8 +292,8 @@ static void backdrop(void)
             BOX(x+11,y,2,6,0); BOX(x+14,y,2,6,0); BOX(x+17,y,2,6,0);
         }
     }
-    /* Two cached Nxx strips per line in the hidden right margin. */
     cache_list();
+    /* Two cached Nxx strips per line in the hidden right margin. */
     for (k = 0; k < 32; k++) {
         x = (k & 1) ? 244 : 232;
         y = 5*(k >> 1);
@@ -311,11 +312,14 @@ static void backdrop(void)
     for (y=32;y<80;y+=18) {
         pt_strip(AT(87,y-6),AT(232,105),0x050a);
     }
-    BOX(0,80,160,8,PANEL);
-    BOX(26,82,76,3,0x15);
-    BOX(106,80,54,8,INK);
-    TYPE(118,81,WHITE,INK,":",1);
-    TYPE(130,81,SKY,INK,"/",1);
+    /* Stage on the empty panel. Eight-row glyphs cannot start at y=115. */
+    TYPE(0,80,0x3b,PANEL,"0123456789",10);
+    pt_strip(AT(160,115),AT(0,80),0x0528);
+    BOX(0,79,160,7,PANEL);
+    BOX(0,86,40,2,INK);
+    BOX(26,81,76,3,0x15);
+    TYPE(118,80,WHITE,PANEL,":",1);
+    TYPE(130,80,SKY,PANEL,"/",1);
     selected = playing = 255;
     for (y = 0; y < 4 && y < total; y++)
         for (k = 0; k < 4; k++) piece(y, y, k);
@@ -336,7 +340,8 @@ void show_song(int count)
         pt_strip(AT(134,old),AT(236,80),0x0514);
     }
     show_mode();
-    TYPE(134,81,WHITE,INK,lengths[song_index],5);
+    TYPE(134,80,WHITE,PANEL,lengths[song_index],5);
+    BOX(106,86,54,2,INK);
     old = locate(playing);
     if (playing != 255 && old != 255) marker(old, 0);
     list_dirty = 1;
