@@ -124,23 +124,28 @@ def scope():
         # division or a round trip through C. The lane is the first user
         # of the shared envelope, even if its tone gate is disabled.
         LDWI('classic');PEEK();_BNE('.retune')
-        # Detect all three pairs before the single-tone cache hit.
-        LDW(R10);SUBI(3);_BLT('.single');SUBI(170);_BGT('.single')
-        LDWI(v('voices')+34);PEEK();_BEQ('.bc');XORI(1);_BNE('.single')
-        LDWI(v('voices')+72);PEEK();XORI(1);_BNE('.ac')
+        # Keep the first envelope user's period in R22 while testing
+        # octave pairs. If the ratio fails, no voice scan is needed.
+        # Buzz flag 2 selects a pure envelope even when later tones exist.
+        LDWI(v('voices')+34);PEEK();_BEQ('.bc');XORI(1);_BNE('.pure')
+        LDWI(v('voices')+32);DEEKA(R22)
+        LDWI(v('voices')+72);PEEK();_BEQ('.ac');XORI(1);_BNE('.single')
         LDWI(v('voices')+110);PEEK();_BNE('.single')
-        MOVIW(0x0201,R8);LDWI(v('voices')+32);DEEKA(R11)
-        LDWI(v('voices')+70);DEEKA(R12);_BRA('.ratio')
-        label('.bc')
-        LDWI(v('voices')+72);PEEK();XORI(1);_BNE('.single')
-        MOVIW(0x0302,R8);LDWI(v('voices')+70);DEEKA(R11);_BRA('.check_c')
+        MOVIW(0x0201,R8);LDWI(v('voices')+70);DEEKA(R12);_BRA('.ratio')
+        label('.only_c')
+        LDWI(v('voices')+110);PEEK();_BEQ('.retune');XORI(1);_BNE('.pure')
+        LDWI(v('voices')+108);DEEKA(R22);_BRA('.single')
         label('.ac')
-        LDWI(v('voices')+72);PEEK();_BNE('.single')
-        MOVIW(0x0301,R8);LDWI(v('voices')+32);DEEKA(R11)
+        MOVIW(0x0301,R8);_BRA('.check_c')
+        label('.bc')
+        LDWI(v('voices')+72);PEEK();_BEQ('.only_c');XORI(1);_BNE('.pure')
+        LDWI(v('voices')+70);DEEKA(R22);MOVIW(0x0302,R8)
         label('.check_c')
         LDWI(v('voices')+110);PEEK();XORI(1);_BNE('.single')
         LDWI(v('voices')+108);DEEKA(R12)
         label('.ratio')
+        LDW(R10);SUBI(3);_BLT('.single');SUBI(170);_BGT('.single')
+        MOVW(R22,R11)
         LDW(R11);SUBW(R12);_BGE('.order')
         MOVW(R11,R13);MOVW(R12,R11);MOVW(R13,R12)
         LD(R8);ST(R13);LD(R8+1);ST(R8);LD(R13);ST(R8+1)
@@ -179,19 +184,14 @@ def scope():
         LDW(R9);LSLW(4);STW(R13);LDWI('pair_anchor');DOKEA(R13)
         LDW(R15);ADDW(R16);STW(R10)
         ALLOC(-2);CALLI('pt_pair');ALLOC(2);_BRA('.done')
+        label('.pure')
+        MOVQW(0,R22)
         label('.single')
         LDWI('retrigger');PEEK();_BNE('.retune')
+        # Do not hit the invalidated cache when the raw divider is zero.
         LDWI('last_p');DEEK();_BEQ('.retune');STW(R11)
         LDWI('buzz_period');DEEK();SUBW(R11);_BNE('.retune')
-        for i in range(3):
-            MOVIW(v('voices')+38*i,R11);LDXW(R11,34);ANDI(255);_BNE('.voice')
-        _BRA('.retune')
-        label('.voice')
-        XORI(1);_BNE('.pure');LDXW(R11,32);_BRA('.check_tone')
-        label('.pure')
-        LDI(0)
-        label('.check_tone')
-        STW(R11);LDWI('last_t');DEEK();SUBW(R11);_BEQ('.tone_hit')
+        MOVW(R22,R11);LDWI('last_t');DEEK();SUBW(R11);_BEQ('.tone_hit')
         # Small bass slides stay on the existing WT. Take the absolute
         # value before dividing, matching C truncation toward zero.
         ADDI(32);_BLT('.retune');SUBI(64);_BGT('.retune')
@@ -346,7 +346,7 @@ def scope():
         STXW(R8,22)
         label('.enabled')
         LD(R12);_BNE('.active')
-        LDI(0);STXW(R8,34);LDI(0);STXW(R8,36);tryhop(2);POP();RET()
+        LDI(0);STXW(R8,34);STXW(R8,36);tryhop(2);POP();RET()
         label('.active')
         # Vortex reads one stub line for past-end offsets, then loops.
         # Keep original cursors in R21 and compute next cursors in R14.
@@ -382,10 +382,11 @@ def scope():
         LD(R17+1);ANDI(64);_BEQ('.pitch')
         LDW(R18);STXW(R8,14);LDW(R8);ADDI(31);POKEA(R23+1)
         label('.pitch')
+        LDWI('periods');DEEKA(R11)
         # From sample index 31 onwards the STC importer has appended
         # loop rows starting at loop-1. Apply that offset to the ornament.
-        LD(R21);SUBI(31);_BLT('.normal_orn')
         LD(R22);_BEQ('.normal_orn')
+        LD(R21);SUBI(31);_BLT('.normal_orn')
         LD(R21);XORI(255);_BEQ('.plain')
         LDW(R10);ADDI(1);PEEK();XORI(32);_BNE('.normal_orn')
         LDW(R9);SUBI(1);PEEK();ADDW(R21);ANDI(31);ST(R21+1)
@@ -401,13 +402,17 @@ def scope():
         label('.plain')
         LD(R13)
         label('.note_period')
-        LSLW();STW(R11);LDWI('periods');DEEK();ADDW(R11);DEEK();ADDW(R18);STW(R11)
+        LSLW();ADDW(R11);DEEK();ADDW(R18);STW(R11)
+        # Both import paths use the same envelope enable and sample bit.
+        LD(R12+1);_BEQ('.buzz_flag')
+        LD(R17);XORI(1);ANDI(1)
+        label('.buzz_flag')
+        STW(R19)
         # Imported STC has no PT3 portamento or gain slides. Its
         # vibrato is already in R11 and noise lines hold absolute R6.
         LD(R22);_BEQ('.pt_slide')
         MOVIW(4095,R20);LDW(R11);ANDW(R20);STXW(R8,32)
         LD(R17+1);ANDI(15);ADDI(240);ADDWI('volume_table');PEEKA(R16)
-        LD(R12+1);STW(R19);LD(R17);XORI(1);ANDW(R19);ST(R19)
         LDSB(R17+1);_BLT('.gate')
         LD(R17);_SHRIU(1);STW(R20);_BRA('.absolute_noise')
         label('.pt_slide')
@@ -415,7 +420,7 @@ def scope():
 
         # Advance slide after emitting the current period. Portamento uses
         # the unornamented offset *before* this step to test for overshoot.
-        LDXW(R8,28);STW(R20)                 # delay, counter
+        LDXW(R8,28);_BEQ('.volume');STW(R20) # skip idle delay/counter pairs
         LD(R20+1);_BEQ('.volume')
         SUBI(1);ST(R20+1);_BNE('.counter')
         LDXW(R8,18);STW(R21)
@@ -456,9 +461,8 @@ def scope():
         label('.ceiling')
         ADDI(15)
         label('.gain_index')
-        STW(R16);LD(R13+1);ADDW(R16);ADDWI('volume_table');PEEKA(R16)
-        LD(R12+1);STW(R19)
-        LD(R17);XORI(1);ANDW(R19);ST(R19)          # buzz = envelope && !(a & 1)
+        # R13 high holds the volume bank. Discard the adjacent cursor.
+        ADDW(R13+1);ANDI(255);ADDWI('volume_table');PEEKA(R16)
 
         # A zero delta cannot change the accumulated offset even if the
         # sample requests a store. The common zero-envelope path saves
@@ -497,12 +501,11 @@ def scope():
         # Mirror mixer bits before masking tone amplitude (T=16, N=128, E=4).
         # Retain native PT3 T/N bit positions in the packet. The
         # keyboard can normalize T on demand, outside the mixer.
-        LD(R17+1);XORI(144);ANDI(144);STW(R20)
-        LD(R19);LSLW(2);ADDW(R20);ST(R20);LD(R16);ST(R20+1)
-        LDW(R20);STXW(R8,36)
+        LD(R19);LSLW(2);ST(R20);LD(R16);ST(R20+1)
+        LD(R17+1);XORI(144);ANDI(144);ADDW(R20);STXW(R8,36)
         # Buzz flags: 1 with tone gate open, 2 closed, 0 ordinary pulse.
         # Reuse T/N/E from the display snapshot. Only fixed T+N is 0x90.
-        LD(R20);XORI(144);_BEQ('.half_noise')
+        ANDI(255);XORI(144);_BEQ('.half_noise')
         ANDI(16);_BEQ('.snare_plain')
         MOVQB(0,R16);LD(R19);LSLW();ST(R19);_BRA('.snare_plain')
         label('.half_noise')
@@ -552,7 +555,8 @@ def scope():
         # soft knee just above AY level 13 (39 GT steps).
         # Beyond that knee each extra 8 DAC steps adds one GT step.
         label('.sum_gain')
-        STW(R20);SUBI(40);_BLE('.noise_ready')
+        # Pure noise is a subset of noise_gain, so a zero sum is final.
+        STW(R20);_BEQ('.direct');SUBI(40);_BLE('.noise_ready')
         _SHRIU(2);ADDI(40);STW(R20)
         label('.noise_ready')
         LDW(R20);ADDI(1);_SHRIU(1);STW(R20)
@@ -580,7 +584,7 @@ def scope():
         # Use the original period, not the clamped key. Round upward so
         # quiet slides survive. Noise and the AY display level stay intact.
         LDW(R15);SUBI(40);_BGE('.pulse')
-        LD(R13+1);STW(R14)
+        LD(R13+1);_BEQ('.pulse');STW(R14)
         LDW(R15);LSLW();ADDW(R15);ADDI(8);MULW(R14);ADDI(127);_SHRIU(7);ST(R13+1)
         # Above 7.8 kHz, let noise carry the hit. Keep a quarter
         # of the surrogate pulse, without touching pure tone slides.
@@ -840,15 +844,19 @@ def scope():
         PUSH();CALLI('pt_bass4');POP();RET()
         label('.other_stride')
         ADDI(3)
-        # A bass gate starts closed. Fill the upper half at stride N.
-        ADDI(1);STW(R13)
-        # First open bin is x=32, so odd strides start half a cycle later.
-        ANDI(1);LSLW(5);STW(R14);MOVQB(32,R12);MOVIW(0x781,R15)
+        # Two closed quadrants, two open. Bins x and x+16 differ
+        # by (stride*16)&63, so update one phase accumulator per pair.
+        ADDI(1);STW(R13);LSLW(4);ANDI(63);STW(R17)
+        LSLW();ANDI(63);STW(R14)
+        MOVQB(16,R12);MOVIW(0x741,R18)
+        MOVIW(0x781,R15);MOVIW(0x7c1,R16)
         label('.bass')
-        LDI(0);POKE(R11);ADDSV(4,R11)
-        LDW(R14);ADDW(R10);PEEK();POKE(R15);ADDSV(4,R15)
+        LDI(0);POKE(R11);POKE(R18)
+        LDW(R14);ADDW(R10);PEEK();POKE(R15)
+        LDW(R14);ADDW(R17);ANDI(63);ADDW(R10);PEEK();POKE(R16)
+        for ptr in (R11,R18,R15,R16): ADDSV(4,ptr)
         LDW(R14);ADDW(R13);ANDI(63);STW(R14);DBNE(R12,'.bass')
-        BRA('.loaded')
+        LDWI('gate_load');DOKEI(0);RET()
         label('.packed_gate')
         LDWI('gate_load');DOKEI(0)
         label('pt_copywave')
@@ -858,7 +866,6 @@ def scope():
             PEEKV(R10);POKE(R11);ADDSV(1,R10);ADDSV(4,R11)
         DBNE(R12,'.burst')
         RET()
-        label('.loaded');LDWI('gate_load');DOKEI(0);RET()
 
     def commit():
         nohop();label('pt_commit')

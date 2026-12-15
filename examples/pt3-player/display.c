@@ -5,6 +5,7 @@
 extern void pt_strip(unsigned dst, unsigned src, unsigned size);
 extern void pt_box(unsigned pos, int ink, unsigned size);
 extern void pt_column(int colors, int bits, unsigned pos);
+extern void pt_text4(unsigned dst, int colors, const char *s);
 extern void pt_title(unsigned dst, const byte *next);
 extern const byte small_font[], stretch[], shades_a[], shades_b[], shades_c[];
 extern const char *titles[], *credits[], *lengths[];
@@ -17,7 +18,8 @@ extern int poll_song(void);
 
 enum { INK = 0x10, PANEL = 0x20, SKY = 0x39, WHITE = 0x3f,
        CYAN = 0x3c, GOLD = 0x0f, RED = 0x03, GREEN = 0x0c, KEY = 0x3f };
-extern const byte env_icons[], shades_e[];
+extern const byte env_icons[], wave_tiles[], shades_e[];
+byte wave_cache[3][10];
 const byte *palettes[] = {shades_a, shades_b, shades_c};
 const byte lane_colors[] = {RED, GOLD, GREEN};
 /* T key, E/T inks, E key, flags and level, icon and page, ink and scan. */
@@ -92,11 +94,12 @@ static void number(int x, int y, int colors, int value)
 }
 
 /* Use the cached digits, so a clock update never redraws the font. */
+extern byte clock_pending;
 static void clock_pair(int x, int v)
 {
     int tens = 0;
     while (v >= 10) { v -= 10; tens++; }
-    pt_strip(AT(x,80), AT(160+4*tens,115), 0x0504);
+    if (!v || clock_pending != 1) pt_strip(AT(x,80), AT(160+4*tens,115), 0x0504);
     pt_strip(AT(x+4,80), AT(160+4*v,115), 0x0504);
 }
 
@@ -105,8 +108,11 @@ void clock_paint(unsigned seconds, unsigned duration)
     static byte fill;
     unsigned minutes = seconds / 60;
     unsigned width;
-    clock_pair(110, minutes);
-    clock_pair(122, seconds - minutes*60);
+    unsigned within = seconds - minutes*60;
+    /* Only a sequential second can reuse the preceding digits.
+       Initial paint and loop jumps always rebuild both pairs. */
+    if (!within || clock_pending != 1) clock_pair(110, minutes);
+    clock_pair(122, within);
     while (duration > 800) { duration >>= 1; seconds >>= 1; }
     width = seconds >= duration ? 76 : seconds*76 / duration;
     if (width < fill) BOX(26+width,81,fill-width,3,0x15);
@@ -206,8 +212,8 @@ static void piece(int row, int item, int n)
     if (settings) {
         int active = item ? high : classic;
         int value = item == cursor ? choice : active;
-        TYPE(11 + n*16,88 + 8*row,n == 0 ? SKY : value == active ? WHITE : GOLD,
-             INK,options[value + (item ? 5 : 0)]+4*n,4);
+        pt_text4(AT(11 + n*16,89 + 8*row), makew(n == 0 ? SKY : value == active ? WHITE : GOLD, INK),
+                 options[value + (item ? 5 : 0)]+4*n);
         return;
     }
     pt_strip(AT(11 + 36*n,89 + 8*row), AT(160 + x,10*item + (n >= 2 ? 5 : 0)), 0x0524);
@@ -220,11 +226,13 @@ void list_step(void)
 {
     int next;
     if (part) {
-        if (part <= 4) piece(slot, incoming, part++ - 1);
-        else if (part == 5) {
-            if (!settings && incoming == song_index)
-                marker(slot, 1);
-            part++;
+        if (part <= 4) {
+            piece(slot, incoming, part++ - 1);
+            if (part == 5) {
+                if (!settings && incoming == song_index) marker(slot, 1);
+                /* An intermediate row does not change the video window. */
+                if (rebuild || settings) part = 0;
+            }
         } else {
             memcpy(videoTable + 176, windows+16*top, 64);
             part = 0;
@@ -233,7 +241,9 @@ void list_step(void)
     }
     if (rebuild) {
         slot = 4 - rebuild--;
-        BOX(0,88+8*slot,160,8,INK);
+        /* A playlist row overwrites all 144 text columns. Only erase
+           its cursor and marker. Settings and unused rows are shorter. */
+        BOX(0,88+8*slot,!settings && slot < total ? 10 : 155,7,INK);
         if (slot < total) {
             incoming = first + slot;
             if (incoming >= total) incoming -= total;
@@ -275,8 +285,9 @@ static void backdrop(void)
     TYPE(141,18,SKY,INK,"/",1);
     number(146,18,makew(WHITE,INK),total);
     for (lane = 0, y = 32; lane < 3; lane++, y += 18) {
+        wave_cache[lane][0] = 255;
         color = lane_colors[lane];
-        lanes[lane][4] = makew(videoTable[0]+y, 105);
+        lanes[lane][4] = makew(videoTable[0]+y, 85);
         lanes[lane][5] = color;
         TYPE(7,y-6,color,INK,"ABC" + lane,1);
         TYPE(13,y-6,SKY,INK,"MODE:",5);
@@ -302,21 +313,23 @@ static void backdrop(void)
     }
     TYPE(232,80,0x15,INK,"N00000",6);
     for (k = 0; k < 80; k++)
-        pt_column(0x3310,env_icons[k],AT(232+k%20,85+5*(k/20)));
-    BOX(232,105,10,5,INK);
-    BOX(232,107,10,1,0x15);
+        pt_column(0x1510,wave_tiles[40+env_icons[k]],AT(232+k%20,85+5*(k/20)));
     TYPE(160,110,0x3b,INK,"0123456789",10);
     TYPE(200,110,0x15,INK,"0123456789TE",12);
     TYPE(248,110,CYAN,INK,"T",1);
     TYPE(252,110,0x33,INK,"E",1);
     for (y=32;y<80;y+=18) {
-        pt_strip(AT(87,y-6),AT(232,105),0x050a);
+        pt_strip(AT(87,y-6),AT(232,85),0x050a);
     }
+    /* Stage eight-row glyphs here, then keep just the five useful
+       rows beside the clock. A VDrawBits on the panel hits the keys. */
+    for (k = 0; k < 48; ++k) pt_column(0x3310,wave_tiles[k],AT(k,80));
+    pt_strip(AT(200,115),AT(0,80),0x0530);
     /* Stage on the empty panel. Eight-row glyphs cannot start at y=115. */
     TYPE(0,80,0x3b,PANEL,"0123456789",10);
     pt_strip(AT(160,115),AT(0,80),0x0528);
     BOX(0,79,160,7,PANEL);
-    BOX(0,86,40,2,INK);
+    BOX(0,86,48,2,INK);
     BOX(26,81,76,3,0x15);
     TYPE(118,80,WHITE,PANEL,":",1);
     TYPE(130,80,SKY,PANEL,"/",1);

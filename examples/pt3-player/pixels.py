@@ -35,14 +35,29 @@ def emit(array):
         return notes[(divisor << shift)-128] + shift*12
     array('ay_note', [short_note(i) for i in range(128)] + notes, 'byte')
     # A falling/rising ramp followed by silence, hold, reset or reflection.
-    down = [128,64,32,16,8]
+    down = [4, 3, 2, 1, 0]
     up = down[::-1]
-    # Include the vertical reset edge, even for a one-shot that ends low.
-    reset = [0xf8]
-    icons = [down+[8]*5, up+reset+[8]*4, down+reset+down[1:], down+up,
-             down+reset+[128]*4, up+reset+up[1:], up+[128]*5, up+down]
+    reset = [5]
+    icons = [down+[0]*5, up+reset+[0]*4, down+reset+down[1:], down+up,
+             down+reset+[4]*4, up+reset+up[1:], up+[4]*5, up+down]
+    shapes = [0]*4+[1]*4+[2,0,3,4,5,6,7,1]
     array('env_icons', sum(icons, []), 'byte')
-    array('env_row', [85+5*(i//2)+128*(i%2) for i in [0]*4+[1]*4+[2,0,3,4,5,6,7,1]], 'byte')
+    array('env_row', [85+5*(i//2)+128*(i%2) for i in shapes], 'byte')
+    array('env_offset', [10*i for i in shapes], 'byte')
+    # A 1x5 tile joins the preceding point to this point. Adjacent
+    # heights need one pixel. A reset column (5) spans all five rows.
+    def column(a, b):
+        if b >= 5:
+            return 0xf8
+        if a >= 5 or abs(a-b) <= 1:
+            return 8 << b
+        return sum(8 << n for n in range(min(a,b),max(a,b)+1))
+    array('wave_tiles', [column(a,b) for a in range(6) for b in range(8)], 'byte')
+    # The five levels compress the AY DAC's exponential curve. Include
+    # wavA offsets 0..31, saturating with the ROM's seventh-bit clamp.
+    array('wave_bins', [4*x for x in (0,7,14,20,28,34,42,49,55,63)], 'byte')
+    array('wave_height', [sum(i >= t for t in (3, 10, 22, 45))
+                          for i in range(96)], 'byte')
     # High byte: narrow white stem, full white (C/F), or black palette offset.
     pitch_x = (0, 2, 3, 5, 6, 9, 11, 12, 14, 15, 17, 18)
     shape = (1, 64, 0, 64, 0, 1, 64, 0, 64, 0, 64, 0)

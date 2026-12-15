@@ -27,6 +27,22 @@ def scope():
         LD(R9);ST('sysArgs2');MOVW(R10,'sysArgs4');SYS(134)
         leave();RET()
 
+    def text4():
+        # Four uppercase menu glyphs. Stage 16 pixels in common zero page
+        # before switching banks. COPYN advances T2 across all four glyphs.
+        nohop();label('pt_text4')
+        MOVQW(R14,T2);MOVQB(4,R11)
+        label('.menu_glyph')
+        PEEKV(R10);SUBI(32);LSLW(2);ADDWI('small_font');STW(T3)
+        COPYN(4);ADDSV(1,R10);DBNE(R11,'.menu_glyph')
+        enter()
+        MOVIW('SYS_VDrawBits_134','sysFn');MOVQW(R14,R10)
+        label('.menu_column')
+        PEEKV(R10);ST('sysArgs2');MOVW(R9,'sysArgs0')
+        MOVW(R8,'sysArgs4');SYS(134)
+        INCV(R8);INCV(R10);LD(R10);SUBI(R22);BNE('.menu_column')
+        leave();RET()
+
     def title():
         # Draw a complete strip without retaining a second 288-byte title.
         nohop();label('pt_title')
@@ -401,9 +417,71 @@ def scope():
         label('.endnum')
         leave();tryhop(2);POP();RET()
 
+    def scope_wave():
+        # Extra, separately budgeted stage for an active E. R8/R9/R22
+        # belong to the scheduler. The decoder is one packet ahead, so
+        # sample committed A/B/C hardware, never packet or wt_curve.
+        label('pt_scope');PUSH()
+        LDW(R8);LSLW(2);ADDI(6);ADDWI('live');PEEK();ANDI(4);_BEQ('.wave_exit')
+        LD(R8);ADDI(1);ST(R11+1);MOVQB(250,R11)
+        DEEKV(R11);STW(R10);LD(R10+1);ANDI(1);_BEQ('.plain_shape')
+        # wavX includes both the slot and the phase XOR. The upper
+        # octave of a pair uses slot 3. wavA=64 is unity in both slots.
+        MOVQB(7,R11+1);LD(R10);SUBI(64);STW(R13)
+        # Sample one near each seventh bin, breaking 9:1 aliasing.
+        MOVIW('wave_bins',R12);MOVQW(R15,R14)
+        tryhop(40);label('.read_wave')
+        PEEKV(R12);XORW(R10+1);ST(R11);PEEKV(R11);ADDW(R13)
+        ADDWI('wave_height');PEEK();POKE(R14)
+        INCV(R12);INC(R14);LD(R14);SUBI(R20);BNE('.read_wave')
+        _BRA('.samples')
+        label('.plain_shape')
+        # Slow envelopes modulate a square. Show R13 rather than the
+        # carrier, which has no separate envelope table in this mode.
+        LDWI(v('live')+3);PEEK();ADDWI('env_offset');PEEK()
+        ADDWI('env_icons');STW(T3);MOVQW(R15,T2);COPYN(10)
+        label('.samples')
+        LDW(R8);LSLW(3);STW(R11);LDW(R8);LSLW();ADDW(R11)
+        ADDWI('wave_cache');STW(R11)
+        for j in range(5):
+            LDXW(R11,2*j);SUBW(R15+2*j);_BNE('.wave_draw')
+        _BRA('.wave_exit')
+        label('.wave_draw')
+        # Split sampling and painting so neither can occupy two raster
+        # slots. The keyboard snapshot is dead after stage 1.
+        MOVIW('draw_regs',T2);MOVQW(R15,T3);COPYN(10)
+        # Same guard as main() when the plot follows in this tick.
+        LDW(R9);SUBI(72);STW(R9)
+        LDWI('draw_stage');POKEQ(4);tryhop(2);POP();RET()
+        label('.wave_exit')
+        LDWI('draw_stage');POKEQ(0);tryhop(2);POP();RET()
+
+    def scope_pixels():
+        label('pt_scope_pixels');PUSH()
+        LDW(R8);LSLW(3);ADDW(R8);ADDW(R8);ADDWI('wave_cache');STW(T2)
+        MOVIW('draw_regs',T3);COPYN(10)
+        MOVIW('draw_regs',T3);MOVQW(R15,T2);COPYN(10)
+        LDWI(0x100);PEEK();STW(R13);ADDI(115);ST(R12+1)
+        LD(R8);LSLW(4);ADDW(R8);ADDW(R8);ADDI(26);ADDW(R13);ST(R14+1)
+        MOVQB(87,R14);MOVQW(R15,R11);LD(R15);STW(R13)
+        enter()
+        # One 1x5 BLIT per column. Zero page staging lets us read wave
+        # data above $8000 before selecting the display bank.
+        tryhop(60);label('.wave_column')
+        LD(R13);LSLW(3);ADDI(200);STW(R20)
+        PEEKV(R11);ST(R13);ADDW(R20);ST(R12)
+        MOVW(R12,T3);MOVW(R14,T2);LDWI(0x0501);BLIT()
+        INC(R14);INC(R11);LD(R11);SUBI(R20);BNE('.wave_column')
+        leave()
+        LDWI('draw_stage');POKEQ(0);tryhop(2);POP();RET()
+
     def lane():
         label('pt_lane');PUSH()
         LDWI('draw_stage');PEEK();_BEQ('.prepare');SUBI(3);_BEQ('.prepare')
+        _BGT('.plot_wave');ADDI(1);_BNE('.resume_lane')
+        CALLI('pt_scope');POP();RET()
+        label('.plot_wave');CALLI('pt_scope_pixels');POP();RET()
+        label('.resume_lane')
         MOVIW('draw_regs',T3);MOVQW(R10,T2);COPYN(24)
         _BRA('.render')
         label('.prepare')
@@ -419,9 +497,9 @@ def scope():
         LD(R19);ANDI(1);_BEQ('.noise')
         DEEKV(R11);STW(R12);MOVQW(0,R13);CALLI('pt_pitch');STW(R16)
         label('.noise')
-        MOVQB(105,R20);MOVQB(0,R21+1)
+        MOVQB(0,R21+1)
+        LDWI(v('live')+3);PEEK();STW(R11);ADDWI('env_row');PEEKA(R20)
         LD(R19);ANDI(4);_BEQ('.compare_lane')
-        LDWI('live');ADDI(3);PEEK();STW(R11);ADDWI('env_row');PEEKA(R20)
         MOVQW(48,R13);LD(R11);ANDI(11);XORI(10);_BNE('.saw')
         MOVQW(60,R13)
         label('.saw')
@@ -432,7 +510,7 @@ def scope():
         for a,b in [(R11,R16),(R13,R18),(R14,R19),(R15,R20)]:
             LDW(a);SUBW(b);_BNE('.dirty')
         LDXW(R10,10);SUBW(R21);_BNE('.dirty')
-        _BRA('.done')
+        _BRA('.scope_check')
         label('.dirty')
         LD(R14+1);STW(R12);MOVQB(0,R14+1)
         # Bit 1: reuse matching T/E glyphs and waveform.
@@ -464,6 +542,9 @@ def scope():
         LDW(R8);ADDWI('n_last');PEEK();_BEQ('.no_overlay')
         SUBI(1);LSLW();LDXW(vAC,'noise_xy')
         label('.no_overlay');STW(R17)
+        LD(R19);ANDI(4);_BNE('.keep_wave')
+        LDW(R8);LSLW(3);ADDW(R8);ADDW(R8);ADDWI('wave_cache');POKEQ(255)
+        label('.keep_wave')
         enter()
         # A retained key will be fully overwritten, including shade changes.
         for old,new in [(R11,R16),(R13,R18)]:
@@ -483,6 +564,7 @@ def scope():
             LD(R19);ANDI(bit);BEQ('.dim'+str(x));LDI(8)
             label('.dim'+str(x));ADDI(src);ST(T3)
             LDWI(0x0503);BLIT()
+        LD(R19);ANDI(4);_BNE('.bar')
         MOVQB(87,T2);LD(R20+1);SUBI(6);ST(T2+1)
         LD(R20);ANDI(127);STW(R11);LDWI(0x100);PEEK();ADDW(R11);ST(T3+1)
         LDSB(R20);BLT('.right_icon');LDI(232);BRA('.icon')
@@ -504,14 +586,18 @@ def scope():
         label('.painted')
         leave()
         label('.finished')
+        label('.scope_check')
         LDWI('draw_stage');PEEK();XORI(3);_BEQ('.done')
+        LD(R19);ANDI(4);_BEQ('.no_scope')
+        LDWI('draw_stage');POKEQ(2);_BRA('.done')
+        label('.no_scope')
         LDWI('draw_stage');POKEQ(0)
         label('.done')
         tryhop(2);POP();RET()
 
-    code = [('IMPORT', name) for name in ('draw_regs', 'draw_stage', 'raw_seen', 'e_seen', 'n_seen', 'e_next', 'panel_dirty', 'live', 'noise_digits', 'noise_xy', 'n_last', 'ay_note', 'env_row', 'palettes', 'shades_e', 'scan_level',
+    code = [('IMPORT', name) for name in ('wave_bins','wave_height','wave_cache','env_icons','env_offset','small_font', 'draw_regs', 'draw_stage', 'raw_seen', 'e_seen', 'n_seen', 'e_next', 'panel_dirty', 'live', 'noise_digits', 'noise_xy', 'n_last', 'ay_note', 'env_row', 'palettes', 'shades_e', 'scan_level',
             'meter_height', 'decimal_pair', 'chop', 'key_xy', 'key_level', 'lanes', 'wt_left', 'wt_mask', 'wt_stride', 'wt_curve')]
-    for name, fn in [('pt_panel',panel),('paint_n_pixels',paint_n_pixels),('paint_noise',paint_noise), ('pt_noise',noise), ('dim_noise',dim_noise), ('pt_pitch',pitch), ('pt_paint',paint), ('pt_title', title), ('pt_box',box),('pt_column',column),('pt_strip',strip),('pt_spare',spare),('pt_refresh',refresh),('pt_lane',lane),('wt_slice',wt_slice)]:
+    for name, fn in [('pt_panel',panel),('paint_n_pixels',paint_n_pixels),('paint_noise',paint_noise), ('pt_noise',noise), ('dim_noise',dim_noise), ('pt_pitch',pitch), ('pt_paint',paint), ('pt_title', title), ('pt_text4',text4), ('pt_box',box),('pt_column',column),('pt_strip',strip),('pt_spare',spare),('pt_refresh',refresh),('pt_lane',lane),('pt_scope',scope_wave),('pt_scope_pixels',scope_pixels),('wt_slice',wt_slice)]:
         code.extend([('EXPORT',name), ('CODE',name,fn), ('PLACE',name,0x0200,0x7fff)])
     module(name='video.s', code=code)
 

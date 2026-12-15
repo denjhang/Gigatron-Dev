@@ -1,5 +1,6 @@
 // Node 24: node tests/pt3-replay.mjs [--gt1 build/pt3-02.gt1] [--song 2] [--high | --low] [--classic | --buzz wt|saw|wa|wx|ax] [--trace FILE] [--edges FILE] [--gate-times FILE]
 //   [--frames N] [--mode 0..3] [--loop] [--dump DIR] [--controls] [--scroll] [--rapid] [--visual]
+//   [--start-every N] [--tick-cycles FILE]   N in frames, first press after N frames.
 // --frames counts complete VSYNC periods after setup (600; --loop caps at 36000, or 120000 in mode 0).
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -16,11 +17,18 @@ const { values } = parseArgs({ options: {
     gt1: { type: 'string' }, frames: { type: 'string' }, song: { type: 'string' },
     'gate-times': { type: 'string' }, edges: { type: 'string' }, buzz: { type: 'string' }, trace: { type: 'string' }, live: { type: 'string' }, profile: { type: 'string' }, classic: { type: 'boolean' }, high: { type: 'boolean' }, low: { type: 'boolean' }, dump: { type: 'string' }, controls: { type: 'boolean' },
     scroll: { type: 'boolean' }, rapid: { type: 'boolean' }, loop: { type: 'boolean' },
+    'start-every': { type: 'string' }, 'tick-cycles': { type: 'string' },
     visual: { type: 'boolean' }, summary: { type: 'boolean' }, mode: { type: 'string' },
 } });
 const lines = 521, lineCycles = 200, frameCycles = lines * lineCycles;
 const loopBudget = values.mode === '0' ? 120000 : 36000;
 const budget = Number(values.frames ?? (values.loop ? loopBudget : 600));
+const startEvery = Number(values['start-every'] ?? 0);
+if (values['start-every'] !== undefined) {
+    assert(Number.isInteger(startEvery) && startEvery >= 8 && startEvery + 8 <= budget,
+        '--start-every needs an interval of at least 8 frames and room for one press');
+    assert(!values.scroll && !values.controls, 'Measure Start separately from cursor and control tests');
+}
 assert(values.mode === undefined || /^[0-3]$/.test(values.mode), '--mode must be 0..3');
 const song = Number(values.song ?? 1);
 assert(Number.isSafeInteger(budget) && budget > 0, '--frames must be a positive integer');
@@ -98,6 +106,32 @@ let laneCalls = 0, pendingLanes = 0;
 // Current player splits preparation, painting and digits across raster slots.
 // Charge scheduler overhead up to the next slot or wait, including blanking.
 const stageAddr = values.visual && map.fragments.some(f => f.name === 'draw_stage') ? address('draw_stage') : 0;
+// pt_scope starts with PUSH; LDW(R8). Capture the actual table before
+// a subsequent tick can move a gate or switch to another wave slot.
+const scopePC = map.fragments.find(f=>f.name==='pt_scope')?.start;
+const waveCache = scopePC ? address('wave_cache',30) : 0;
+const expectedWave = [null, null, null];
+const scopePlot = map.fragments.find(f=>f.name==='pt_scope_pixels')?.start;
+let scopeChecks = 0, pendingWave;
+function sampleScope() {
+    const i = ram[ram[scopePC+2]];
+    assert(i < 3);
+    if (!(ram[liveBase+6+4*i]&4)) return;
+    const base = 0x1fa + 256*i, x = ram[base+1], a = ram[base];
+    let samples;
+    if (x&1) {
+        samples = [0,7,14,20,28,34,42,49,55,63].map(n=>{
+            const value = Math.min(63,ram[0x700+((4*n)^x)]+a-64);
+            return [3,10,22,45].filter(t=>value>=t).length;
+        });
+    } else {
+        const offset = ram[address('env_offset') + ram[liveBase+3]];
+        const src = address('env_icons')+offset;
+        samples = Array.from(ram.slice(src,src+10));
+    }
+    pendingWave = [i,samples];
+    scopeChecks++;
+}
 // pt_refresh starts with PUSH, MOVW(R8,R22). Read the GLCC register
 // operand only for this layout. Measure render starts, even on retained keys.
 const refreshPC = map.fragments.find(f => f.name === 'pt_refresh')?.start;
@@ -114,6 +148,8 @@ function scan(measure = false, partial = false) {
     for (let cycle = 1; cycle <= frameCycles; cycle++) {
         if (measure && cpu.pc === 0x307) {
             const pc = cpu.y * 256 + cpu.x;
+            if (values.visual && pc===scopePC) sampleScope();
+            if (values.visual && pc===scopePlot) expectedWave[pendingWave[0]]=pendingWave[1];
             if (profile && functionsAt.has(pc))
                 profile.push([count, (frames * frameCycles + cycle) * 1000 / cpu.hz, functionsAt.get(pc)]);
             if (pc === gateEntry) gateTimes.push([count, (frames * frameCycles + cycle) * 1000 / cpu.hz]);
@@ -128,6 +164,7 @@ function scan(measure = false, partial = false) {
                 const stamp = frames * frameCycles + cycle;
                 if (stage >= 0) stageCosts[stage].push(stamp - stageStart);
                 stage = pc === laneEntry ? ram[stageAddr] : -1;
+                if (stage===4) stage=2;
                 if ((stage === 0 || stage === 1) && refreshEntry && ram[refreshEntry] === 0x75 &&
                     ram[refreshEntry+1] === 0xbb && ram[refreshEntry+2] - ram[refreshEntry+3] === 28) {
                     const lane = ram[ram[refreshEntry+3]];
@@ -439,8 +476,23 @@ function checkLanes() {
                 const pixel = fastNoise ? ram[((ram[0x100]+110)<<8)+256*r+(digit===' '?200:(period?160:200)+4*Number(digit))+j] : digit===' ' ? ram[((ram[0x100]+95+r)<<8)+232+j] : ram[((ram[0x100]+85+5*(digit>=5)+r)<<8)+232+4*(digit%5)+j];
                 assert.equal(ram[((y-6+r)<<8)+134+4*c+j],pixel,'period '+period+' row '+i);
             }
-            for (let r=0;r<5;r++) for (let j=0;j<10;j++)
-                assert.equal(ram[((y-6+r)<<8)+87+j],ram[((ram[0x100]+(ram[p+8]&127)+r)<<8)+232+(ram[p+8]>>7)*10+j]);
+            if (waveCache && ram[waveCache+10*i]!==255 && expectedWave[i]) {
+                const wave = expectedWave[i];
+                for (let x=0;x<10;x++) {
+                    const a=wave[x?x-1:0], b=wave[x];
+                    assert.equal(ram[waveCache+10*i+x],b,'WT sample '+count);
+                    for (let h=0;h<5;h++) {
+                        const lit = b===5 || h===b || (a<5 && Math.abs(a-b)>1 && h>=Math.min(a,b) && h<=Math.max(a,b));
+                        assert.equal(ram[((y-2-h)<<8)+87+x],lit?51:16,'ENV pixel '+i+' '+x+' '+count);
+                    }
+                }
+            } else if (!waveCache || !(flags&4)) {
+                for (let r=0;r<5;r++) for (let j=0;j<10;j++) {
+                    const pixel = ram[((y-6+r)<<8)+87+j];
+                    assert.equal(pixel,ram[((ram[0x100]+(ram[p+8]&127)+r)<<8)+232+(ram[p+8]>>7)*10+j]);
+                    if (waveCache) assert(pixel===16 || pixel===21,'Inactive envelope tint');
+                }
+            }
             continue;
         }
         const p = laneData + i * 10;
@@ -583,7 +635,9 @@ function checkWave() {
 const edges = values.edges ? [] : null;
 const trace = values.trace ? [] : null;
 const livePackets = values.live ? [] : null;
+const tickCycles = values['tick-cycles'] ? [] : null;
 function recordTick(cycle) {
+    tickCycles?.push(cycle);
     if (livePackets) livePackets.push(Buffer.from(ram.subarray(packetBase, packetBase+16)));
     if (trace) trace.push([0x1fa,0x2fa,0x3fa,0x4fa].map(b => Array.from(ram.slice(b,b+4))));
     count++;
@@ -649,7 +703,10 @@ function recordTick(cycle) {
 }
 
 const cursor = values.scroll || values.controls ? address('cursor', 1, 'player.c') : 0;
-const dirty = values.scroll || values.controls ? address('list_dirty') : 0;
+const dirty = values.scroll || values.controls || startEvery ? address('list_dirty') : 0;
+if (startEvery) assert(settings, 'This player does not support a settings page');
+const startPresses = [], pageChanges = [], pageReady = [], menuGaps = [], pageCosts = [];
+let paintingPage = false;
 let moves = 0;
 let wav, looped = false;
 const opening = [];
@@ -662,7 +719,23 @@ try {
     while (frames < budget) {
         const before = count, oldCursor = ram[cursor];
         if (values.scroll) cpu.inReg = frames % 30 < 3 ? 255 ^ (frames % 720 < 360 ? DOWN : UP) : 255;
+        const oldSettings = startEvery && ram[settings];
+        if (startEvery && frames && !(frames % startEvery) && frames + 8 <= budget)
+            startPresses.push(frames);
+        if (startEvery) cpu.inReg = startPresses.length && frames - startPresses.at(-1) < 4 ? 255 ^ START : 255;
         scan(true);
+        if (startEvery && ram[settings] !== oldSettings) {
+            pageChanges.push(frames + 1);
+            paintingPage = true;
+        }
+        // Measure gaps ending in a frame during the page change, including
+        // the frame that first shows list_dirty cleared.
+        if (paintingPage && count > before) menuGaps.push(...gaps.slice(Math.max(0, before - 1)));
+        if (paintingPage && !ram[dirty]) {
+            pageReady.push(frames + 1);
+            pageCosts.push((frames + 1 - pageChanges.at(-1)) * frameCycles);
+            paintingPage = false;
+        }
         if (values.scroll && ram[cursor] !== oldCursor) moves++;
         if (count - before > 1) anomaly(`${count - before} ticks in one VSYNC period`);
         assert.equal(ram[index], song - 1, 'Unexpected song change during measurement');
@@ -698,6 +771,10 @@ if (values.scroll) {
     assert(moves >= Math.floor(frames / 30), 'Lost cursor presses');
 }
 const seconds = frames * frameCycles / cpu.hz;
+if (startEvery) cpu.inReg = 255;
+if (tickCycles) writeFileSync(values['tick-cycles'], JSON.stringify({
+    hz: cpu.hz, frameCycles, frames, startPresses, pageChanges, pageReady, tickCycles,
+}));
 if (meter) {
     console.log('Keyboard', {changedFrames: meter.changes, changeFps: +(meter.changes / seconds).toFixed(2),
         laneCalls, checksPerLaneHz: +((stageAddr ? stageCosts[0].length : laneCalls) / (3 * seconds)).toFixed(2)});
@@ -711,6 +788,18 @@ function timings(samples) {
     return {min: pct(0), median: pct(.5), p99: pct(.99), max: pct(1)};
 }
 const gapMs = timings(gaps), decodeMs = timings(decodeCycles);
+const period = cpu.hz / 50;
+let skew = 0, minSkew = 0, maxSkew = 0;
+for (const gap of gaps) {
+    skew += gap - period;
+    minSkew = Math.min(minSkew, skew);
+    maxSkew = Math.max(maxSkew, skew);
+}
+const cadence = {hz: +(count / seconds).toFixed(4), anomalies,
+    driftMs: +(skew * 1000 / cpu.hz).toFixed(3),
+    spanMs: +((maxSkew - minSkew) * 1000 / cpu.hz).toFixed(3),
+    ...(startEvery && {presses: startPresses.length, toggles: pageChanges.length, painted: pageReady.length,
+        pageMs: timings(pageCosts), menuGapMs: timings(menuGaps)})};
 const late = gaps.filter(n => Math.abs(n - cpu.hz / 50) > cpu.hz / 1000).length;
 console.log('Timing (ms)', {gapMs, decodeMs, outside1ms: late});
 console.log('Playback', {
@@ -725,11 +814,13 @@ if (profile) writeFileSync(values.profile, JSON.stringify(profile));
 if (livePackets) writeFileSync(values.live, Buffer.concat(livePackets));
 if (trace) writeFileSync(values.trace, JSON.stringify(trace));
 if (values.summary) console.log(JSON.stringify({song, mode, scheme, high: ram[high], initialTicks, count, frames, audioFrames,
+    cadence,
     buzzTicks, tableTicks, gateTicks, gateChanges, gapMs, decodeMs, late, maxGapMs: maxGap * 1000 / cpu.hz,
-    ...(stageAddr && {visual: {restartCount,nonzeroOrigin,rawMissed,rawLongest,rawMax,rawTicks,rawLate,rawFullFrames,dimN, dimP, gateHits, visibleHits, noiseSamples, noiseMiss, noiseFalse, noiseShort, noiseShortMiss, changes: meter.changes, stageCalls: stageCosts.map(a => a.length),
+    ...(stageAddr && {visual: {scopeChecks,restartCount,nonzeroOrigin,rawMissed,rawLongest,rawMax,rawTicks,rawLate,rawFullFrames,dimN, dimP, gateHits, visibleHits, noiseSamples, noiseMiss, noiseFalse, noiseShort, noiseShortMiss, changes: meter.changes, stageCalls: stageCosts.map(a => a.length),
         visitGaps: visitGaps.map(g => ({count:g.length,...timings(g)})), renderGaps: renderGaps.map(g => ({count:g.length,...timings(g)})), stageMs: stageCosts.map(timings), paintLagMs: timings(paintLag)}}),
     pitchHash: pitches.digest('hex'), registerHash: registers.digest('hex')}));
 assert(count || frames < 3, 'No music ticks');
+if (startEvery) assert.equal(pageChanges.length, startPresses.length, 'Lost Start presses');
 if (values.loop) assert(looped, `No loop within ${budget} frames; increase --frames`);
 
 if (settings && values.loop) {
@@ -754,6 +845,23 @@ if (values.controls) {
             beforeMenu = picture().subarray(88*160);
             menuToggle();
             settle('settings');
+            if (map.fragments.some(f=>f.name==='pt_text4')) {
+                // Check the staged columns across all four 16-pixel pieces.
+                const image = picture(), font = address('small_font',256);
+                const labels = ['BUZZ  '+['WAVETABLE','SAW','WAVA','WAVX','WAVA+WAVX'][original],
+                                'OCT   '+['1X','2X','AUTO'][ram[high]]];
+                for (const [row, label] of labels.entries()) {
+                    for (let x=0; x<64; x++) {
+                        const ch = label.padEnd(16).charCodeAt(x>>2);
+                        const bits = ram[font+4*(ch-32)+(x&3)];
+                        for (let y=0; y<5; y++) {
+                            const expected = (bits & (128>>y)) ? (x<16 ? 57 : 63) : 16;
+                            assert.equal(image[(89+row*8+y)*160+11+x], expected,
+                                'Menu glyph at row '+row+', x '+x+', y '+y);
+                        }
+                    }
+                }
+            }
             const option = ram[cursor];
             tap(B,paused,'Pause from settings');
             const stopped = tickWord();

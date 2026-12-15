@@ -161,7 +161,7 @@ def emit(work, files, *, archive=False):
         # Omit the duplicate PT3 text, retaining the table at byte 99.
         trim = 0
         # Existing archive volumes can exceed the new packing budget.
-        if sum(f.stat().st_size for f in files) > 38000 and all(f.suffix.lower() == '.pt3' for f in files):
+        if sum(f.stat().st_size for f in files) > MODULE_BUDGET and all(f.suffix.lower() == '.pt3' for f in files):
             trim = 99
             versions = [f.read_bytes()[13] for f in files]
             if len(set(versions)) == 1 and 49 <= min(versions) <= 56:

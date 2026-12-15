@@ -16,12 +16,17 @@ byte choice;
 extern void switch_list(int count);
 extern void clock_paint(unsigned elapsed, unsigned duration);
 byte settings, clock_pending;
+static byte transport_age;
 unsigned elapsed;
 static byte subsecond, time_loop;
 extern void list_step(void);
 extern byte list_dirty;
 extern int pt_spare(int frame, int line);
 extern int pt_refresh(int frame, int line, int bar);
+/* ROM scanline dispatch entries B/C/D at $0a..$0c. */
+#define RASTER_B (*(volatile byte *)0x0a)
+#define RASTER_C (*(volatile byte *)0x0b)
+extern void wt_slice(void);
 extern void pt_lane(int lane);
 extern void pt_noise(void);
 extern void pt_panel(void);
@@ -546,7 +551,7 @@ static void begin(void)
         last_p = loaded = wt_left = restart_lane = slow_live = 0;
         preview[0] = noise_period = panel_age = 0;
         cursor = song_index = requested;
-        elapsed = subsecond = time_loop = clock_pending = 0;
+        elapsed = subsecond = time_loop = clock_pending = transport_age = 0;
         show_song(SONG_COUNT);
         clock_paint(0, durations[song_index]);
         if (requested != song_index) continue;
@@ -594,7 +599,8 @@ int main(void)
             if (++subsecond == 50) {
                 subsecond = 0;
                 ++elapsed;
-                clock_pending = 1;
+                if (!clock_pending) clock_pending = 1;
+                else clock_pending = 2;
             }
             soundTimer = 255;
             if (gate_tail) {
@@ -673,21 +679,47 @@ int main(void)
             time_loop = loops;
             elapsed = loop_seconds[song_index];
             subsecond = loop_fraction[song_index];
-            clock_pending = 1;
+            clock_pending = 2;
         }
-        /* A dense pattern can exhaust the spare-line budget for seconds.
-           Spend one slice on transport first, then test the panel deadline. */
-        if (clock_pending) {
-            clock_paint(elapsed, durations[song_index]);
-            clock_pending = 0;
-        } else if (list_dirty) list_step();
-        /* Thin out short slides under load, but do not starve the readout. */
-        if (panel_dirty) {
-            if (panel_age >= 4 || pt_spare(frame, line)) {
-                pt_panel();
-                panel_age = 0;
-            } else panel_age++;
-        } else panel_age = 0;
-        if (!list_dirty) bar = pt_refresh(frame, line, bar);
+        /* In ABC- a busy song can consume the whole frame. Reserve a
+           bounded turn for pending work instead of waiting indefinitely
+           for a free scanline. 72 still waits for the next commit. */
+        if (RASTER_B == 10 && (signed char)(frameCount-frame) >= 0 &&
+            !pt_spare(frame, line)) {
+            if (ticks & 1) {
+                if (wt_left && wt_left != 72) wt_slice();
+                else if ((ticks & 7) == 1) {
+                    pt_lane(bar);
+                    if (!draw_stage && ++bar == 3) bar = 0;
+                }
+            } else if (clock_pending) {
+                clock_paint(elapsed, durations[song_index]);
+                clock_pending = 0;
+            } else if (list_dirty) list_step();
+            else if (panel_dirty && !(ticks & 6)) pt_panel();
+            continue;
+        }
+        /* Require 148 lines for a strip. Allow at most three deferrals
+           so a sustained slide cannot leave the page half-drawn.
+           A--- can fit a second strip after another measurement. */
+        if ((clock_pending || list_dirty) &&
+            (pt_spare(frame, line + 36) || ++transport_age >= 4)) {
+            transport_age = 0;
+            if (clock_pending) {
+                clock_paint(elapsed, durations[song_index]);
+                clock_pending = 0;
+            } else {
+                list_step();
+                if (list_dirty && RASTER_C == 246 && pt_spare(frame, line)) list_step();
+            }
+        }
+        if (!panel_dirty) panel_age = 0;
+        else if (pt_spare(frame, line) || panel_age >= 5) {
+            pt_panel();
+            panel_age = 0;
+        } else panel_age++;
+        /* A ten-column plot can take 165 scanlines in A-C-. The
+           normal refresh guard already reserves the first 100. */
+        bar = pt_refresh(frame, draw_stage == 4 ? line - 72 : line, bar);
     }
 }
