@@ -24,7 +24,7 @@ def title(path):
 # map128k has a 64K logical window, not 128K of contiguous GT1 storage.
 # Leave the linker room for both the shared engine and the optional PSG decoder.
 TRACK_LIMIT = 11
-MODULE_BUDGET = 43500
+MODULE_BUDGET = 37000
 
 
 def dual_ay(path, data):
@@ -43,8 +43,8 @@ def pator(root):
         raise SystemExit('Expected Pator year folders containing PT3 and PSG files')
     extra = runpy.run_path(str(Path(__file__).with_name('ay_extra.py')))
     volumes = [[log] for log in logs]
-    # Reserve the original greedy size to keep existing volume numbers stable.
-    space = [44200 - len(extra['encode'](log, min_match=3)) for log in logs]
+    # Leave room for the transport, settings and the PSG decoder.
+    space = [MODULE_BUDGET - len(extra['encode'](log, min_match=3)) for log in logs]
     def rank(path):
         return (title(path).casefold() != 'she stole my cat', -int(path.parent.name),
                 -path.stat().st_size, path.name)
@@ -67,7 +67,7 @@ def pator(root):
 
 def albums(root, capacity):
     # Reserve space for the player and both common-RAM display tables.
-    capacity = min(capacity, 40000)
+    capacity = min(capacity, MODULE_BUDGET)
     files = [f for f in reader['corpus'](root) if not dual_ay(f, f.read_bytes())]
     if not files:
         raise SystemExit('No PT3 files found; supply --library with the MmcM collection root')
@@ -131,7 +131,7 @@ def by_year(root, scratch):
             volumes = []
             for path in sorted(files, key=lambda p: -p.stat().st_size):
                 for vol in volumes:
-                    if len(vol) < TRACK_LIMIT and sum(f.stat().st_size for f in vol) + path.stat().st_size <= 39000:
+                    if len(vol) < TRACK_LIMIT and sum(f.stat().st_size for f in vol) + path.stat().st_size <= MODULE_BUDGET:
                         vol.append(path)
                         break
                 else:
@@ -160,10 +160,8 @@ def emit(work, files, *, archive=False):
         # Dense albums already carry titles and credits.
         # Omit the duplicate PT3 text, retaining the table at byte 99.
         trim = 0
-        # The standalone PT3/Pator player needs space for the fast
-        # triangle path and display buffers even below the archive limit.
-        trim_limit = 42900 if archive else 39000
-        if sum(f.stat().st_size for f in files) > trim_limit and all(f.suffix.lower() == '.pt3' for f in files):
+        # Existing archive volumes can exceed the new packing budget.
+        if sum(f.stat().st_size for f in files) > 38000 and all(f.suffix.lower() == '.pt3' for f in files):
             trim = 99
             versions = [f.read_bytes()[13] for f in files]
             if len(set(versions)) == 1 and 49 <= min(versions) <= 56:
@@ -286,7 +284,11 @@ def emit(work, files, *, archive=False):
         array('wt_origins', [(((((2*i+1)*n+16)//32)*64+n-1)//n % 64)*4
                              for n in range(1,9) for i in range(16)], 'byte')
         array('sync_keys', [key(hz) for hz in [50, 100, 25, 50]])
-        gains = [0, 2, 3, 4, 5, 7, 9, 11, 14, 17, 21, 26, 32, 39, 48, 58]
+        # ZXTune AYM volume_table.h, AYVolumeTab (each DAC code occurs twice).
+        # Preserve the established 58/63 fixed-voice peak against envelopes.
+        ay_dac = (0, 0x0340, 0x04c0, 0x06f2, 0x0a44, 0x0f13, 0x1510, 0x227e,
+                  0x289f, 0x414e, 0x5b21, 0x7258, 0x905e, 0xb550, 0xd7a0, 0xffff)
+        gains = [(v * 58 + 32767) // 65535 for v in ay_dac]
         def level(a, b):
             if imported == 'pt2':
                 return (17*a + (a > 7))*b // 256
@@ -295,6 +297,7 @@ def emit(work, files, *, archive=False):
         if 'pt2' in kinds and 'pt3' in kinds:
             array('volume_alt', [gains[(17*a+(a>7))*b//256] for a in range(16) for b in range(16)], 'byte')
         pointers, labels, credits, lengths = [], [], [], []
+        durations, repeats = [], []
         for i, path in enumerate(files):
             data = path.read_bytes()
             if path.suffix.lower() == '.psg':
@@ -303,16 +306,28 @@ def emit(work, files, *, archive=False):
                 print('#define HAS_PSG 1', file=out)
                 pointers.append('0')
                 ticks = sum(1 for _ in extra['_frames'](data))
+                repeat = 0
             else:
                 array(f'track{i}', data[trim:], 'byte')
                 pointers.append(f'track{i}')
-                ticks = sum(row[2] for row in reader['validate'](data, archive=archive).rows())
+                module = reader['validate'](data, archive=archive)
+                ticks = repeat = 0
+                for pos, _, speed, _ in module.rows():
+                    ticks += speed
+                    if pos < module.loop:
+                        repeat += speed
             author = path.stem.split('_-_')[0].replace('_', ' ')
             if data[66:98].lower().startswith(b'mch & pator'):
                 author = 'MCH & Pator'
             labels.append(title(path))
             credits.append(f'{author} / {path.parent.name}'[:25])
-            lengths.append(f'{ticks // 3000}:{ticks // 50 % 60:02d}')
+            seconds = ticks // 50
+            lengths.append(f'{seconds // 60:02d}:{seconds % 60:02d}')
+            durations.append(max(1, seconds))
+            repeats.append(repeat)
+        array('durations', durations)
+        array('loop_seconds', [v // 50 for v in repeats])
+        array('loop_fraction', [v % 50 for v in repeats], 'byte')
         print('#define SONG_COUNT', len(files), file=out)
         print('const byte *songs[] = {', ','.join(pointers), '};', file=out)
         for name, items in [('titles', labels), ('credits', credits), ('lengths', lengths)]:

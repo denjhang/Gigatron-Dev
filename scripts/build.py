@@ -230,7 +230,7 @@ def compile_gt1(cc, work, name, overlay, sources, music=False, tracks=None):
     header = work / 'album.h'
     # glink 2.6.37 oscillates instead of reporting a fit error for these
     # volumes. Use the same placement pass before starting the linker.
-    preplace = name in {'fatalsnipe-unknown-72', 'kuvo-2020-01', 'mmcm-2015-01'}
+    preplace = name in {'pt3', 'fatalsnipe-unknown-72', 'kuvo-2020-01', 'mmcm-2015-01'}
     placed = preplace and header.is_file() and place_album_tracks(header)
     result = subprocess.run(command, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if ((result.returncode or not gt1.is_file()) and tracks is not None

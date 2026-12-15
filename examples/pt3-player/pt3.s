@@ -574,7 +574,20 @@ def scope():
         LDXW(R9,32);STW(R15);DOKE(R18)
         LDXW(R9,34);STW(R13)
         LD(R13);_BNE('.enveloped')
-        LDXW(R9,36);STXW(R18,2);ADDSV(4,R18);_BRA('.pulse')
+        LDXW(R9,36);STXW(R18,2);ADDSV(4,R18)
+        # Fixed squares only (PT3 and PSG). Compensate the 3.82 kHz
+        # pitch clamp before it turns ultrasonic hats into narrow whistles.
+        # Use the original period, not the clamped key. Round upward so
+        # quiet slides survive. Noise and the AY display level stay intact.
+        LDW(R15);SUBI(40);_BGE('.pulse')
+        LD(R13+1);STW(R14)
+        LDW(R15);LSLW();ADDW(R15);ADDI(8);MULW(R14);ADDI(127);_SHRIU(7);ST(R13+1)
+        # Above 7.8 kHz, let noise carry the hit. Keep a quarter
+        # of the surrogate pulse, without touching pure tone slides.
+        LDW(R15);SUBI(15);_BGE('.pulse')
+        LDXW(R9,36);ANDI(128);_BEQ('.pulse')
+        LD(R13+1);ADDI(3);_SHRIU(2);ST(R13+1)
+        _BRA('.pulse')
         label('.enveloped')
         LDXW(R9,36);STW(R19)
         MOVQB(63,R19+1);LDW(R8);_BNE('.snapshot')

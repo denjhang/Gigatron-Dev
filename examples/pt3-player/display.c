@@ -9,7 +9,7 @@ extern void pt_title(unsigned dst, const byte *next);
 extern const byte small_font[], stretch[], shades_a[], shades_b[], shades_c[];
 extern const char *titles[], *credits[], *lengths[];
 extern const byte *songs[];
-extern byte song_index, cursor, paused, high, ready, classic;
+extern byte song_index, cursor, paused, high, ready, classic, settings;
 extern int poll_song(void);
 #define AT(x,y) makew(videoTable[0] + (y), (x))
 #define BOX(x,y,w,h,c) pt_box(AT(x,y), c, makew(h,w))
@@ -91,21 +91,36 @@ static void number(int x, int y, int colors, int value)
     small(AT(x,y), colors, buf, 2);
 }
 
-void show_mode(void)
+/* Use the cached digits, so a clock update never redraws the font. */
+static void clock_pair(int x, int v)
 {
-    static const char *modes[] = {"WT ", "SAW", "WA ", "WX ", "AX "};
-    static byte old_pause = 255, old_high = 255, old_classic = 255;
-    if (old_pause != paused) TYPE(5,81,GOLD,PANEL,paused ? "HOLD" : "PLAY",4);
-    if (old_high != high) TYPE(50,81,WHITE,PANEL,high == 2 ? "AUTO" : high ? "2X  " : "1X  ",4);
-    if (old_classic != classic) TYPE(27,81,CYAN,PANEL,modes[classic],3);
-    old_classic = classic;
-    old_pause = paused;
-    old_high = high;
+    int tens = 0;
+    while (v >= 10) { v -= 10; tens++; }
+    pt_strip(AT(x,81), AT(160+4*tens,110), 0x0504);
+    pt_strip(AT(x+4,81), AT(160+4*v,110), 0x0504);
+}
+
+void clock_paint(unsigned seconds, unsigned duration)
+{
+    static byte fill;
+    unsigned minutes = seconds / 60;
+    unsigned width;
+    clock_pair(110, minutes);
+    clock_pair(122, seconds - minutes*60);
+    while (duration > 800) { duration >>= 1; seconds >>= 1; }
+    width = seconds >= duration ? 76 : seconds*76 / duration;
+    if (width < fill) BOX(26+width,82,fill-width,3,0x15);
+    if (width > fill) BOX(26+fill,82,width-fill,3,CYAN);
+    fill = width;
 }
 
 /* Four visible rows form a ring. Cache each line as two 72x5 strips in
    bank 1's invisible columns. Scrolling rotates the video table, not pixels. */
-static byte first, top, selected, playing, slot, part;
+static byte first, top, selected, playing, slot, part, rebuild;
+static const char *options[] = {
+    "BUZZ  WAVETABLE ", "BUZZ  SAW       ", "BUZZ  WAVA      ", "BUZZ  WAVX      ",
+    "BUZZ  WAVA+WAVX ", "OCT   1X        ", "OCT   2X        ", "OCT   AUTO      "
+};
 /* Four 32-row views overlap by 24 rows. */
 static byte windows[112];
 byte list_dirty;
@@ -144,27 +159,85 @@ static int locate(int index)
     return n < 4 ? (top + n) & 3 : 255;
 }
 
+void show_mode(void)
+{
+    TYPE(5,80,GOLD,PANEL,paused ? "HOLD" : "PLAY",4);
+}
+
+static byte incoming;
+extern byte choice;
+void show_choice(void)
+{
+    /* Coalesce changes with an in-flight page switch. */
+    if (!rebuild && !part) {
+        slot = cursor;
+        incoming = cursor;
+        part = 1;
+    } else rebuild = 4;
+    list_dirty = 1;
+}
+
+/* Keep the song list's logical window independent of the settings cursor.
+   Repaint one strip at a time, even if Start interrupts another scroll. */
+void switch_list(int count)
+{
+    static byte song_first, song_cursor, option_first, option_cursor;
+    if (!settings) {
+        song_first = first; song_cursor = cursor;
+        first = option_first; cursor = option_cursor;
+        total = 2;
+        choice = cursor ? high : classic;
+    } else {
+        option_first = first; option_cursor = cursor;
+        first = song_first; cursor = song_cursor;
+        total = count;
+    }
+    settings ^= 1;
+    part = top = 0;
+    selected = 255;
+    rebuild = 4;
+    list_dirty = 1;
+}
+
 static void piece(int row, int item, int n)
 {
     int x = (n & 1) ? 36 : 0;
+    if (settings) {
+        int active = item ? high : classic;
+        int value = item == cursor ? choice : active;
+        TYPE(11 + n*16,88 + 8*row,n == 0 ? SKY : value == active ? WHITE : GOLD,
+             INK,options[value + (item ? 5 : 0)]+4*n,4);
+        return;
+    }
     pt_strip(AT(11 + 36*n,89 + 8*row), AT(160 + x,10*item + (n >= 2 ? 5 : 0)), 0x0524);
 }
 
 /* At most one 36x5 dirty rectangle per free slice. Rapid key presses are
    coalesced: complete the exposed row, then catch up to the latest cursor. */
-static byte incoming;
+
 void list_step(void)
 {
     int next;
     if (part) {
         if (part <= 4) piece(slot, incoming, part++ - 1);
         else if (part == 5) {
-            if (incoming == song_index) marker(slot, 1);
+            if (!settings && incoming == song_index)
+                marker(slot, 1);
             part++;
         } else {
             memcpy(videoTable + 176, windows+16*top, 64);
             part = 0;
         }
+        return;
+    }
+    if (rebuild) {
+        slot = 4 - rebuild--;
+        BOX(0,88+8*slot,160,8,INK);
+        if (slot < total) {
+            incoming = first + slot;
+            if (incoming >= total) incoming -= total;
+            part = 1;
+        } else if (!rebuild) memcpy(videoTable + 176, windows, 64);
         return;
     }
     next = locate(cursor);
@@ -239,9 +312,10 @@ static void backdrop(void)
         pt_strip(AT(87,y-6),AT(232,105),0x050a);
     }
     BOX(0,80,160,8,PANEL);
-    TYPE(42,81,WHITE,PANEL,"A:",2);
-    TYPE(82,81,SKY,PANEL,"UP/DN LIST",10);
-    TYPE(125,81,CYAN,PANEL,"B:GO/II",7);
+    BOX(26,82,76,3,0x15);
+    BOX(106,80,54,8,INK);
+    TYPE(118,81,WHITE,INK,":",1);
+    TYPE(130,81,SKY,INK,"/",1);
     selected = playing = 255;
     for (y = 0; y < 4 && y < total; y++)
         for (k = 0; k < 4; k++) piece(y, y, k);
@@ -262,6 +336,7 @@ void show_song(int count)
         pt_strip(AT(134,old),AT(236,80),0x0514);
     }
     show_mode();
+    TYPE(134,81,WHITE,INK,lengths[song_index],5);
     old = locate(playing);
     if (playing != 255 && old != 255) marker(old, 0);
     list_dirty = 1;

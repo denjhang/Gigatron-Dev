@@ -11,6 +11,13 @@ extern void pt_wait(int frame, int half_lines);
 extern void pt_commit(const unsigned *packet);
 extern void show_song(int count);
 extern void show_mode(void);
+extern void show_choice(void);
+byte choice;
+extern void switch_list(int count);
+extern void clock_paint(unsigned elapsed, unsigned duration);
+byte settings, clock_pending;
+unsigned elapsed;
+static byte subsecond, time_loop;
 extern void list_step(void);
 extern byte list_dirty;
 extern int pt_spare(int frame, int line);
@@ -515,7 +522,7 @@ static void navigate(byte pressed)
 {
     if (pressed & buttonRight) requested = requested + 1 == SONG_COUNT ? 0 : requested + 1;
     else if (pressed & buttonLeft) requested = requested ? requested - 1 : SONG_COUNT - 1;
-    else if (pressed & buttonB) requested = cursor;
+    else if (pressed & buttonA) requested = cursor;
 }
 
 int poll_song(void)
@@ -539,7 +546,9 @@ static void begin(void)
         last_p = loaded = wt_left = restart_lane = slow_live = 0;
         preview[0] = noise_period = panel_age = 0;
         cursor = song_index = requested;
+        elapsed = subsecond = time_loop = clock_pending = 0;
         show_song(SONG_COUNT);
+        clock_paint(0, durations[song_index]);
         if (requested != song_index) continue;
         song = songs[song_index];
 #ifdef HAS_PSG
@@ -582,6 +591,11 @@ int main(void)
         if (!paused) {
             pt_commit(packet);
             ticks++;
+            if (++subsecond == 50) {
+                subsecond = 0;
+                ++elapsed;
+                clock_pending = 1;
+            }
             soundTimer = 255;
             if (gate_tail) {
                 fraction = pt_gate(fraction + gate_tail);
@@ -600,7 +614,42 @@ int main(void)
         if (keys != last) {
             pressed = keys & ~last;
             last = keys;
-            if ((pressed & (buttonRight | buttonLeft)) || ((pressed & buttonB) && cursor != song_index)) {
+            if (pressed & buttonStart) {
+                switch_list(SONG_COUNT);
+                pressed = 0;
+            }
+            if (pressed & buttonB) {
+                paused ^= 1;
+                if (paused) {
+                    chop = 0; sound_all_off();
+                    clear_lanes();
+                }
+                show_mode();
+                frame = frameCount + 1;
+                line = 104;
+                continue;
+            }
+            if (settings) {
+                if (pressed & (buttonUp | buttonDown)) {
+                    show_choice();
+                    cursor ^= 1;
+                    choice = cursor ? high : classic;
+                } else if (pressed & (buttonLeft | buttonRight)) {
+                    int limit = cursor ? 3 : 5;
+                    if (pressed & buttonLeft) choice = choice ? choice - 1 : limit - 1;
+                    else choice = choice + 1 == limit ? 0 : choice + 1;
+                    show_choice();
+                } else if (pressed & buttonA) {
+                    if (!cursor) {
+                        classic = choice;
+                        reset_buzz();
+                    } else {
+                        high = choice;
+                        last_p = 0;
+                    }
+                    show_choice();
+                }
+            } else if (pressed & (buttonRight | buttonLeft | buttonA)) {
                 navigate(pressed);
                 held = keys;
                 begin();
@@ -609,35 +658,10 @@ int main(void)
                 frame = frameCount + 1;
                 line = 104;
                 continue;
-            }
-            if (pressed & (buttonUp | buttonDown)) {
+            } else if (pressed & (buttonUp | buttonDown)) {
                 if (pressed & buttonDown) cursor = cursor + 1 == SONG_COUNT ? 0 : cursor + 1;
                 else cursor = cursor ? cursor - 1 : SONG_COUNT - 1;
                 list_dirty = 1;
-            }
-            if (pressed & buttonA) {
-                high = high == 2 ? 0 : high + 1;
-                last_p = 0;
-            }
-            if (pressed & buttonStart) {
-                if (++classic == 5) classic = 0;
-                if (classic < 2) reset_buzz();
-                else last_p = fraction = 0;
-            }
-            if (pressed & buttonB) {
-                paused ^= 1;
-                if (paused) {
-                    chop = 0; sound_all_off();
-                    clear_lanes();
-                    advance();
-                }
-                show_mode();
-                frame = frameCount + 1;
-                line = 104;
-                continue;
-            }
-            if (pressed & (buttonA | buttonStart)) {
-                show_mode();
             }
         }
         if (paused) {
@@ -645,6 +669,18 @@ int main(void)
             continue;
         }
         advance();
+        if (loops != time_loop) {
+            time_loop = loops;
+            elapsed = loop_seconds[song_index];
+            subsecond = loop_fraction[song_index];
+            clock_pending = 1;
+        }
+        /* A dense pattern can exhaust the spare-line budget for seconds.
+           Spend one slice on transport first, then test the panel deadline. */
+        if (clock_pending) {
+            clock_paint(elapsed, durations[song_index]);
+            clock_pending = 0;
+        } else if (list_dirty) list_step();
         /* Thin out short slides under load, but do not starve the readout. */
         if (panel_dirty) {
             if (panel_age >= 4 || pt_spare(frame, line)) {
@@ -652,8 +688,6 @@ int main(void)
                 panel_age = 0;
             } else panel_age++;
         } else panel_age = 0;
-        if (list_dirty) {
-            if (pt_spare(frame, line)) list_step();
-        } else bar = pt_refresh(frame, line, bar);
+        if (!list_dirty) bar = pt_refresh(frame, line, bar);
     }
 }

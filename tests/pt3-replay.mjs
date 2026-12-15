@@ -213,17 +213,52 @@ for (let i = 1; i < song; i++) {
 }
 assert(!(values.high && values.low), 'Use --high or --low, not both');
 const hasTables = map.fragments.some(f => f.name === 'classic');
+const settings = map.fragments.some(f=>f.name==='settings') ? address('settings') : 0;
+const menuCursor = settings ? address('cursor',1,'player.c') : 0;
+function menuToggle() {
+    tap(START, settings, 'Start (settings)');
+}
+const choice = settings && map.fragments.some(f=>f.name==='choice') ? address('choice') : 0;
+function applyOption(row,target,field) {
+    if (ram[menuCursor] !== row) tap(DOWN,menuCursor,'Next setting');
+    const old = ram[field];
+    for (let i=0;i<5 && ram[choice]!==target;i++) tap(RIGHT,choice,'Preview');
+    assert.equal(ram[choice],target);
+    assert.equal(ram[field],old);
+    tap(A,field,'Confirm setting');
+    assert.equal(ram[field],target);
+}
+function chooseBuzz(target) {
+    if (choice) return applyOption(0,target,classic);
+    if (!settings) return tap(START, classic, 'Start (Buzz)');
+    while (ram[menuCursor] !== target) tap(DOWN,menuCursor,'Next setting');
+    tap(A,classic,'Select Buzz');
+}
 const classic = hasTables ? address('classic') : 0;
 const schemes = ['wt', 'saw', 'wa', 'wx', 'ax'];
 const schemeCount = map.fragments.some(f => f.name === 'slow_sample') ? 5 : hasTables ? 2 : 1;
 const scheme = values.buzz ?? (values.classic || !hasTables ? 'saw' : 'wt');
 assert(schemes.includes(scheme) && (!hasTables ? scheme === 'saw' : schemes.indexOf(scheme) < schemeCount));
 if (hasTables) {
-    for (let i=0; i<schemes.indexOf(scheme); i++) tap(START, classic, 'Start');
+    if (settings && scheme !== 'wt') menuToggle();
+    for (let i=0; i<schemes.indexOf(scheme); i++) chooseBuzz(i+1);
+    if (settings && scheme !== 'wt') menuToggle();
     assert.equal(schemes[ram[classic]], scheme);
 }
 const octaveTarget = values.low ? 0 : values.high || !hasTables ? 1 : 2;
-for (let j=0; j<2 && ram[high] !== octaveTarget; j++) tap(A, high, 'A');
+function nextOctave() {
+    if (!settings) return tap(A,high,'A');
+    menuToggle();
+    if (choice) {
+        applyOption(1,(ram[high]+1)%3,high);
+        return menuToggle();
+    }
+    const target = 5 + (ram[high]+1)%3;
+    while (ram[menuCursor] !== target) tap(DOWN,menuCursor,'Next option');
+    tap(A,high,'Set octave');
+    menuToggle();
+}
+for (let j=0; j<2 && ram[high] !== octaveTarget; j++) nextOctave();
 assert.equal(ram[high], octaveTarget, 'Unexpected octave');
 assert.equal(ram[paused], 0, 'Playback paused at startup');
 // Take a fresh baseline after the last song reset / control, not at boot.
@@ -697,18 +732,71 @@ if (values.summary) console.log(JSON.stringify({song, mode, scheme, high: ram[hi
 assert(count || frames < 3, 'No music ticks');
 if (values.loop) assert(looped, `No loop within ${budget} frames; increase --frames`);
 
+if (settings && values.loop) {
+    const ptr = address('loop_seconds')+2*(song-1), elapsed = address('elapsed',2);
+    scan(); scan();
+    const delta = (ram[elapsed]+256*ram[elapsed+1])-(ram[ptr]+256*ram[ptr+1]);
+    assert(delta === 0 || delta === 1,'Clock missed loop point');
+}
 if (values.controls) {
     if (hasTables) {
-        const original = ram[classic];
+        const clock = settings ? address('elapsed',2) : 0;
+        if (clock && !values.loop) assert.equal(ram[clock]+256*ram[clock+1],Math.floor(tickWord()/50));
+        const original = ram[classic], saved = ram[cursor], track = ram[index];
+        let beforeMenu;
+        function settle(name) {
+            waitFor(() => !ram[dirty], 110, name+' did not settle');
+            scan(); scan();
+            if (values.dump) writeFileSync(join(values.dump,name+'.raw'),picture());
+        }
+        if (settings) {
+            settle('playlist');
+            beforeMenu = picture().subarray(88*160);
+            menuToggle();
+            settle('settings');
+            const option = ram[cursor];
+            tap(B,paused,'Pause from settings');
+            const stopped = tickWord();
+            for (let j=0; j<12; j++) scan();
+            assert.equal(tickWord(), stopped);
+            assert.equal(ram[cursor],option);
+            assert.equal(ram[settings],1);
+            tap(B,paused,'Resume from settings');
+        }
         for (let i=1; i<=schemeCount; i++) {
-            tap(START, classic, 'Start (Buzz)');
+            chooseBuzz((original+i)%schemeCount);
             assert.equal(ram[classic], (original+i)%schemeCount);
         }
         assert.equal(ram[classic], original);
+        if (settings) {
+            if (choice) {
+                tap(LEFT,choice,'Preview previous');
+                assert.equal(ram[classic],original);
+                tap(DOWN,cursor,'Discard preview');
+                settle('octaves');
+                assert.equal(ram[choice],octaveTarget);
+                assert(picture().subarray(104*160).every(x=>x===0x10),'Repeated settings rows');
+                applyOption(1,(octaveTarget+1)%3,high);
+                applyOption(1,octaveTarget,high);
+            } else {
+                while (ram[cursor] !== 7) tap(DOWN,cursor,'Scroll options');
+                settle('octaves');
+                for (const value of [(octaveTarget+1)%3,octaveTarget]) {
+                    while (ram[cursor] !== value+5) tap(UP,cursor,'Select pitch');
+                    tap(A,high,'Apply pitch');
+                    assert.equal(ram[high],value);
+                }
+            }
+            menuToggle();
+            settle('restored');
+            assert(beforeMenu.equals(picture().subarray(88*160)), 'Playlist pixels changed across settings');
+            assert.equal(ram[cursor],saved);
+            assert.equal(ram[index],track);
+            assert.equal(ram[paused],0);
+        }
     }
-    // Scrolling leaves the cursor on a different song. B confirms that
-    // choice unless the current track is highlighted first.
-    if (hasTables && values.scroll) {
+    // Older players use B to confirm when browsing another track.
+    if (hasTables && !settings && values.scroll) {
         for (let i=0; ram[cursor] !== ram[index] && i<map.tracks.length; i++)
             tap(DOWN, cursor, 'Return to current track');
         assert.equal(ram[cursor],ram[index]);
@@ -717,33 +805,52 @@ if (values.controls) {
     tap(hasTables ? B : START, paused, 'Pause');
     assert.equal(ram[paused], 1);
     const frozen = tickWord();
+    const elapsed = settings ? address('elapsed',2) : 0;
+    const seconds = () => ram[elapsed] + 256*ram[elapsed+1];
+    const stoppedAt = seconds();
     for (let n = 0; n < 30; n++) {
         scan();
         assert.equal(tickWord(), frozen, 'Ticks advanced while paused');
+        if (settings) assert.equal(seconds(),stoppedAt,'Clock advanced while paused');
     }
     tap(hasTables ? B : START, paused, 'Resume');
     assert.equal(ram[paused], 0);
     waitFor(() => tickWord() !== frozen, 60, 'Playback did not resume');
-    tap(RIGHT, index, 'Right');
-    const next = ram[index] + 1;
-    assert(next === song + 1 || next === 1, 'Right did not select next song');
-    tap(LEFT, index, 'Left');
-    assert.equal(ram[index], song - 1, 'Left did not return to selected song');
-    const restored = tickWord();
-    waitFor(() => tickWord() !== restored, 60, 'Playback stopped after switching songs');
-    tap(A, high, 'A');
-    const octave = ram[high];
-    tap(ram[cursor] + 1 === song ? DOWN : UP, cursor, 'Browse');
-    waitFor(() => !ram[dirty], 150, 'List failed to settle');
-    const selected = ram[cursor];
-    assert.equal(ram[index], song - 1, 'Browsing changed the song');
-    tap(B, index, 'B');
-    assert.equal(ram[index], selected, 'List confirm played a different song');
-    assert.equal(ram[high], octave, 'Song change reset the manual Buzz octave');
-    tap(A, high, 'A');
-    if (hasTables) {
-        tap(A, high, 'Return to starting octave');
-        assert.equal(ram[high], octaveTarget);
+    let next = song;
+    if (map.tracks.length > 1) {
+        tap(RIGHT, index, 'Right');
+        next = ram[index] + 1;
+        assert(next === song + 1 || next === 1, 'Right did not select next song');
+        tap(LEFT, index, 'Left');
+        assert.equal(ram[index], song - 1, 'Left did not return to selected song');
+        const restored = tickWord();
+        waitFor(() => tickWord() !== restored, 60, 'Playback stopped after switching songs');
+        nextOctave();
+        const octave = ram[high];
+        tap(ram[cursor] + 1 === song ? DOWN : UP, cursor, 'Browse');
+        waitFor(() => !ram[dirty], 150, 'List failed to settle');
+        const selected = ram[cursor];
+        assert.equal(ram[index], song - 1, 'Browsing changed the song');
+        if (settings) {
+            tap(B, paused, 'Pause while browsing');
+            assert.equal(ram[index],song-1);
+            assert.equal(ram[cursor],selected);
+            tap(B, paused, 'Resume while browsing');
+        }
+        tap(settings ? A : B, index, 'Confirm track');
+        assert.equal(ram[index], selected, 'List confirm played a different song');
+        assert.equal(ram[high], octave, 'Song change reset the manual Buzz octave');
+        nextOctave();
+        if (hasTables) {
+            nextOctave();
+            assert.equal(ram[high], octaveTarget);
+        }
+    } else if (settings) {
+        cpu.inReg = 255 ^ A;
+        waitFor(() => !ram[ready], 30, 'Single track restart ignored');
+        cpu.inReg = 255;
+        waitFor(() => ram[ready], 600, 'Single track restart failed');
+        assert.equal(seconds(),0);
     }
     // Exercise the actual ROM Select path, including recovery from mode 0.
     const modes = [raster()];

@@ -30,6 +30,10 @@ def noise(gain, pure=0):
     return 127 - min(63, (level+1)//2 + min(27, pure//2))
 
 
+def square_gain(period, gain):
+    return (gain * min(128, 3*period + 8) + 127) // 128
+
+
 def main():
     expected = []
     psg = bytearray(b'PSG' + bytes([26]) + bytes(12))
@@ -61,11 +65,11 @@ def main():
     # A silent or weak N-only lane must not boost the whole T+N bus.
     # C slides through the GT pitch ceiling as in Vision Re.
     mixed_start = len(expected) + len(checks)
-    mixed_cases = [(332,0,0), (166,0,0), (83,0,0), (41,1,2), (21,15,58),
+    mixed_cases = [(332,0,0), (166,0,0), (83,0,0), (41,1,1), (21,15,58),
                    (55,0,0), (56,0,0), (111,0,0), (112,0,0)]
     for period,vol,pure in mixed_cases:
         psg.extend([255,4,period&255,5,period>>8,6,4,7,19,8,vol,9,0,10,13])
-        checks.append(noise((20 if period < 56 else 39)+pure, pure))
+        checks.append(noise((21 if period < 56 else 41)+pure, pure))
     # Four sustained detunes. Each runs over a full table, advancing
     # by both one and two bins. The 2:1 case has two mirrored gates.
     cases = [(20,321), (20,319), (40,322), (40,318)]
@@ -79,7 +83,7 @@ def main():
     # Hold the last detuning, exercising the cached assembly path too.
     psg.extend([255]*12)
     # Fixed B tone and optional noise, straddling the AY period cutoff.
-    probes = [(10, True), (28, True), (29, True), (10, False)]
+    probes = [(p, mixed) for p in (0, 1, 8, 14, 15, 21, 28, 29, 30, 35, 39, 40, 41) for mixed in (True, False)]
     probe_start = len(expected)+len(checks)+96*len(cases)+24+len(range(1339,1604,12))+12
     for period, mixed in probes:
         psg.extend([255,2,period,3,0,6,0,7,45 if mixed else 61,8,0,9,15,10,0])
@@ -147,7 +151,7 @@ def main():
                     sources+['sound.s'],tracks=['Shapes'])
         trace = work/'registers.json'
         subprocess.run(['node','tests/pt3-replay.mjs','--gt1',str(dest/'shapes.gt1'),
-                        '--gate-times',str(work/'times.json'),'--frames','3200','--visual','--edges',str(work/'edges.json'),'--trace',str(trace)],cwd=ROOT,check=True,
+                        '--gate-times',str(work/'times.json'),'--frames','3300','--visual','--edges',str(work/'edges.json'),'--trace',str(trace)],cwd=ROOT,check=True,
                        stdout=subprocess.DEVNULL)
         actual = json.loads(trace.read_text())
         assert len(actual) >= len(expected)+len(checks)
@@ -160,13 +164,16 @@ def main():
         for i,(period,_,_) in enumerate(mixed_cases):
             pulse = actual[mixed_start+i][2]
             key = pack['key'](pack['CLOCK'] / (16*max(29, period)))
-            gain = 39 if period < 56 else 30 if period < 112 else 20
-            assert pulse == [127-gain,2,key&127,key>>8], pulse
-        peak = pack['key'](pack['CLOCK'] / (16*29))
+            gain = 41 if period < 56 else 31 if period < 112 else 21
+            assert pulse == [127-square_gain(period,gain),2,key&127,key>>8], pulse
         for i,(period,mixed) in enumerate(probes):
             channels = actual[probe_start+i]
             pulse = channels[1]
-            assert pulse[0] == 69 and pulse[2:] == [peak&127,peak>>8], channels
+            key = pack['key'](pack['CLOCK'] / (16*max(29, period)))
+            gain = square_gain(period,58)
+            if mixed and period < 15:
+                gain = (gain+3)//4
+            assert pulse[0] == 127-gain and pulse[2:] == [key&127,key>>8], channels
             assert channels[3][0] == (noise(29) if mixed else 127), channels
         for i,period in enumerate(slide):
             pulse = actual[probe_start+len(probes)+i][1]
