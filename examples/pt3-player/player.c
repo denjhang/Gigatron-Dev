@@ -894,14 +894,14 @@ change_song:
            for a free scanline. */
         if (RASTER_B == 10 && (signed char)(frameCount-frame) >= 0 &&
             (frameCount != frame || !pt_spare(frame, line))) {
-            if ((ticks & 1) || ((ticks & 7) == 6 && draw_stage && !clock_pending && !list_dirty)) {
-                /* Start one lane per four ticks. At tick 6 of 8, finish
-                   one pending stage if the clock and list are idle.
-                   Tick 0 remains available for the decimal panel. */
-                if ((ticks & 3) == 1 || draw_stage) {
-                    pt_lane(bar);
-                    if (!draw_stage && ++bar == 3) bar = 0;
-                }
+            /* A key turn now paints immediately. Reserve the two following
+               ticks for sampling and plotting its envelope. Clock and list
+               updates retain priority on even ticks. */
+            if ((ticks & 3) == 1 ||
+                (draw_stage && ((ticks & 3) == 3 ||
+                 ((ticks & 2) && !clock_pending && !list_dirty)))) {
+                pt_lane(bar);
+                if (!draw_stage && ++bar == 3) bar = 0;
             } else if (clock_pending) {
                 clock_paint(elapsed, durations[song_index]);
                 clock_pending = 0;

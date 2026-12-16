@@ -28,6 +28,43 @@ def module(note):
     return data
 
 
+def instrument_fixture():
+    # Start in the zero-offset path, then store tone, N and E offsets.
+    # A new note resets them. Effect 01 must take the generic slide path.
+    data = module(0x70)[:210]
+    data.extend([0xb1, 1, 0xf0, 2, 0xbc, 0, 35, 0x70, 0xd0, 0xd0,
+                 0x60, 0xd0, 0xd0, 1, 0x71, 1, 2, 0, 0xd0, 0xc0,
+                 0xb0, 0x74] + [0xd0]*10 + [0])
+    struct.pack_into('<H', data, 107, len(data))
+    lines = [(0x80, 0x8f, 0), (1, 0x0f, 0), (0xc0, 0x8e, 0),
+             (0, 0x0f, 0), (1, 0x9f, 0), (1, 0xcf, 3),
+             (5, 0x2c, 0), (4, 0xac, 0), (1, 0x8d, 0)]
+    data.extend([0, len(lines)])
+    for flags, level, delta in lines:
+        data.extend(struct.pack('<BBh', flags, level, delta))
+    struct.pack_into('<H', data, 169, len(data))
+    data.extend([0, 5, 0, 7, 0xf9, 0x80, 0x7f])
+    return data
+
+
+def compare_instruments(dest):
+    # Compact builds retain the generic instrument decoder.
+    outputs = []
+    for compact in (False, True):
+        name = 'instrument' + str(int(compact))
+        live, trace = dest/(name+'.live'), dest/(name+'.json')
+        replay(dest, name, {'instrument.pt3': instrument_fixture()},
+               '--loop', '--mode', '2', '--visual', '--live', live, '--trace', trace,
+               compact=compact)
+        packets = json.loads(trace.read_bytes())
+        for tick in packets:
+            tick[3][1] &= 3  # Only the noise permutation uses frameCount.
+        assert len(packets) == 200 and len(live.read_bytes()) == 200*16
+        outputs.append((live.read_bytes(), packets))
+    assert outputs[0] == outputs[1], 'PT3 instrument fast path changed an AY packet'
+    print('Ornaments, volume slides, noise, envelope and accumulated offsets OK')
+
+
 def replay(dest, name, items, *args, compact=False):
     work = dest / name
     work.mkdir()
@@ -55,6 +92,7 @@ def replay(dest, name, items, *args, compact=False):
 def main():
     with tempfile.TemporaryDirectory(dir=ROOT/'build') as folder:
         dest = Path(folder)
+        compare_instruments(dest)
         replay(dest, 'transport', {'low.pt3': module(0x70), 'high.pt3': module(0x80)},
                '--settings-test', 'order')
         header = b'PSG' + bytes([26]) + bytes(12)

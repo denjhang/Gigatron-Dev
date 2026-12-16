@@ -8,6 +8,7 @@
 def scope():
     small_keys = 'pt_small_keys' in args.opts
     with_stc = 'pt_no_stc' not in args.opts
+    fast_sample = not (with_stc or small_keys)
     def cell():
         # R8 = voice, R12 = raw stream, R9 = pending effect count. Only
         # 01..05/08/09 reach .fx (validated by pack.py). Preserve the pitch
@@ -87,7 +88,10 @@ def scope():
         label('.reset')
         LDW(R8);ADDI(12);DOKEQ(0);ADDI(2);DOKEQ(0);ADDI(2);DOKEQ(0);ADDI(2);DOKEQ(0)
         # Reset both pitch slide and the mutually exclusive 05 gate tag.
-        ADDI(6);DOKEQ(0);ADDI(2);DOKEQ(0);ADDI(2);DOKEQ(0);ADDI(2);DOKEQ(0)
+        ADDI(6);DOKEQ(0);ADDI(2);DOKEQ(0);ADDI(2);DOKEQ(0);ADDI(2)
+        # 252 denotes no pitch slide or persistent tone/N/E offsets.
+        # Effects 01, 02 and 05 replace it before the instrument runs.
+        DOKEQ(252 if fast_sample else 0)
         label('.end')
         LDW(R8);ADDI(7);PEEK();SUBI(1);ST(R14);LDW(R8);ADDI(6);POKEA(R14)
         LDW(R12);DOKE(R8);LDW(R9);_BEQ('.return')
@@ -441,6 +445,15 @@ def scope():
         # Four-byte sample lines use an eight-bit byte offset.
         LD(R21);ANDI(63);LSLW(2);ADDI(2);ADDW(R9);STW(T3);MOVQW(R17,T2);COPYN(4)
         label('.tone_offset')
+        if fast_sample:
+            # The volume accumulator and ornament are still live. Any
+            # nonzero sample offset falls back before the first store.
+            LD(R23);XORI(252);_BNE('.full_sample')
+            LD(R17);ANDI(62);_BNE('.end_simple')
+            LDW(R18);_BEQ('.simple')
+            label('.end_simple')
+            LDW(R8);ADDI(30);POKEQ(0);MOVQB(0,R23)
+            label('.full_sample')
         # Track the signed carry separately. The AY period only needs
         # 12 bits, but portamento tests the unwrapped sample offset.
         LDW(R15);_BEQ('.sum_ready')
@@ -612,6 +625,46 @@ def scope():
         label('.emit_gain');LDW(R19);STXW(R8,34)
         LDW(R14);STXW(R8,12);tryhop(2);POP();RET()
 
+        if fast_sample:
+            # Hot path for zero-offset lines, including T+N, T+E and
+            # volume fades. Reuse the normal mixer for non-tone cases.
+            tryhop(223);label('.simple')
+            LDWI('periods');DEEKA(R11)
+            LDW(R10);BEQ('.base_note')
+            LD(R21+1);XORI(255);BEQ('.base_note')
+            LD(R21+1);ADDI(2);ADDW(R10);PEEK();BEQ('.base_note')
+            XORI(128);SUBI(128);STW(R20)
+            LD(R13);ADDW(R20);BGE('.above_zero');LDI(0)
+            label('.above_zero');SUBI(95);BLE('.in_octaves');LDI(0)
+            label('.in_octaves');ADDI(95);BRA('.lookup_note')
+            label('.base_note');LD(R13)
+            label('.lookup_note');LSLW();ADDW(R11);DEEK();STXW(R8,32)
+            LD(R12+1);BEQ('.sample_gate');LD(R17);XORI(1);ANDI(1)
+            label('.sample_gate');STW(R19)
+            LDSB(R17);BGE('.sample_volume')
+            ANDI(64);BEQ('.sample_fade')
+            LDW(R16);SUBI(15);BGE('.sample_volume');ADDI(16);BRA('.sample_store')
+            label('.sample_fade')
+            LDW(R16);ADDI(15);BLE('.sample_volume');SUBI(16)
+            label('.sample_store');STW(R16);STXW(R8,16)
+            label('.sample_volume')
+            # Envelope gain is supplied later by pt_output, including
+            # its noise share. Keep the slide above for the next fixed row.
+            LD(R19);BEQ('.fixed_level');MOVQB(63,R16);BRA('.simple_gate')
+            label('.fixed_level')
+            LD(R17+1);ANDI(15);ADDW(R16);ADDWI(v('clamp_gain')+15);PEEK()
+            ADDW(R13+1);ANDI(255);ADDWI('volume_table');PEEKA(R16)
+            label('.simple_gate');LDSB(R17+1);_BGE('.simple_noise')
+            ANDI(16);_BNE('.gate')
+            LD(R16);ST(R19+1);LDW(R19);STXW(R8,34)
+            LD(R19);LSLW(2);ORI(16);ST(R19);LDW(R19);STXW(R8,36)
+            LDW(R14);STXW(R8,12);LDW(R14);SUBW(R21);BNE('.simple_end')
+            LDSB(R17);BLT('.simple_end')
+            LDW(R8);ADDI(30);POKEQ(253)
+            label('.simple_end');POP();RET()
+            label('.simple_noise')
+            LDWI('noise_base');PEEK();ANDI(31);STW(R20);_BRA('.absolute_noise')
+
     def output():
         # R8 = shared Buzz key. Resolve only after all three envelope adds.
         label('pt_output');PUSH()
@@ -712,20 +765,24 @@ def scope():
         DBNE(R11,'.channel');_BRA('.fourth')
         if not small_keys:
             tryhop(169);label('.mixed_pulse')
-            LDW(R15);SUBI(68);BLT('.normal_pulse')
             LD(R19);XORI(16);BNE('.normal_pulse')
+            LDW(R15);SUBI(68);BLT('.normal_pulse')
             LD(R13+1);BEQ('.normal_pulse')
             LD(R11);LSLW();LDXW(vAC,v('native_keys')-2);BEQ('.normal_pulse');STW(R14)
-            LD(R14);XORI(4);BNE('.apply_shape')
-            LD(R23);ORI(4);ST(R23);_BRA('.pwm_pulse')
-            label('.apply_shape')
+            LD(R14);XORI(4);BEQ('.pwm_request')
             LD(R22);XORI(6);BNE('.custom_gain')
-            LD(R13+1);XORI(127);ADDWI(v('sid_150')-64);PEEK();BRA('.mapped')
+            # Positive input cannot round to zero at the default gain.
+            LDW(R14);ORW(R23);STW(R23)
+            LD(R13+1);XORI(127);ADDWI(v('sid_150')-64);PEEKA(R16)
+            BRA('.wav_select')
+            label('.pwm_request')
+            LD(R23);ORI(4);ST(R23);_BRA('.pwm_pulse')
             label('.custom_gain')
             LD(R22);STW(R16);LD(R13+1);MULW(R16);ADDI(2);_SHRIU(2);SUBI(63);BLE('.cap');LDI(0)
             label('.cap');ADDI(63);XORI(127)
-            label('.mapped');ST(R16);XORI(127);BEQ('.pwm_pulse_zero')
+            ST(R16);XORI(127);BEQ('.pwm_pulse_zero')
             LDW(R14);ORW(R23);STW(R23)
+            label('.wav_select')
             # Logical selectors until pt_direct assigns physical slots.
             LDSB(R22+1);BGE('.logical')
             LDI(3);BRA('.store_slot')
@@ -1434,8 +1491,15 @@ def scope():
         # will be opened below. No sample needs to be written twice.
         LDWI('slot3_kind');POKEQ(2)
         LDW(R13);LSLW(2);ADDWI(0x703);STW(R14)
-        LDI(64);SUBW(R13);ST(R15)
-        tryhop(20);label('.sid_clear')
+        # 32..64 bins. Eight stores per group keep the pointer in
+        # vAC. The suffix reaches exactly $07ff, never slot zero.
+        LDI(64);SUBW(R13);STW(R15);_SHRIU(3);ST(R16)
+        tryhop(74);label('.sid_fill8');LDW(R14)
+        for i in range(8):
+            POKEQ(63);ADDI(4)
+        STW(R14);DBNE(R16,'.sid_fill8')
+        LD(R15);ANDI(7);BEQ('.sid_previous');ST(R15)
+        label('.sid_clear')
         LDI(63);POKE(R14);ADDSV(4,R14);DBNE(R15,'.sid_clear')
         LDI(0)
         label('.sid_previous');STW(R14);SUBW(R13);_BEQ('.sid_slot');_BGT('.sid_narrow')

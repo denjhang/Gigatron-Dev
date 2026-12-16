@@ -208,6 +208,7 @@ def emit(work, files, *, archive=False):
         print('const byte *fast_gate[] = {fast_gate_3,fast_gate_4,fast_gate_5,'
               'fast_gate_6,fast_gate_7,fast_gate_8};', file=out)
         array('ay_triangle', tri, 'byte')
+        array('noise_tiles', [232 + 12*(n & 1) + (5*(n//2) << 8) for n in range(32)])
         array('noise_digits', [(200 + 4*(n//10)) | ((200 + 4*(n%10)) << 8) for n in range(32)])
         array('ay_down', tri[32:] + tri[:32], 'byte')
         # R13=10/14, three square periods per triangle, phase zero.

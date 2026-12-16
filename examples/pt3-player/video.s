@@ -373,7 +373,7 @@ def scope():
             LDWI(v('n_last')+i);PEEK();SUBW(R13);BEQ('.skip_n'+tag)
             MOVIW(v('n_last')+i,R9)
             LDWI(0x100);PEEK();STW(R10);ADDI(26+i*18);STW(R11)
-            MOVIW(v('lanes')+12*i,R18);CALLI('paint_noise');CALLI('paint_n_pixels')
+            MOVIW(v('lanes')+12*i,R18);CALLI('paint_noise')
             label('.skip_n'+tag)
         LD(R12+1);ANDI(3);BEQ('.no_gate');ST(T2+1)
         # A zero-level T+N lane may leave oscillator four free for
@@ -458,15 +458,14 @@ def scope():
         label('.old_ink');STW(R19);BRA('.new_n')
         label('.no_old_n');STW(R14)
         label('.new_n')
-        LD(R13);POKE(R9);SUBI(1);BGE('.on_n');LDI(32)
-        label('.on_n');STW(R15);LSLW();LDXW(vAC,'noise_xy');STW(R21)
-        LD(R15);_SHRIU(1);STW(R16);LSLW(2);ADDW(R16);ADDW(R10);ST(R17+1)
-        LD(R15);ANDI(1);BEQ('.left_n');LDI(12)
-        label('.left_n');ADDI(232);ST(R17)
-        RET()
-
-    def paint_n_pixels():
-        nohop();label('paint_n_pixels');PUSH()
+        LD(R13);POKE(R9);SUBI(1);BGE('.on_n')
+        MOVQW(0,R21);MOVQB(232,R17);LD(R10);ADDI(80);ST(R17+1);BRA('.n_pixels')
+        label('.on_n');LSLW();STW(R15);LDXW(vAC,'noise_xy');STW(R21)
+        # Each pair of periods occupies one five-row strip. Precompute
+        # both horizontal offset and relative page in the same word.
+        LDW(R15);LDXW(vAC,'noise_tiles');STW(R17)
+        LD(R17+1);ADDW(R10);ST(R17+1)
+        label('.n_pixels');PUSH()
         enter()
         MOVW(R17,T3);MOVQB(37,T2);LD(R11);ST(T2+1);LDWI(0x050b);BLIT()
         LD(R11);ADDI(6);ST(R20+1);MOVQW(0,R17)
@@ -713,6 +712,9 @@ def scope():
             PEEKA(dst)
             label('.tint'+str(key))
         LD(R15);ST(R10)
+        # ABC- already reserves a lane turn in the player. Paint its
+        # fresh keys now instead of spilling and rereading 24 bytes.
+        LD(0x0a);XORI(10);_BEQ('.render')
         LDWI('draw_stage');PEEK();_BNE('.render')
         MOVQW(R10,T3);MOVIW('draw_regs',T2);COPYN(24)
         LDWI('draw_stage');POKEQ(1);_BRA('.done')
@@ -782,7 +784,7 @@ def scope():
         label('.done')
         tryhop(2);POP();RET()
 
-    code = [('IMPORT', name) for name in ('last_paint','wave_height','wave_cache','env_icons','env_offset','small_font', 'draw_regs', 'draw_stage', 'raw_seen', 'e_seen', 'n_seen', 'e_next', 'panel_dirty', 'live', 'noise_digits', 'noise_xy', 'n_last', 'ay_note', 'env_row', 'palettes', 'shades_e', 'scan_level',
+    code = [('IMPORT', name) for name in ('last_paint','wave_height','wave_cache','env_icons','env_offset','small_font', 'draw_regs', 'draw_stage', 'raw_seen', 'e_seen', 'n_seen', 'e_next', 'panel_dirty', 'live', 'noise_digits', 'noise_tiles', 'noise_xy', 'n_last', 'ay_note', 'env_row', 'palettes', 'shades_e', 'scan_level',
             'meter_height', 'decimal_pair', 'chop', 'key_xy', 'key_level', 'lanes')]
     if 'pt_small_keys' not in args.opts:
         code.extend([('IMPORT','pwm_cache'), ('IMPORT','pwm_page'), ('IMPORT','native_mode'), ('IMPORT','native_flags'), ('IMPORT','native_seen'), ('IMPORT','tone_wave'), ('CODE','pt_direct_icons',direct_icons),
@@ -791,7 +793,7 @@ def scope():
                      ('CODE','pt_wave_icon',wave_icon), ('PLACE','pt_wave_icon',0x0200,0x7fff),
                      ('IMPORT','pwm_step'), ('IMPORT','sid'), ('IMPORT','lane_colors'), ('EXPORT','pt_pwm'),
                      ('CODE','pt_icon',icon), ('PLACE','pt_icon',0x0200,0x7fff), ('CODE','pt_pwm',pwm), ('PLACE','pt_pwm',0x0200,0x7fff)])
-    for name, fn in [('pt_badge',badge),('pt_panel',panel),('paint_n_pixels',paint_n_pixels),('paint_noise',paint_noise), ('pt_noise',noise), ('dim_noise',dim_noise), ('pt_pitch',pitch), ('pt_paint',paint), ('pt_title', title),('pt_window',window), ('pt_text4',text4), ('pt_box',box),('pt_column',column),('pt_strip',strip),('pt_spare',spare),('pt_refresh',refresh),('pt_lane',lane),('pt_scope',scope_wave),('pt_scope_pixels',scope_pixels)]:
+    for name, fn in [('pt_badge',badge),('pt_panel',panel),('paint_noise',paint_noise), ('pt_noise',noise), ('dim_noise',dim_noise), ('pt_pitch',pitch), ('pt_paint',paint), ('pt_title', title),('pt_window',window), ('pt_text4',text4), ('pt_box',box),('pt_column',column),('pt_strip',strip),('pt_spare',spare),('pt_refresh',refresh),('pt_lane',lane),('pt_scope',scope_wave),('pt_scope_pixels',scope_pixels)]:
         code.extend([('EXPORT',name), ('CODE',name,fn), ('PLACE',name,0x0200,0x7fff)])
     module(name='video.s', code=code)
 
