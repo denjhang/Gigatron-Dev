@@ -8,6 +8,142 @@ def scope():
     def leave():
         MOVIW('SYS_ExpanderControl_v4_40','sysFn');LDW(R23);SYS(40)
 
+    def direct_icons():
+        # Native waveform graphs are static between note on/off edges.
+        nohop();label('pt_direct_icons')
+        LDWI(v('native_flags')+1);PEEK();STW(R21)
+        LDWI('native_seen');PEEK();XORW(R21);STW(R22);_BEQ('.direct_return')
+        PUSH();LDWI('native_seen');POKEA(R21)
+        for lane in range(3):
+            tryhop(50)
+            LD(R22);ANDI(1<<lane);BEQ('.no_graph'+str(lane))
+            LDWI('sid');PEEK();XORI(lane+1);BEQ('.no_graph'+str(lane))
+            LDWI(v('tone_wave')+lane);PEEK();BEQ('.no_graph'+str(lane));STW(R9)
+            MOVQW(lane,R8);MOVQB(6,R10);MOVQB(21,R11)
+            LD(R21);ANDI(1<<lane);BEQ('.dir_gray'+str(lane))
+            MOVQB(5,R10);LDWI(v('lane_colors')+lane);PEEKA(R11)
+            label('.dir_gray'+str(lane));LDWI(v('tone_cache')+lane);POKEA(R10)
+            CALLI('pt_recolor')
+            label('.no_graph'+str(lane))
+        POP();label('.direct_return');RET()
+
+    def recolor():
+        # Static step 5 and the idle reference have identical geometry.
+        # Reuse five page pointers instead of erasing a 12x5 rectangle.
+        nohop();label('pt_recolor')
+        LDWI(0x100);PEEK();ADDI(26);STW(R12)
+        LDW(R8);LSLW(3);ADDW(R8);LSLW();ADDW(R12)
+        for i in range(5):
+            if i: ADDI(1)
+            ST(R12+1+2*i)
+        enter()
+        LD(R9);XORI(1);BNE('.recolor_tri')
+        LD(R11);ST(R11+1);LDW(R11)
+        for i in range(5):
+            MOVQB(30-2*i,R12+2*i);DOKE(R12+2*i)
+        for i in range(1,5):
+            MOVQB(31,R12+2*i);LD(R11);POKE(R12+2*i)
+        BRA('.recolor_done')
+        label('.recolor_tri')
+        for i in range(5):
+            for x in (26-i,27+i):
+                MOVQB(x,R12+2*i);LD(R11);POKE(R12+2*i)
+        label('.recolor_done')
+        leave();RET()
+
+    def pwm():
+        # One 9x5 period after M:. Only repaint the last 12 pixels.
+        # Zero is an audible null. Six is the gray inactive reference.
+        nohop();label('pt_pwm')
+        LDWI(v('sid')+4);PEEK();ADDWI('pwm_step');PEEK();STW(R10)
+        LDWI('sid_voice');PEEK();SUBI(1);STW(R8);ADDWI('tone_cache');STW(R11)
+        PEEK();ST(R12);SUBW(R10);BEQ('.pwm_skip')
+        LDWI('pwm_page');PEEK();BEQ('.uncached_icon');ST(R14+1)
+        LDW(R10);ADDWI('pwm_cache');STW(R15);PEEK();BEQ('.store_icon')
+        LD(R10);POKE(R11)
+        # Contiguous 10x5 images for zero through full and the idle icon.
+        LDW(R10);LSLW(2);ADDW(R10);LSLW();ADDI(160);ST(R14)
+        LDWI(0x100);PEEK();ADDI(26);STW(R12)
+        LDW(R8);LSLW(3);ADDW(R8);LSLW();ADDW(R12);ST(R12+1);MOVQB(22,R12)
+        enter()
+        MOVW(R12,T2);MOVW(R14,T3);LDWI(0x050a);BLIT()
+        leave();RET()
+        label('.store_icon')
+        # Save the cache entry after the regular renderer finishes. No
+        # program-bank accesses during the video-bank transfer.
+        LDI(1);POKE(R15)
+        LDW(R10);LSLW(2);ADDW(R10);LSLW();ADDI(160);ST(R14)
+        LDWI(0x100);PEEK();ADDI(26);STW(R15)
+        LDW(R8);LSLW(3);ADDW(R8);LSLW();ADDW(R15);ST(R15+1);MOVQB(22,R15)
+        PUSH();ALLOC(-4);LDW(R14);DOKE(vSP);LDW(R15);STXW(vSP,2)
+        LDWI('sid_shape');PEEK();STW(R9);CALLI('pt_changed_icon')
+        DEEKV(vSP);STW(R8);LDXW(vSP,2);STW(R9);ALLOC(4)
+        MOVIW(0x050a,R10);CALLI('pt_strip');POP();RET()
+        label('.uncached_icon')
+        LDWI('sid_shape');PEEK();STW(R9)
+        PUSH();CALLI('pt_changed_icon');POP()
+        label('.pwm_skip');RET()
+
+    def icon():
+        nohop();label('pt_icon')
+        LDW(R10);ADDWI('pwm_step');PEEK();STW(R10)
+        LDW(R8);ADDWI('tone_cache');STW(R11);PEEK();ST(R12);SUBW(R10);BEQ('.pwm_done')
+        label('pt_changed_icon');LD(R10);POKE(R11);MOVW(R9,R13);LD(R12);ST(R9)
+        LDW(R8);ADDWI('lane_colors');PEEKA(R11)
+        LD(R10);SUBI(6);BNE('.pwm_color')
+        MOVQB(21,R11);MOVQB(5,R10)
+        label('.pwm_color')
+        LDWI(0x100);PEEK();ADDI(26);STW(R12)
+        LDW(R8);LSLW(3);ADDW(R8);LSLW();ADDW(R12);ST(R12+1)
+        MOVQB(21,R12);MOVQB(0,R11+1)
+        LDW(R13);BEQ('.pulse_icon')
+        STW(R8);PUSH();CALLI('pt_wave_icon');POP();RET()
+        label('.pulse_icon')
+        enter()
+        # On the first paint keep M and move the colon over O.
+        LD(R9);XORI(255);BNE('.pwm_body')
+        MOVW(R12,T2);MOVW(R12,T3);MOVQB(29,T3);MOVQB(17,T2)
+        LDWI(0x0504);BLIT()
+        label('.pwm_body')
+        MOVW(R12,T2);MOVQW(16,T3);LDWI(0x050c);FILL()
+        LD(R10);BEQ('.pwm_flat')
+        MOVQB(23,T2);LD(R12+1);ST(T2+1);MOVW(R11,T3)
+        LD(R10);ADDWI(0x0101);FILL()
+        for start in (23,0):
+            if start: MOVQB(start,T2)
+            else: LD(R10);ADDI(23);ST(T2)
+            LD(R12+1);ST(T2+1);MOVW(R11,T3);LDWI(0x0501);FILL()
+        label('.pwm_flat')
+        LD(R12+1);ADDI(4);ST(R13+1)
+        MOVQB(22,R13);MOVW(R13,T2);MOVW(R11,T3);LDWI(0x0102);FILL()
+        LD(R10);ADDI(23);ST(T2);LD(R13+1);ST(T2+1);MOVW(R11,T3)
+        LDWI(0x0108);SUBW(R10);FILL()
+        leave()
+        label('.pwm_done');RET()
+
+    def wave_icon():
+        # Stage ten y coordinates before selecting video RAM. A changing
+        # duty moves the crest, without stretching into the T lamp.
+        nohop();label('pt_wave_icon')
+        LDW(R8);SUBI(1);STW(R13);LSLW();ADDW(R13);LSLW();ADDW(R10)
+        STW(R13);LSLW(2);ADDW(R13);LSLW();ADDWI('sid_icons');STW(T3)
+        MOVQW(R14,T2);COPYN(10)
+        enter()
+        LD(R9);XORI(255);BNE('.wave_body')
+        MOVW(R12,T2);MOVW(R12,T3);MOVQB(29,T3);MOVQB(17,T2)
+        LDWI(0x0504);BLIT()
+        label('.wave_body')
+        MOVW(R12,T2);MOVQW(16,T3);LDWI(0x050c);FILL()
+        MOVQB(22,R13);MOVQW(R14,R19);MOVQB(10,R20)
+        label('.point')
+        PEEKV(R19);ADDW(R12+1);ST(R13+1)
+        LD(R11);POKE(R13);INC(R13);INC(R19);DBNE(R20,'.point')
+        LD(R8);XORI(1);BNE('.end_shape')
+        LD(R10);BEQ('.end_shape')
+        MOVW(R12,T2);MOVQB(31,T2);MOVW(R11,T3);LDWI(0x0501);FILL()
+        label('.end_shape')
+        leave();RET()
+
     def window():
         # Derive the 32 display pages from the ring origin on scroll
         # instead of reserving 112 bytes for four overlapping copies.
@@ -95,9 +231,11 @@ def scope():
         LD(0x0b);XORI(246);BNE('.normal')
         # The counter now limits completed lanes. A render or plot can
         # continue after a new deadline check without spending another lane.
-        LDW(R9);SUBI(88);BRA('.deadline')
+        # Leave 80/94 lines in modes 3/2. Late key work may use 24
+        # of those lines. Starting a full wave needs 46 extra lines.
+        LDW(R9);SUBI(80);BRA('.deadline')
         label('.normal')
-        LDW(R9);SUBI(102);BRA('.deadline')
+        LDW(R9);SUBI(94);BRA('.deadline')
         label('.dense')
         LDW(R9);SUBI(136)
         label('.deadline')
@@ -126,9 +264,9 @@ def scope():
         tryhop(100);label('.compare_time')
         # Keep a pending wave across the tick boundary. Cancel it after
         # two frames without budget so A/B/C keys cannot starve.
-        SUBW(R10);STW(T1);ADDI(40);_BLE('.draw')
+        SUBW(R10);STW(T1);ADDI(46);_BLE('.draw')
         LDWI('draw_stage');PEEK();ST(T0);XORI(4);_BEQ('.age')
-        LDW(T1);_BLE('.draw');SUBI(32);_BGT('.age')
+        LDW(T1);_BLE('.draw');SUBI(24);_BGT('.age')
         LD(0x0a);XORI(10);_BEQ('.age')
         LD(T0);_BEQ('.draw');SUBI(1);_BNE('.age')
         LDWI(v('draw_regs')+9);PEEK();ANDI(2);_BNE('.draw')
@@ -273,6 +411,13 @@ def scope():
         LDWI('live');DEEKA(R15);LDWI('raw_seen');DEEK();SUBW(R15);_BNE('.raw_change')
         LDWI('e_seen');PEEK();SUBW(R12)
         label('.raw_change');STW(R15);LDWI('panel_dirty');DOKEA(R15)
+        if 'pt_small_keys' not in args.opts:
+            LDWI('native_mode');PEEK();_BEQ('.pwm_only')
+            CALLI('pt_direct_icons')
+            label('.pwm_only')
+            LDWI('sid');PEEK();_BEQ('.no_pwm')
+            CALLI('pt_pwm')
+            label('.no_pwm')
         tryhop(2);POP();RET()
 
     def dim_noise():
@@ -462,12 +607,13 @@ def scope():
         DEEKV(R11);STW(R10);LD(R10+1);ANDI(1);_BEQ('.plain_shape')
         # wavX includes both the slot and the phase XOR. The upper
         # octave of a pair uses slot 3. wavA=64 is unity in both slots.
-        MOVQB(7,R11+1);LD(R10);SUBI(64);STW(R13)
+        MOVQB(7,R11+1);LD(R10);ADDWI(v('wave_height')-64);STW(R13)
+        # R13 already includes the height table base and the wavA bias.
         # Sample the eight display landmarks through the hardware address XOR.
         for j,n in enumerate((0,10,17,27,36,46,53,63)):
             tryhop(24)
             LD(R10+1);XORI(4*n);ST(R11);PEEKV(R11);ADDW(R13)
-            ADDWI('wave_height');PEEKA(R15+j)
+            PEEKA(R15+j)
         _BRA('.samples')
         label('.plain_shape')
         # Slow envelopes modulate a square. Show R13 rather than the
@@ -494,7 +640,7 @@ def scope():
         MOVIW('draw_regs',T3);COPYN(8)
         MOVIW('draw_regs',T3);MOVQW(R15,T2);COPYN(8)
         LDWI(0x100);PEEK();STW(R13);ADDI(115);ST(R12+1)
-        LD(R8);LSLW(4);ADDW(R8);ADDW(R8);ADDI(26);ADDW(R13);ST(R14+1)
+        LD(R8);LSLW(3);ADDW(R8);LSLW();ADDI(26);ADDW(R13);ST(R14+1)
         # BLIT clobbers T2/T3. R15..R18 keep all eight heights in zero page.
         enter()
         for j in range(8):
@@ -521,14 +667,14 @@ def scope():
         _BRA('.render')
         label('.prepare')
         # Keep R8/R9/R22 for the raster scheduler. Snapshot at commit.
-        LDW(R8);LSLW(2);STW(R10);ADDWI('live');ADDI(4);STW(R11)
+        LDW(R8);LSLW(2);STW(R10);ADDWI(v('live')+4);STW(R11)
         LDXW(R11,2);STW(R19);ANDI(16);_BEQ('.no_t')
         LD(R19);ORI(1);ST(R19)
         label('.no_t')
         LD(R19);ANDI(5);ST(R19)
         LDW(R10);LSLW();ADDW(R10);ADDWI('lanes');STW(R10)
         LDXW(R10,8);STW(R20);LDXW(R10,10);STW(R21)
-        MOVQW(0,R16);MOVQW(0,R17);MOVQW(0,R18)
+        MOVQW(0,R16);MOVQW(0,R18)
         LD(R19);ANDI(1);_BEQ('.noise')
         DEEKV(R11);STW(R12);MOVQW(0,R13);CALLI('pt_pitch');STW(R16)
         label('.noise')
@@ -571,7 +717,7 @@ def scope():
         MOVQW(R10,T3);MOVIW('draw_regs',T2);COPYN(24)
         LDWI('draw_stage');POKEQ(1);_BRA('.done')
         label('.render')
-        LDW(R8);LSLW(2);STW(T0);LSLW();ADDW(T0);ADDWI('lanes');STW(T2)
+        LDW(R8);LSLW();ADDW(R8);LSLW(2);ADDWI('lanes');STW(T2)
         MOVW(R10,R17);MOVQW(R16,T3);COPYN(12)
         # Read the live gate at render time, not when preparation started.
         LDW(R8);ADDWI('n_last');PEEK();_BEQ('.no_overlay')
@@ -638,6 +784,13 @@ def scope():
 
     code = [('IMPORT', name) for name in ('last_paint','wave_height','wave_cache','env_icons','env_offset','small_font', 'draw_regs', 'draw_stage', 'raw_seen', 'e_seen', 'n_seen', 'e_next', 'panel_dirty', 'live', 'noise_digits', 'noise_xy', 'n_last', 'ay_note', 'env_row', 'palettes', 'shades_e', 'scan_level',
             'meter_height', 'decimal_pair', 'chop', 'key_xy', 'key_level', 'lanes')]
+    if 'pt_small_keys' not in args.opts:
+        code.extend([('IMPORT','pwm_cache'), ('IMPORT','pwm_page'), ('IMPORT','native_mode'), ('IMPORT','native_flags'), ('IMPORT','native_seen'), ('IMPORT','tone_wave'), ('CODE','pt_direct_icons',direct_icons),
+                     ('CODE','pt_recolor',recolor), ('PLACE','pt_recolor',0x0200,0x7fff),
+                     ('IMPORT','sid_shape'), ('IMPORT','sid_voice'), ('IMPORT','tone_cache'), ('EXPORT','pt_icon'), ('IMPORT','sid_icons'),
+                     ('CODE','pt_wave_icon',wave_icon), ('PLACE','pt_wave_icon',0x0200,0x7fff),
+                     ('IMPORT','pwm_step'), ('IMPORT','sid'), ('IMPORT','lane_colors'), ('EXPORT','pt_pwm'),
+                     ('CODE','pt_icon',icon), ('PLACE','pt_icon',0x0200,0x7fff), ('CODE','pt_pwm',pwm), ('PLACE','pt_pwm',0x0200,0x7fff)])
     for name, fn in [('pt_badge',badge),('pt_panel',panel),('paint_n_pixels',paint_n_pixels),('paint_noise',paint_noise), ('pt_noise',noise), ('dim_noise',dim_noise), ('pt_pitch',pitch), ('pt_paint',paint), ('pt_title', title),('pt_window',window), ('pt_text4',text4), ('pt_box',box),('pt_column',column),('pt_strip',strip),('pt_spare',spare),('pt_refresh',refresh),('pt_lane',lane),('pt_scope',scope_wave),('pt_scope_pixels',scope_pixels)]:
         code.extend([('EXPORT',name), ('CODE',name,fn), ('PLACE',name,0x0200,0x7fff)])
     module(name='video.s', code=code)

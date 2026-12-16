@@ -15,7 +15,7 @@ import tracker_import
 DEMO = build.ROOT / 'examples/pt3-player'
 PACK = runpy.run_path(str(DEMO / 'pack.py'))
 CC = build.GLCC / 'lib/gigatron-lcc/glcc'
-ARTISTS = 'nq oisee jaan fatalsnipe kuvo scalesmann yerzmyey pator'.split()
+ARTISTS = 'nq oisee jaan fatalsnipe kuvo scalesmann yerzmyey pator sergey-bulba'.split()
 CACHE = build.BUILD / 'catalog-work'
 
 

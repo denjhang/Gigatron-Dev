@@ -8,3 +8,17 @@ typedef struct {
     byte buzz, gain, gates, level;
 } Voice;
 extern Voice voices[3];
+
+/* Compact albums reserve the remaining RAM for track data. */
+#ifdef PT_SMALL_KEYS
+#define LAST_OPTION 5
+#else
+#define SID_OPTION 6
+#define SID_GAIN_OPTION 7
+#define WAVE_OPTION 8
+#define LAST_OPTION 10
+extern const byte option_order[];
+extern byte tone_wave[3], sid_voice;
+extern void tone_select(void);
+extern void tone_reset_label(int lane);
+#endif

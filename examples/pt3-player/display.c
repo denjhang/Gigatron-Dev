@@ -1,5 +1,6 @@
 #include <gigatron/sys.h>
 #include <string.h>
+#include "voice.h"
 
 /* map128k owns the video table. Its first page differs between GLCC builds. */
 extern void pt_strip(unsigned dst, unsigned src, unsigned size);
@@ -169,8 +170,60 @@ void show_mode(void)
 
 static byte incoming;
 extern byte mix_gain[], repeat_extra, loop_one;
+#ifndef PT_SMALL_KEYS
+extern byte sid[], sid_gain, tone_cache[];
+const byte option_order[] = {8,9,10,6,0,1,2,3,4,5,7};
+extern unsigned last_p;
+extern void pt_pwm(void);
+
+/* The selected lane survives bypass, pause and song changes. */
+byte sid_lane = 1;
+/* Six ten-column contours per active waveform. The last row of each
+   family is also the dim, full-width reference during a rest. */
+const byte sid_icons[] = {
+    4,4,4,4,4,4,4,4,4,4, 4,3,2,1,0,0,0,0,0,0,
+    4,3,2,2,1,0,0,0,0,0, 4,3,3,2,1,1,0,0,0,0,
+    4,4,3,2,2,1,1,0,0,0, 4,4,3,3,2,2,1,1,0,0,
+    4,4,4,4,4,4,4,4,4,4, 4,3,2,1,2,3,4,4,4,4,
+    4,3,2,1,2,3,4,4,4,4, 4,3,2,1,0,1,2,3,4,4,
+    4,3,2,1,0,1,2,3,4,4, 4,3,2,1,0,0,1,2,3,4,
+};
+void tone_reset_label(int lane)
+{
+    int y = 26 + 18*lane;
+    if (tone_cache[lane] != 255) {
+        /* M stays in place. Borrow E and : from ENV WAV: on this row.
+           Drawing eight-row font cells here would erase two keyboard rows. */
+        pt_strip(AT(17,y),AT(248,85),0x0508);
+        pt_strip(AT(25,y),AT(55,y),0x0504);
+        pt_strip(AT(29,y),AT(83,y),0x0504);
+    }
+    tone_cache[lane] = 255;
+}
+void sid_edit(byte pressed)
+{
+    byte lane;
+    if (sid[0]) tone_reset_label(sid[0]-1);
+    if (pressed & buttonA) lane = sid[0] ? 0 : sid_lane;
+    else {
+        if (pressed & buttonLeft) sid_lane = sid_lane == 1 ? 3 : sid_lane - 1;
+        else sid_lane = sid_lane == 3 ? 1 : sid_lane + 1;
+        lane = sid[0] ? sid_lane : 0;
+    }
+    if (!sid[0] && !lane) return;
+    sid[0] = lane;
+    sid[2] = sid[3] = 0;
+    if (lane) tone_reset_label(lane-1);
+    tone_select();
+}
+#endif
 byte option_value(byte item)
 {
+#ifndef PT_SMALL_KEYS
+    if (item == SID_OPTION) return sid[0];
+    if (item == SID_GAIN_OPTION) return sid_gain;
+    if (item >= WAVE_OPTION) return tone_wave[item-WAVE_OPTION];
+#endif
     if (item < 2) return item ? high : classic;
     if (item >= 4) return item == 4 ? repeat_extra : loop_one;
     return mix_gain[item-2];
@@ -179,7 +232,8 @@ static const char gain_text[] =
     "  0% 25% 50% 75%100%125%150%175%200%225%250%275%300%325%350%375%400%";
 /* One pending bit per logical setting. Finish the current strip before
    touching the ring. A second press never restarts a full-page rebuild. */
-static byte changes, patch_end;
+static unsigned changes;
+static byte patch_end;
 void show_choice(void)
 {
     changes |= 1 << cursor;
@@ -188,16 +242,55 @@ void show_choice(void)
 
 /* Keep the song list's logical window independent of the settings cursor.
    Repaint one strip at a time, even if Start interrupts another scroll. */
+#ifndef PT_SMALL_KEYS
+/* Five strips in unused title storage for volumes of up to eight songs.
+   Each wave name includes the trailing blank cells it must erase. */
+static byte menu_cached;
+byte pwm_page;
+static const char wave_names[] = "SQUARE  SAW     TRI     ";
+static const char tone_names[] = "TONE1 WAVE  TONE2 WAVE  TONE3 WAVE  ";
+static const char sid_names[] = "<A> <B> <C> ";
+static void cache_menu(void)
+{
+    int i;
+    if (total > 8) return;
+    if (total <= 7) pwm_page = videoTable[0] + 75;
+    for (i = 0; i < 4; ++i) {
+        int y = 80 + 5*i;
+        if (i < 3) TYPE(160,y,SKY,INK,tone_names + 12*i,12);
+        else {
+            TYPE(160,y,SKY,INK,"NEXTSID ",8);
+            TYPE(192,y,GREEN,INK,"ON  ",4);
+        }
+        if (i < 3) TYPE(208,y,WHITE,INK,wave_names + 8*i,6);
+    }
+    TYPE(160,100,0x2a,INK,"OFF ",4);
+    for (i = 0; i < 3; ++i) TYPE(176 + 16*i,100,lane_colors[i],INK,sid_names + 4*i,4);
+    menu_cached = 1;
+}
+#endif
 static byte song_cursor;
 void switch_list(int count)
 {
-    static byte song_first, option_first, option_cursor;
+    static byte song_first, option_cursor;
+#ifdef PT_SMALL_KEYS
+    static byte option_first;
+#endif
     if (!settings) {
         song_first = first; song_cursor = cursor;
+#ifdef PT_SMALL_KEYS
         first = option_first; cursor = option_cursor;
-        total = 6;
+#else
+        /* Reopen on the four synthesis controls without losing edits. */
+        first = 0;
+        cursor = option_cursor < 4 ? option_cursor : 0;
+#endif
+        total = LAST_OPTION + 1;
     } else {
-        option_first = first; option_cursor = cursor;
+#ifdef PT_SMALL_KEYS
+        option_first = first;
+#endif
+        option_cursor = cursor;
         first = song_first; cursor = song_cursor;
         total = count;
     }
@@ -211,21 +304,53 @@ void switch_list(int count)
 static void piece(int row, int item, int n)
 {
     int x = (n & 1) ? 36 : 0;
+#ifndef PT_SMALL_KEYS
+    if (settings) item = option_order[item];
+    if (settings && item == SID_OPTION) {
+        const char *text;
+        byte color = SKY;
+        if (n < 2) text = "NEXTSID " + 4*n;
+        else if (n == 2) {
+            text = sid[0] ? "ON  " : "OFF ";
+            color = sid[0] ? GREEN : 0x2a;
+        } else {
+            text = sid_names + 4*(sid_lane-1);
+            color = lane_colors[sid_lane-1];
+        }
+        pt_text4(AT(11 + 16*n,89 + 8*row),makew(color,INK),text);
+        return;
+    }
+#endif
     if (settings) {
         int value = option_value(item);
         const char *text;
+#ifndef PT_SMALL_KEYS
+        if (item >= WAVE_OPTION) {
+            if (n == 3) {
+                /* Replace both halves so a shorter name cannot leave RE. */
+                text = wave_names + 8*value;
+                pt_text4(AT(59,89 + 8*row),makew(WHITE,INK),text);
+                pt_text4(AT(75,89 + 8*row),makew(WHITE,INK),text+4);
+                return;
+            }
+            text = tone_names + 12*(item-WAVE_OPTION) + 4*n;
+        }
+        else if (item == SID_GAIN_OPTION)
+            text = n == 3 ? gain_text + 4*value : "SID GAIN    " + 4*n;
+        else
+#endif
         if (item < 2) text = options[value + (item ? 5 : 0)] + 4*n;
         else if (item >= 4) text = options[2*item + value] + 4*n;
         else if (n == 3) text = gain_text + 4*value;
         else text = (item == 2 ? "NOISE GAIN  " : "HIHAT GAIN  ") + 4*n;
         pt_text4(AT(11 + n*16,89 + 8*row),
-                 makew(n < (item < 2 ? 1 : item < 4 ? 3 : 2) ? SKY : WHITE, INK), text);
+                 makew(n < (item < 2 ? 1 : item < 4 || item >= 7 ? 3 : 2) ? SKY : WHITE, INK), text);
         return;
     }
     pt_strip(AT(11 + 36*n,89 + 8*row), AT(160 + x,10*item + (n >= 2 ? 5 : 0)), 0x0524);
 }
 
-/* At most one 36x5 dirty rectangle per free slice. Rapid key presses are
+/* One operation per call. Rapid key presses are
    coalesced: complete the exposed row, then catch up to the latest cursor. */
 
 void list_step(void)
@@ -233,7 +358,38 @@ void list_step(void)
     int next;
     if (part) {
         if (part <= 4) {
-            piece(slot, incoming, part++ - 1);
+#ifndef PT_SMALL_KEYS
+            if (menu_cached && settings && incoming < 4) {
+                int y = 89 + 8*slot;
+                if (incoming == 3) {
+                    if (part == 1) pt_strip(AT(11,y),AT(160,95),0x0520);
+                    pt_strip(AT(43,y),sid[0] ? AT(192,95) : AT(160,100),0x0510);
+                    pt_strip(AT(59,y),AT(160+16*sid_lane,100),0x0510);
+                } else {
+                    if (part == 1) pt_strip(AT(11,y),AT(160,80+5*incoming),0x0530);
+                    pt_strip(AT(59,y),AT(208,80+5*tone_wave[incoming]),0x0518);
+                }
+                if (!patch_end && !rebuild) pt_window(top);
+                patch_end = part = 0;
+                return;
+            }
+            /* Start opens at TONE1. Reuse its painted prefix on rows 2/3.
+               Never clone a value if the source has an outstanding edit. */
+            if (rebuild && settings && part == 1 && slot) {
+                int y = 89 + 8*slot;
+                int same = !(changes & 1) && tone_wave[0] == tone_wave[slot];
+                pt_strip(AT(11,y),AT(11,89),same ? 0x0550 : 0x0530);
+                pt_text4(AT(27,y),makew(SKY,INK),slot == 1 ? "2 WA" : "3 WA");
+                part = same ? 0 : 4;
+                return;
+            }
+#endif
+            if (settings) piece(slot, incoming, part++ - 1);
+            else {
+                pt_strip(AT(part == 1 ? 11 : 83,89+8*slot),
+                         AT(160,10*incoming+(part == 1 ? 0 : 5)),0x0548);
+                part += 2;
+            }
             if (patch_end) {
                 if (part == patch_end) patch_end = part = 0;
                 return;
@@ -277,6 +433,8 @@ void list_step(void)
             if (incoming >= total) incoming -= total;
         }
         marker(slot, 0);
+        /* SQUARE extends two characters past the 16-column rows. */
+        if (settings) BOX(75,89+8*slot,8,5,INK);
         part = 1;
         return;
     }
@@ -287,16 +445,20 @@ void list_step(void)
     }
     if (settings && changes) {
         /* Only value columns can change. BUZZ spans chunks 1..3,
-           OCT 1..2, percentages 3, REPEAT 2, and MODE 2..3. */
-        byte mask = 1;
+           OCT 1..2, gains and WAVE 3, REPEAT 2, MODE and NEXTSID 2..3. */
+        unsigned mask = 1;
         incoming = 0;
         while (!(changes & mask)) { mask <<= 1; ++incoming; }
         changes ^= mask;
         next = locate(incoming);
         if (next != 255) {
             slot = next;
-            part = incoming < 2 ? 2 : incoming < 4 ? 4 : 3;
-            patch_end = incoming == 1 || incoming == 4 ? 4 : 5;
+            next = incoming;
+#ifndef PT_SMALL_KEYS
+            next = option_order[next];
+#endif
+            part = next < 2 ? 2 : next < 4 || next >= 7 ? 4 : 3;
+            patch_end = next == 1 || next == 4 ? 4 : 5;
         }
         return;
     }
@@ -330,6 +492,9 @@ static void backdrop(void)
         }
     }
     cache_list();
+#ifndef PT_SMALL_KEYS
+    cache_menu();
+#endif
     /* Two cached Nxx strips per line in the hidden right margin. */
     for (k = 0; k < 32; k++) {
         x = (k & 1) ? 244 : 232;
@@ -360,6 +525,10 @@ static void backdrop(void)
     /* Stage on the empty panel. Eight-row glyphs cannot start at y=115. */
     TYPE(0,80,0x3b,PANEL,"0123456789",10);
     pt_strip(AT(160,115),AT(0,80),0x0528);
+#ifndef PT_SMALL_KEYS
+    /* Preserve OD in the unused eight columns next to the gray wave. */
+    pt_strip(AT(248,85),AT(17,26),0x0508);
+#endif
     BOX(0,79,160,7,PANEL);
     BOX(0,86,50,2,INK);
     BOX(26,81,76,3,0x15);

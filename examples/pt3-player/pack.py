@@ -210,6 +210,9 @@ def emit(work, files, *, archive=False):
         array('ay_triangle', tri, 'byte')
         array('noise_digits', [(200 + 4*(n//10)) | ((200 + 4*(n%10)) << 8) for n in range(32)])
         array('ay_down', tri[32:] + tri[:32], 'byte')
+        # R13=10/14, three square periods per triangle, phase zero.
+        for name, curve in [('down',tri[32:]+tri[:32]),('up',tri)]:
+            array('third_'+name, [v if (3*i)&32 else 0 for i,v in enumerate(curve)], 'byte')
         primary = next((f for f,k in zip(files,kinds) if k == 'pt3'), files[0])
         header = primary.read_bytes()[:100] if archive else None
         legacy = archive and header[13] in b'1234' and header.startswith(b'ProTracker')
@@ -333,9 +336,16 @@ def emit(work, files, *, archive=False):
                     if pos < module.loop:
                         repeat += speed
             author = path.stem.split('_-_')[0].replace('_', ' ')
+            if author == 'Сергей Бульба':
+                author = 'Sergey Bulba'
             if data[66:98].lower().startswith(b'mch & pator'):
                 author = 'MCH & Pator'
-            labels.append(title(path))
+            # Keep the original Unicode title in the map and web library.
+            # The GT font has only the 64 glyphs from space to underscore.
+            label = title(path)
+            if label == 'Именины у Кристины (группа Секрет)':
+                label = 'Imeniny u Kristiny'
+            labels.append(label)
             credits.append(f'{author} / {path.parent.name}'[:25])
             seconds = ticks // 50
             lengths.append(f'{seconds // 60:02d}:{seconds % 60:02d}')

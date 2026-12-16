@@ -63,6 +63,95 @@ def main():
                '--settings-test', 'gain')
         print('Order, repeat, continuous mode and both gain ranges OK')
 
+        steady = bytes([255,0,186,1,0,2,220,3,0,4,124,5,0,7,56,8,14,9,12,10,10])
+        replay(dest, 'waves', {'waves.psg': header + steady + bytes([255])*960 + bytes([253])},
+               '--settings-test', 'wave')
+        print('Independent wave, PWM, channel ownership and restore OK')
+        # All three replacements, with alternating AY and drum priority.
+        overlay = bytearray(header)
+        for _ in range(10):
+            for mixer, level in [(56, 10), (56, 16), (40, 10)]:
+                overlay.extend([255, 0, 186, 1, 0, 2, 220, 3, 0, 4, 206, 5, 1,
+                                6, 7, 7, mixer, 8, 14, 9, 12, 10, level, 11, 44, 12, 0, 13, 10])
+                overlay.extend([255]*23)
+        overlay.append(253)
+        replay(dest, 'overlay', {'overlay.psg': overlay}, '--settings-test', 'overlay')
+        print('Three selected waves, PWM, AY reclaim and drum priority OK')
+
+        # Independent A pulse, fixed B noise, C detuned triangle.
+        # OSC4 must stay with B while C sweeps out of the 3:1 lock.
+        trial = bytearray(header)
+        for shape, t in [(10, 462), (14, 476)]:
+            trial.extend([255, 0, 186, 1, 0, 4, t & 255, 5, t >> 8, 6, 7, 7, 42,
+                          8, 12, 9, 10, 10, 16, 11, 44, 12, 0, 13, shape])
+            trial.extend([255]*79)
+        trial.extend([255, 4, 155, 5, 1, 11, 38, 13, 10])
+        for period in range(39, 55):
+            trial.extend([255, 11, period])
+        trial.append(253)
+        path = dest/'third.json'
+        noise_path = dest/'noise.json'
+        replay(dest, 'third', {'third.psg': trial}, '--loop', '--edges', path, '--sid', 'A',
+               '--trace', noise_path, '--visual')
+        packets = json.loads(noise_path.read_bytes())
+        # Level 10 is 21 DAC steps, rounded to 32 at 150% noise gain.
+        # wavX changes the read order only, never the volume or pitch.
+        assert len(packets) == 177 and packets[0][3][2:] != [0, 0]
+        for tick, (_, _, _, noise) in enumerate(packets):
+            assert noise[0] == 127-32 and not (noise[1] & 3), (tick, noise)
+            assert noise[2:] == packets[0][3][2:], (tick, noise)
+        print('Fixed noise stays at unity relative to the original mix through Buzz sweeps')
+        edges = json.loads(path.read_bytes())
+        assert len(edges) == 177
+        for start, sign in [(0, -1), (80, 1)]:
+            assert edges[start] == [start, 3, 0]
+            for i in range(start+1, start+80):
+                assert edges[i][1] == 3
+                step = sign*3*(edges[i][2]-edges[i-1][2]) % 64
+                assert 0 < step < 10
+        assert all(6 <= mask <= 10 for _, mask, _ in edges[162:])
+        print('Three gates, both drift directions and the sliding triangle OK')
+
+        # B is a fixed pulse, then B+noise, then a fixed pulse alongside
+        # a plain envelope on A. Only B+noise must bypass PWM.
+        trial = bytearray(header)
+        for mixer, a_level in [(56, 15), (40, 15), (57, 16), (56, 15)]:
+            trial.extend([255, 0, 180, 1, 0, 2, 250, 3, 0, 4, 200, 5, 1,
+                          6, 7, 7, mixer, 8, a_level, 9, 11, 10, 15, 11, 50, 12, 0, 13, 12])
+            trial.extend([255] * 79)
+        trial.append(253)
+        # Check the entire gain range against the unmodified square.
+        # The upper two test levels also exercise saturation.
+        dry_path = dest/'dry.json'
+        replay(dest, 'dry', {'test.psg': trial}, '--loop', '--trace', dry_path)
+        baseline = json.loads(dry_path.read_bytes())
+        assert len(baseline) == 320
+        for percent in (0, 100, 150, 400):
+            name = f'pwm{percent}'
+            path = dest/(name+'.json')
+            args = [] if percent == 150 else ['--sid-gain', str(percent)]
+            replay(dest, name, {'test.psg': trial}, '--loop', '--trace', path,
+                   '--sid', 'B', '--visual', *args)
+            trace = json.loads(path.read_bytes())
+            assert len(trace) == 320
+            for tick, (dry, wet) in enumerate(zip(baseline, trace)):
+                if tick < 80 or tick >= 160:
+                    assert dry[1][1] == 2 and wet[1][1] in (3, 127), tick
+                    gain = (127-dry[1][0]) * (percent//25)
+                    assert wet[1][0] == 127-min(63, (gain+2)//4), (percent,tick)
+                    wet[1][:2] = dry[1][:2]
+                if 160 <= tick < 240:
+                    # The same ramp moved from slot 3 to slot 1. Check the
+                    # exact transform, including its phase and level bits.
+                    assert dry[0][1] & 3 == 3, tick
+                    assert wet[0][1] == dry[0][1] ^ 2, tick
+                    wet[0][1] ^= 2
+                # OSC4 high phase bits shuffle independently with frameCount.
+                dry[3][1] &= 3
+                wet[3][1] &= 3
+                assert dry == wet, (percent,tick)
+        print('PWM gain, noise bypass and simultaneous AY ramp OK')
+
         # Step across all original tone divisors, three per tick. OSC4 is
         # muted and its shuffled noise index depends on the frame counter.
         sweep = bytearray(header)

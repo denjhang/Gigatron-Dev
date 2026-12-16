@@ -138,6 +138,8 @@ def plan():
     report=[]
     jobs=[]
     for artist in c.ARTISTS+['mmcm']:
+        if not (root/artist).is_dir():
+            continue
         for folder in sorted((root/artist).iterdir()):
             if not folder.is_dir() or (artist=='mmcm' and folder.name<'1998'):
                 continue

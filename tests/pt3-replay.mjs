@@ -1,6 +1,7 @@
 // Node 24: node tests/pt3-replay.mjs [--gt1 build/pt3-02.gt1] [--song 2] [--high | --low] [--classic | --buzz wt|saw|wa|wx|ax] [--trace FILE] [--edges FILE] [--gate-times FILE]
 //   [--frames N] [--mode 0..3] [--loop] [--dump DIR] [--controls] [--scroll] [--rapid] [--visual]
-//   [--start-every N] [--tick-cycles FILE]   N in frames, first press after N frames.
+//   [--matrix FIRST_TICK,INTERVALS [--cases 0000,1211,2223] [--max-span MS]]
+//   [--sid A|B|C] [--all-saw | --all-tri] [--sid-gain 0..400] [--start-every N] [--tick-cycles FILE]   N in frames, first press after N frames.
 // --frames counts complete VSYNC periods after setup (600; --loop caps at 36000, or 120000 in mode 0).
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -14,7 +15,9 @@ import { findSysExec, loadGt1 } from '../emulator/runjs/resources/gt1.js';
 import { FrameMeter, ROM_128K7S8, validMap } from '../emulator/runjs/resources/profile.js';
 
 const { values } = parseArgs({ options: {
-    gt1: { type: 'string' }, frames: { type: 'string' }, song: { type: 'string' },
+    matrix: { type: 'string' }, cases: { type: 'string' }, 'max-span': { type: 'string' },
+    'all-saw': { type: 'boolean' }, 'all-tri': { type: 'boolean' },
+    gt1: { type: 'string' }, sid: { type: 'string' }, 'sid-gain': { type: 'string' }, frames: { type: 'string' }, song: { type: 'string' },
     'gate-times': { type: 'string' }, edges: { type: 'string' }, buzz: { type: 'string' }, trace: { type: 'string' }, live: { type: 'string' }, profile: { type: 'string' }, classic: { type: 'boolean' }, high: { type: 'boolean' }, low: { type: 'boolean' }, dump: { type: 'string' }, controls: { type: 'boolean' },
     'settings-test': { type: 'string' }, // synthetic inputs from pt3-settings.py
     scroll: { type: 'boolean' }, rapid: { type: 'boolean' }, loop: { type: 'boolean' },
@@ -51,6 +54,11 @@ function address(name, size = 1, module) {
     const start = matches[0].start;
     // _map128ksetup relocates the CPU high window into physical bank 2.
     return start >= 0x8000 && map.fragments.some(f => f.name === '_map128ksetup') ? start + 0x8000 : start;
+}
+// A routine switching to the display bank must not page out its own code.
+for (const f of map.fragments) {
+    if (['pt_icon','pt_wave_icon','pt_recolor'].includes(f.name))
+        assert(f.end<=0x8000, f.name+' needs unbanked code');
 }
 const ticks = address('ticks', 2), index = address('song_index'), paused = address('paused');
 const high = address('high'), ready = address('ready'), loops = values.loop ? address('loops') : null;
@@ -109,6 +117,8 @@ let laneCalls = 0, pendingLanes = 0, laneBudget = 3, startsThisTick = 0;
 const stageAddr = values.visual && map.fragments.some(f => f.name === 'draw_stage') ? address('draw_stage') : 0;
 // pt_scope starts with PUSH; LDW(R8). Capture the actual table before
 // a subsequent tick can move a gate or switch to another wave slot.
+const tne = map.fragments.some(f => f.name === 'live');
+const liveBase = tne && values.visual ? address('live',16) : 0;
 const scopePC = map.fragments.find(f=>f.name==='pt_scope')?.start;
 const wideWave = map.fragments.some(f=>f.name==='env_gray');
 const taps = wideWave ? [0,10,17,27,36,46,53,63] : [0,7,14,20,28,34,42,49,55,63];
@@ -153,6 +163,10 @@ let decodeStart = 0;
 function scan(measure = false, partial = false) {
     let line = 0, low = ram[ticks];
     for (let cycle = 1; cycle <= frameCycles; cycle++) {
+        // A scope sample can be taken during menu settling and plotted
+        // after timing starts. Carry that pending sample into the first frame.
+        if (!measure && liveBase && cpu.pc === 0x307 && cpu.y * 256 + cpu.x === scopePC)
+            sampleScope();
         if (measure && cpu.pc === 0x307) {
             const pc = cpu.y * 256 + cpu.x;
             if (values.visual && pc===scopePC) sampleScope();
@@ -276,13 +290,27 @@ const mixGain = map.fragments.some(f=>f.name==='mix_gain') ? address('mix_gain',
 const choice = settings && map.fragments.some(f=>f.name==='choice') ? address('choice') : 0;
 const repeatExtra = map.fragments.some(f=>f.name==='repeat_extra') ? address('repeat_extra') : 0;
 const loopOne = repeatExtra ? address('loop_one') : 0;
+const sid = map.fragments.some(f=>f.name==='sid') ? address('sid',4) : 0;
+const sidLane = map.fragments.some(f=>f.name==='sid_lane') ? address('sid_lane') : 0;
+const sidShape = map.fragments.some(f=>f.name==='sid_shape') ? address('sid_shape') : 0;
+const toneWave = map.fragments.some(f=>f.name==='tone_wave') ? address('tone_wave',3) : 0;
+const nativeWaves = map.fragments.some(f=>f.name==='native_seen');
+const slot3Kind = nativeWaves && address('slot3_kind');
+const toneCache = toneWave && address('tone_cache',3);
+const optionRow = id => toneWave ? [4,5,6,7,8,9,3,10,0,1,2][id] : id;
+function selectRow(id) {
+    const row=optionRow(id);
+    for(let i=0;i<11 && ram[menuCursor]!==row;i++) tap(DOWN,menuCursor,'Setting '+id);
+    assert.equal(ram[menuCursor],row);
+}
+const sidGain = map.fragments.some(f=>f.name==='sid_gain') ? address('sid_gain') : 0;
 const instantSettings = mixGain && !choice;
 const localUpdates = map.fragments.some(f=>f.name==='patch_end');
 const initialGains = localUpdates ? [6,10] : [4,4];
 const editedGains = [initialGains[0]+1,initialGains[1]+2];
 function applyOption(row,target,field) {
-    for (let j=0; j<6 && ram[menuCursor] !== row; j++) tap(DOWN,menuCursor,'Next setting');
-    assert.equal(ram[menuCursor],row);
+    selectRow(row);
+    row=optionRow(row);
     if (instantSettings) {
         for (let i=0; i<5 && ram[field]!==target; i++) tap(A,field,'Next value');
         assert.equal(ram[field],target);
@@ -314,6 +342,26 @@ if (hasTables) {
     if (settings && scheme !== 'wt') menuToggle();
     assert.equal(schemes[ram[classic]], scheme);
 }
+if (toneWave) assert.deepEqual(Array.from(ram.slice(toneWave,toneWave+3)),[0,0,0]);
+if (sidShape) {
+    assert.equal(ram[sid],0,'Power-up must leave PWM off');
+    assert.equal(ram[sidShape],0,'Power-up must leave tone replacement off');
+}
+// Select without advancing the song for aligned A/B runs. The controls
+// test below uses real button presses and visits the seventh menu row.
+if (values.sid !== undefined) {
+    assert(sid && /^[ABC]$/.test(values.sid) && scheme === 'wt', 'Need a NextSID build, WT and A, B or C');
+    ram[sid] = ' ABC'.indexOf(values.sid);
+    if (sidLane) ram[sidLane] = ram[sid];
+    if (toneWave) ram[address("sid_voice")] = ram[sid];
+}
+if (values['sid-gain'] !== undefined) {
+    const level = Number(values['sid-gain']) / 25;
+    assert(sidGain && Number.isInteger(level) && level>=0 && level<=16);
+    ram[sidGain] = level;
+}
+const pulseWidths = new Set();
+let pulseTicks = 0;
 const octaveTarget = values.low ? 0 : values.high || !hasTables ? 1 : 2;
 function nextOctave() {
     if (!settings) return tap(A,high,'A');
@@ -338,17 +386,160 @@ const raster = () => rasters.findIndex(r => r.every((v, i) => ram[10 + i] === v)
 if (values.mode !== undefined) ram.set(rasters[values.mode], 10);
 const mode = raster();
 assert.notEqual(mode, -1, 'Unknown raster');
+const key = base => (ram[base + 2] & 127) + 128 * ram[base + 3]; // base = channel.wavA
 if (values['settings-test']) {
     // Run through the same ROM and button path as a normal listening test.
     const test = values['settings-test'];
     const turn = n => { while (n-- > 0) scan(); };
     turn(8);
-    if (test === 'gain') {
+    if (test === 'wave') {
+        const sq = key(0x1fa);
+        const other = Array.from(ram.slice(0x2fa,0x2fe));
+        const normal = Array.from({length:64},(_,i)=>ram[0x703+4*i]);
+        menuToggle();
+        selectRow(8);
+        function verifyWave(shape,pwm) {
+            turn(6);
+            assert.equal(ram[sidShape],shape);
+            assert.equal(ram[sid],pwm ? 1 : 0);
+            for (let f=0;f<24;f++) {
+                // A VSYNC can land between writing the phase and painting
+                // the edge. Sample after the packet commit instead.
+                const oldTick = ram[ticks];
+                for (let n=0; n<4*frameCycles && ram[ticks]===oldTick; n++) {
+                    cpu.tick();
+                    vga.tick();
+                }
+                assert.notEqual(ram[ticks],oldTick);
+                if (!shape && !pwm) {
+                    assert.equal(ram[0x1fb],2);
+                    assert.deepEqual(Array.from({length:64},(_,i)=>ram[0x703+4*i]),normal);
+                    continue;
+                }
+                const nativeTri = nativeWaves && !pwm && shape===2;
+                assert.equal(ram[0x1fb]&3,nativeTri ? 1 : 3);
+                assert.equal(key(0x1fa),sq);
+                assert.deepEqual(Array.from(ram.slice(0x2fa,0x2fe)),other);
+                const width = pwm ? Math.abs((ram[sid+3]>>2)-32) : 64;
+                if (nativeTri) {
+                    for (let x=0;x<64;x++) assert.equal(ram[0x701+4*x],x<32 ? 2*x : 127-2*x,'ROM triangle '+x);
+                    continue;
+                }
+                assert.equal(ram[sid+1],pwm ? width+1 : 0);
+                for (let x=0;x<64;x++) {
+                    const i = pwm ? 2*x : x;
+                    const y = shape===2 ? (i<32 ? 2*i : 127-2*i) : shape===1 ? i : 0;
+                    assert.equal(ram[0x703+4*x],x<width ? y : 63,'slot 3 at '+x);
+                }
+            }
+            scan(false,true);
+        }
+        function toggleWavePWM() {
+            selectRow(6);
+            tap(A,sid,'Toggle PWM');
+            selectRow(8);
+        }
+        verifyWave(0,false);
+        tap(RIGHT,sidShape,'Saw'); verifyWave(1,false);
+        toggleWavePWM(); verifyWave(1,true);
+        tap(A,sidShape,'Triangle'); verifyWave(2,true);
+        toggleWavePWM(); verifyWave(2,false);
+        tap(RIGHT,sidShape,'Restore square'); verifyWave(0,false);
+        toggleWavePWM(); verifyWave(0,true);
+        tap(LEFT,sidShape,'Reverse wrap'); verifyWave(2,true);
+        tap(RIGHT,sidShape,'PWM alone'); verifyWave(0,true);
+        toggleWavePWM(); verifyWave(0,false);
+        if (toneWave) {
+            const square=Array.from({length:64},(_,i)=>ram[0x702+4*i]);
+            applyOption(8,1,toneWave);
+            applyOption(9,2,toneWave+1);
+            applyOption(10,1,toneWave+2);
+            function three(pwm) {
+                turn(12);
+                const start=ram[ticks];
+                for(let n=0;n<5*frameCycles && ram[ticks]===start;n++) {
+                    cpu.tick(); vga.tick();
+                }
+                assert.notEqual(ram[ticks],start);
+                const widths = [0,1,2].map(i=>ram[0x1fb+256*i]&3);
+                // Check the samples as well as the selector. PWM owns 3,
+                // the other saw can move to 2 alongside TRI on 1.
+                if (pwm>=0) assert.equal(widths[pwm],3);
+                for(let lane=0;lane<3;lane++) {
+                    if (lane===pwm) continue;
+                    for(let i=0;i<64;i++) {
+                        const sample=lane===1 ? (i<32 ? 2*i : 127-2*i) : i;
+                        assert.equal(ram[0x700+widths[lane]+4*i],sample,'independent wave '+lane+' bin '+i);
+                    }
+                }
+                scan(false,true);
+            }
+            three(-1);
+            selectRow(6);
+            tap(A,sid,'Overlay A'); three(0);
+            tap(RIGHT,sidLane,'Overlay B'); three(1);
+            tap(RIGHT,sidLane,'Overlay C'); three(2);
+            tap(A,sid,'Remove PWM'); three(-1);
+            const before = [0x1fa,0x2fa,0x3fa].map(p=>[ram[p],ram[p+2],ram[p+3]]);
+            // A single static ramp serves three different oscillator keys.
+            for (const i of [1,2]) applyOption(8+i,1,toneWave+i);
+            turn(12);
+            assert.deepEqual([0x1fb,0x2fb,0x3fb].map(p=>ram[p]),[3,3,3]);
+            assert.equal(ram[sid+1],0,'Static saw must not run PWM');
+            assert.deepEqual([0x1fa,0x2fa,0x3fa].map(p=>[ram[p],ram[p+2],ram[p+3]]),before);
+            assert.deepEqual(Array.from({length:64},(_,i)=>ram[0x703+4*i]),Array.from({length:64},(_,i)=>i));
+            assert.deepEqual(Array.from({length:64},(_,i)=>ram[0x702+4*i]),square);
+            for (let i=0;i<3;i++) applyOption(8+i,0,toneWave+i);
+            turn(10);
+            assert.deepEqual(Array.from({length:64},(_,i)=>ram[0x702+4*i]),square);
+            assert.deepEqual([ram[0x1fb],ram[0x2fb],ram[0x3fb]],[2,2,2]);
+        }
+    } else if (test === 'overlay') {
+        const square=Array.from({length:64},(_,i)=>ram[0x702+4*i]);
+        const down=address('ay_down',64), edgeAddr=address('edge');
+        const wt=address('wt_mask');
+        menuToggle();
+        for (let lane=0;lane<3;lane++) applyOption(8+lane,lane===1 ? 2 : 1,toneWave+lane);
+        selectRow(6);
+        tap(A,sid,'Apply PWM on A');
+        const seen=new Set();
+        const start=tickWord();
+        for (let i=0;i<180;i++) {
+            const old=ram[ticks];
+            for(let n=0;n<6*frameCycles && ram[ticks]===old;n++) { cpu.tick(); vga.tick(); }
+            assert.notEqual(ram[ticks],old);
+            const section=Math.floor((tickWord()-1)/24)%3;
+            seen.add(section);
+            assert.equal(ram[0x1fb]&3,3);
+            if (section===1) {
+                assert.equal(ram[0x3fb],1);
+                assert.equal(ram[wt],3);
+                assert.equal(ram[0x2fb],2);
+                for (let k=0;k<64;k++) assert.equal(ram[0x702+4*k],k<32 ? 2*k : 127-2*k,'TRI alongside AY and PWM');
+                for(let k=0;k<64;k++) {
+                    const on=(3*(k-ram[edgeAddr]))&32;
+                    assert.equal(ram[0x701+4*k],on ? ram[down+k] : 0,'AY reclaimed WT');
+                }
+            } else if (section===2) {
+                assert.deepEqual(Array.from({length:64},(_,k)=>ram[0x702+4*k]),square,'Drum needs square RAM');
+                assert.equal(ram[0x2fb],2);
+                assert.equal(ram[0x3fb],1);
+                for(let k=0;k<64;k++) assert.equal(ram[0x701+4*k],k,'Saw alongside drum and PWM');
+            } else {
+                assert.equal(ram[0x2fb],1,'TRI slot at tick '+tickWord());
+                assert.equal(ram[0x3fb],2);
+                for(let k=0;k<64;k++) assert.equal(ram[0x702+4*k],k,'Second saw alongside TRI and PWM');
+                for(let k=0;k<64;k++) assert.equal(ram[0x701+4*k],k<32 ? k*2 : 127-2*k,'TRI reclaimed after AY');
+            }
+        }
+        assert.equal(seen.size,3);
+        assert.equal(tickWord()-start,180);
+    } else if (test === 'gain') {
         const levels = () => [0x1fa,0x2fa,0x3fa,0x4fa].map(p=>127-ram[p]);
         const initial = levels();
         assert.deepEqual(Array.from(ram.slice(mixGain,mixGain+2)),initialGains);
         menuToggle();
-        tap(DOWN,menuCursor,'Octave');
+        selectRow(1);
         for (let i=0; i<2; i++) {
             tap(DOWN,menuCursor,'Gain');
             for (let n=4; n<initialGains[i]; n++) tap(LEFT,mixGain+i,'Unity');
@@ -417,7 +608,7 @@ if (values['settings-test']) {
         boundary(0);
         loaded(1);
         menuToggle();
-        tap(DOWN,menuCursor,'Octave');
+        selectRow(1);
         tap(DOWN,menuCursor,'Noise');
         tap(RIGHT,mixGain,'Raise noise');
         tap(DOWN,menuCursor,'Hi-hat');
@@ -427,7 +618,7 @@ if (values['settings-test']) {
         boundary(1);
         loaded(0);
         assert.equal(ram[settings],1);
-        assert.equal(ram[menuCursor],4);
+        assert.equal(ram[menuCursor],optionRow(4));
         assert.deepEqual(Array.from(ram.slice(mixGain,mixGain+2)),[initialGains[0]+1,initialGains[1]-1]);
         applyOption(5,1,loopOne);
         menuToggle();
@@ -470,6 +661,121 @@ if (values.rapid) {
     assert.equal(tickWord(), 0);
     console.log('Rapid switches OK', steps.length * 12 + 2);
 }
+if (values['all-saw'] || values['all-tri']) {
+    assert(!(values['all-saw'] && values['all-tri']), 'Select one static wave');
+    assert(toneWave && sid && !ram[sid] && scheme==='wt', 'Use static waves with WT and PWM off');
+    const choice = values['all-tri'] ? 2 : 1;
+    menuToggle();
+    for (let i=0;i<3;i++) applyOption(8+i,choice,toneWave+i);
+    menuToggle();
+    for (let i=0;i<30;i++) scan();
+    assert.deepEqual(Array.from(ram.slice(toneWave,toneWave+3)),[choice,choice,choice]);
+}
+// Use real ROM inputs to install every preset. Restore from the same
+// VSYNC, including the bank controller and the in-flight instruction.
+// VGA pixel history is write-only here. No song state is synthesized.
+function runMatrix(begin, length) {
+    assert(Number.isInteger(begin) && begin >= 78 && Number.isInteger(length) && length > 0);
+    const live = address('live',16), pair = address('pair_dirty');
+    const snapshot = () => {
+        const regs = obj => Object.fromEntries(Object.entries(obj).filter(([,v])=>typeof v==='number'));
+        const memory=ram.slice(), c=regs(cpu), v=regs(vga);
+        return () => {ram.set(memory);Object.assign(cpu,c);Object.assign(vga,v);};
+    };
+    const wave=(kind,x)=>kind===0 ? (x<32 ? 0 : 63) : kind===1 ? x : x<32 ? 2*x : 127-2*x;
+    const result=[];
+    const until = n => waitFor(()=>tickWord()>=n,3*n+200,'matrix seek');
+    until(Math.max(0,begin-78));
+    menuToggle();
+    const root=snapshot();
+    const filter=values.cases?.split(',');
+    if (filter) for (const name of filter) assert.match(name,/^[012]{3}[0123]$/);
+    const noise=Array.from({length:64},(_,i)=>ram[0x700+4*i]);
+    const reference=[], carriers=[];
+    for (let combo=0;combo<27;combo++) {
+        const shapes=combo.toString(3).padStart(3,'0').split('').map(Number);
+        if (combo && filter && !filter.some(x=>x.startsWith(shapes.join('')))) continue;
+        root();
+        for(let i=0;i<3;i++) applyOption(8+i,shapes[i],toneWave+i);
+        selectRow(6);
+        const preset=snapshot();
+        for (let pwm=0;pwm<=3;pwm++) {
+            const name=shapes.join('')+pwm;
+            if (name!=="0000" && filter && !filter.includes(name)) continue;
+            preset();
+            if (pwm) {
+                while (ram[sidLane]!==pwm) tap(RIGHT,sidLane,'PWM select');
+                tap(A,sid,'Enable PWM');
+            }
+            menuToggle();
+            assert.equal(ram[sid],pwm);
+            assert.deepEqual([...ram.slice(toneWave,toneWave+3)],shapes);
+            assert(tickWord()<begin,'Set a later window start');
+            until(begin-1);
+            let low=ram[ticks], times=[], eligible=[0,0,0,0], bad=[0,0,0,0], first;
+            for (let n=0;times.length<=length;n++) {
+                cpu.tick();
+                if ((n&0xffff)===0) assert(n<cpu.hz*(length/15+2),'playback stalled');
+                if (low===ram[ticks]) continue;
+
+                assert.equal(ram[ticks],low=(low+1)&255);
+                const tick=times.length;
+                times.push(n);
+                assert.equal(raster(),mode);
+                const regs=ram.slice(live,live+16);
+                if (name==='0000') reference.push(regs);
+                else assert.deepEqual(regs,reference[tick],name+' tracker drift at '+(begin+tick));
+                const step=[0x1fc,0x2fc,0x3fc,0x4fc].map(a=>ram[a]+256*ram[a+1]);
+                step.push(ram[0x4fa]);
+                if (name==='0000') carriers.push(step);
+                else assert.deepEqual(step,carriers[tick],name+' pitch or OSC4 gain at '+(begin+tick));
+                if (ram[0x4fa]<127 && !(ram[0x4fb]&3)) {
+                    for(let x=0;x<64;x++) assert.equal(ram[0x700+4*x],noise[x],'Noise changed at '+(begin+tick));
+                }
+                for (let i=0;i<3;i++) {
+                    const a=0x1fa+i*256,slot=ram[a+1]&3,off=live+4+4*i;
+                    if (!step[i]) continue;
+                    assert.notEqual(ram[a],127,name+' muted tone '+i+' at '+(begin+tick));
+                    const pure=(ram[off+2]&148)===16 && ram[a+3]<54;
+                    if (!pure && slot!==2) continue;
+                    const pulse = pure && pwm===i+1 && !ram[pair];
+                    const kind = pure && !ram[pair] ? shapes[i] : 0;
+                    const type=pulse ? 3 : kind;
+                    eligible[type]++;
+                    const width=Math.abs((ram[sid+3]>>2)-32);
+                    for(let x=0;x<64;x++){
+                        const expected=pulse ? (x>=width ? 63 : kind ? wave(kind,x*2) : 0) : wave(kind,x);
+                        if (ram[0x700+4*x+slot]!==expected || (pulse && slot!==3)) {
+                            bad[type]++;
+                            first??=[begin+times.length-1,i,type,slot,x,expected,ram[0x700+4*x+slot]];
+                            break;
+                        }
+                    }
+                }
+            }
+            const ms=times.map(n=>n*1000/cpu.hz);
+            const gaps=ms.slice(1).map((t,i)=>t-ms[i]);
+            const round=n=>+n.toFixed(2);
+            const offsets=ms.map((t,i)=>t-ms[0]-20*i);
+            const entry={name,span:round(Math.max(...offsets)-Math.min(...offsets)),drift:round(ms.at(-1)-ms[0]-20*length),max:round(Math.max(...gaps)),eligible,bad,first};
+            result.push(entry);
+            console.log(JSON.stringify(entry));
+        }
+    }
+    assert.equal(result.length,filter ? new Set(['0000',...filter]).size : 108);
+    if (result.some(r=>r.first)) process.exitCode=1;
+    if (values['max-span']!==undefined) {
+        const bound=Number(values['max-span']);
+        assert(Number.isFinite(bound) && bound>0);
+        for (const r of result) assert(r.span<=bound,r.name+' timing span '+r.span+' ms exceeds '+bound);
+    }
+}
+if (values.matrix) {
+    assert(/^\d+,\d+$/.test(values.matrix),'--matrix FIRST_TICK,INTERVALS');
+    assert(toneWave && nativeWaves && !ram[sid] && scheme==='wt');
+    runMatrix(...values.matrix.split(',').map(Number));
+    process.exit(process.exitCode ?? 0);
+}
 const initialTicks = tickWord(), initialLoops = values.loop ? ram[loops] : 0;
 console.log('GT1', path, hash, { warmup, mode, song, high: ram[high], initialTicks, budget });
 
@@ -477,7 +783,6 @@ console.log('GT1', path, hash, { warmup, mode, song, high: ram[high], initialTic
 // list scrolling. The original player has no packed cache; it can still
 // serve as a reference for rates and audio hashes.
 const periodsBase = map.fragments.some(f => f.name === 'shown_period') && address('shown_period',6);
-const tne = map.fragments.some(f => f.name === 'live');
 const laneData = values.visual && map.fragments.some(f => f.name === 'lanes') ? address('lanes', tne ? 36 : 30) : 0;
 const meter = values.visual && new FrameMeter(0);
 const rawSeen = values.visual && map.fragments.some(f=>f.name==='raw_seen') ? address('raw_seen',2) : 0;
@@ -548,7 +853,43 @@ if (meter) {
 }
 const lastN = [0,0,0], lastP = [0,0,0];
 let dimN = 0, dimP = 0;
+const pwmFont = sidLane ? address('small_font',256) : 0;
+const pwmIcons = new Set();
+function checkPwmIcon() {
+    const shape = sidShape && ram[sidShape];
+    const lane = ram[sid] || (shape && (toneWave ? ram[address("sid_voice")] : ram[sidLane]));
+    const icon = shape && address('sid_icons',nativeWaves ? 120 : 180);
+    const cache = toneWave ? toneCache+lane-1 : sid+5;
+    if (!lane || ram[cache]===255) return;
+    const hw = 0x1fa+256*(lane-1);
+    const width = nativeWaves && !ram[sid]
+        ? ((ram[hw+1]&1) && ram[hw]!==127 && key(hw) && (ram[packetBase+6+4*(lane-1)]&148)===16 ? 33 : 0) : ram[sid+4];
+    const step = width ? Math.ceil((width-1)*5/32) : 5;
+    assert.equal(ram[cache],width ? step : 6,'PWM display cache');
+    const ink = width ? [0,3,15,12][lane] : 21;
+    const page = ram[0x100]+8+18*lane;
+    for (let y=0;y<5;y++) for (let x=13;x<=32;x++) {
+        if (sidLane && x<21) {
+            const col = x-13;
+            const bits = ram[pwmFont+4*('M:'.charCodeAt(col>>2)-32)+(col&3)];
+            assert.equal(ram[((page+y)<<8)+x],bits&(128>>y) ? 57 : 16,'PWM prefix '+lane);
+            continue;
+        }
+        const dx = sidLane ? x-22 : (x-14)%9;
+        if (shape) {
+            const lit = dx>=0 && dx<10 && (ram[icon+60*(shape-1)+10*step+dx]===y ||
+                (shape===1 && step>0 && dx===9));
+            assert.equal(ram[((page+y)<<8)+x],lit ? ink : 16,'Wave icon '+shape+' at '+x+','+y);
+            continue;
+        }
+        const lit = (sidLane ? x>=22 && x<=30 : x>13 && x<32) && ((y===4 && (dx<=1 || dx>=step+1)) ||
+            (step>0 && (dx===1 || dx===step+1 || (y===0 && dx>=1 && dx<=step+1))));
+        assert.equal(ram[((page+y)<<8)+x],lit ? ink : 16,'PWM icon '+lane+' at '+x+','+y);
+    }
+    if (width) pwmIcons.add(step);
+}
 function checkLanes() {
+    if (sidGain) checkPwmIcon();
     // Read physical video bank 1 after drawing, before the next commit.
     for (let i = 0; i < 3; i++) {
         if (tne) {
@@ -700,13 +1041,11 @@ function wavHeader(size) {
     return h;
 }
 
-const key = base => (ram[base + 2] & 127) + 128 * ram[base + 3]; // base = channel.wavA
 const noiseOn = () => ram[0x2c] && (ram[0x21] & 3) === 3 && key(0x4fa) &&
     (ram[0x4fb] & 3) === 0 && ram[0x4fa] < 127;
 let frames = 0, count = 0, noiseTicks = 0, noiseFrames = 0, audioFrames = 0;
 const fastNoise = map.fragments.some(f => f.name === 'n_last');
 const packetBase = values.live || map.fragments.some(f => f.name === 'pair_dirty') ? address('live',16) : 0;
-const liveBase = tne && values.visual ? address('live',16) : 0;
 let checkedTick = 0, sampledTick = 0, noiseSamples = 0, noiseMiss = 0, noiseFalse = 0, noiseShort = 0, noiseShortMiss = 0;
 const pulses = [0,0,0], seen = [false,false,false];
 function sampleNoise() {
@@ -813,7 +1152,7 @@ function checkWave() {
     if (e && e !== oldEdge) gateChanges++;
     oldEdge = e;
     for (let x=0; x<64; x++) {
-        const on = !m || ((x-e) & m);
+        const on = m>=6 && m<=10 ? ((m*x-e)&32) : m===3 ? (3*(x-e) & 32) : !m || ((x-e) & m);
         const target = on ? ram[offset+base+((x*ram[stride])&63)] : 0;
         assert.equal(ram[0x701+4*x], target, 'Incorrect gate at tick '+count+' bin '+x);
     }
@@ -826,6 +1165,36 @@ function recordTick(cycle) {
     tickCycles?.push(cycle);
     if (livePackets) livePackets.push(Buffer.from(ram.subarray(packetBase, packetBase+16)));
     if (trace) trace.push([0x1fa,0x2fa,0x3fa,0x4fa].map(b => Array.from(ram.slice(b,b+4))));
+    if (nativeWaves && ram[slot3Kind]===3) {
+        for (let x=0;x<64;x++) assert.equal(ram[0x703+4*x],x<32 ? 2*x : 127-2*x,'Spare triangle '+x);
+        for (let i=0;i<3;i++) if ((ram[0x1fb+256*i]&3)===3) {
+            assert.equal(ram[toneWave+i],2);
+            assert.equal(ram[packetBase+6+4*i]&148,16,'TRI over noise or envelope');
+        }
+    } else if (values['all-saw'] && (ram[sid+1]===65 || (nativeWaves && ram[slot3Kind]===1))) {
+        assert(!ram[pairDirty], 'Static saw over paired envelope');
+        for (let x=0;x<64;x++) assert.equal(ram[0x703+4*x],x,'Static ramp bin '+x);
+        for (let i=0;i<4;i++) {
+            if ((ram[0x1fb+256*i]&3)!==3) continue;
+            assert(i<3 && (ram[packetBase+6+4*i]&148)===16, 'Saw over noise or envelope');
+        }
+    } else if (sid && ram[sid+1]) {
+        const width = ram[sid+1]-1;
+        assert(width <= 32 && !ram[pairDirty], 'Invalid PWM ownership');
+        for (let x=0;x<64;x++)
+            assert.equal(ram[0x703+4*x], x<width ? 0 : 63, 'PWM edge '+x+' at tick '+count);
+        for (let i=0;i<4;i++) {
+            const base = 0x1fa+256*i, slot = ram[base+1];
+            if ((slot&3)!==3) continue;
+            assert(i<3 && i+1===ram[sid], 'PWM leaked to another oscillator');
+            assert.equal(ram[packetBase+6+4*i]&148,16,'PWM over noise or envelope');
+            const phase = ram[sid+3]>>2;
+            assert.equal(width,Math.abs(phase-32));
+            assert.equal(slot,phase<32 ? 127 : 3);
+            pulseWidths.add(width);
+            pulseTicks++;
+        }
+    }
     count++;
     let saw = false;
     for (let i = 0; i < 3; ++i) {
@@ -839,6 +1208,10 @@ function recordTick(cycle) {
             if (scheme === 'wx') assert.equal(ram[addr],72);
         }
         if (hasTables && k && (ram[addr+1] & 3) === 1) {
+            if (nativeWaves && ram[toneWave+i]===2 && (ram[packetBase+6+i*4]&148)===16) {
+                for(let x=0;x<64;x++) assert.equal(ram[0x701+4*x],x<32 ? 2*x : 127-2*x,'Static triangle '+x);
+                continue;
+            }
             tableTicks++;
             if (left) assert.equal(ram[left], 0, 'Selected unfinished wave');
             if (loadAddr) assert.equal(ram[loadAddr] | ram[loadAddr+1], 0, 'Selected uncommitted wave');
@@ -1003,6 +1376,8 @@ if (livePackets) writeFileSync(values.live, Buffer.concat(livePackets));
 if (trace) writeFileSync(values.trace, JSON.stringify(trace));
 if (values.summary) console.log(JSON.stringify({song, mode, scheme, high: ram[high], initialTicks, count, frames, audioFrames,
     cadence,
+    ...(sid && {pulseTicks, pulseWidths: pulseWidths.size}),
+    ...(sidGain && {pwmIcons: pwmIcons.size}),
     buzzTicks, tableTicks, gateTicks, gateChanges, gapMs, decodeMs, late, maxGapMs: maxGap * 1000 / cpu.hz,
     ...(stageAddr && {visual: {scopeChecks,waveStats,restartCount,nonzeroOrigin,rawMissed,rawLongest,rawMax,rawTicks,rawLate,rawFullFrames,dimN, dimP, gateHits, visibleHits, noiseSamples, noiseMiss, noiseFalse, noiseShort, noiseShortMiss, changes: meter.changes, stageCalls: stageCosts.map(a => a.length),
         visitGaps: visitGaps.map(g => ({count:g.length,...timings(g)})), renderGaps: renderGaps.map(g => ({count:g.length,...timings(g)})), stageMs: stageCosts.map(timings), paintLagMs: timings(paintLag)}}),
@@ -1042,6 +1417,8 @@ if (values.controls) {
         if (settings) {
             settle('playlist');
             beforeMenu = picture().subarray(88*160);
+            if (sidLane && map.tracks.length === 1)
+                assert(beforeMenu.subarray(8*160).every(c=>c===16),'Settings leaked into solo playlist');
             menuToggle();
             settle('settings');
             if (map.fragments.some(f=>f.name==='pt_text4')) {
@@ -1051,17 +1428,34 @@ if (values.controls) {
                                 'OCT   '+['1X','2X','AUTO'][ram[high]]];
                 if (mixGain) labels.push('NOISE GAIN  '+25*initialGains[0]+'%',
                                          'HIHAT GAIN  '+25*initialGains[1]+'%');
+                const pwmLane = sidLane ? ram[sidLane] : 1;
+                const pwmOn = sid && ram[sid];
+                if (toneWave) labels.splice(0,4,...[0,1,2].map(i=>
+                    'TONE'+(i+1)+' WAVE  '+['SQUARE','SAW','TRI'][ram[toneWave+i]]),
+                    'NEXTSID '+(pwmOn ? 'ON  ' : 'OFF ')+'<'+'ABC'[pwmLane-1]+'>');
                 for (const [row, label] of labels.entries()) {
-                    for (let x=0; x<64; x++) {
-                        const ch = label.padEnd(16).charCodeAt(x>>2);
+                    const chars = toneWave && row<3 ? 20 : 16;
+                    for (let x=0; x<4*chars; x++) {
+                        const ch = label.padEnd(chars).charCodeAt(x>>2);
                         const bits = ram[font+4*(ch-32)+(x&3)];
                         for (let y=0; y<5; y++) {
-                            const expected = (bits & (128>>y)) ? (x<(row < 2 ? 16 : 48) ? 57 : 63) : 16;
+                            const ink = toneWave && row===3 ? (x<32 ? 57 : x<48 ? (pwmOn ? 12 : 42) : [0,3,15,12][pwmLane]) :
+                                x<(!toneWave && row < 2 ? 16 : 48) ? 57 : 63;
+                            const expected = (bits & (128>>y)) ? ink : 16;
                             assert.equal(image[(89+row*8+y)*160+11+x], expected,
                                 'Menu glyph at row '+row+', x '+x+', y '+y);
                         }
                     }
                 }
+            }
+            // The rapid-edit and ownership tests start on an unmodified
+            // preset. Undo the measured preset through the actual menu.
+            if (values['all-saw'] || values['all-tri']) {
+                for (let i=0;i<3;i++) applyOption(8+i,0,toneWave+i);
+                menuToggle();
+                settle('wavePlaylist');
+                menuToggle();
+                settle('restoredSquare');
             }
             if (localUpdates && ram[cursor]===0) {
                 const stable = picture().subarray(88*160);
@@ -1084,9 +1478,9 @@ if (values.controls) {
                 // Force overlapping edits without waiting for the row to finish.
                 for (let n=0; n<240; n++) {
                     cpu.inReg = 255 ^ (n%4<2 ? [A,LEFT,RIGHT][Math.floor(n/4)%3] : 0);
-                    const old = ram[classic];
+                    const old = ram[toneWave || classic];
                     scan();
-                    if (ram[classic]!==old) changes++;
+                    if (ram[toneWave || classic]!==old) changes++;
                     assert.equal(ram[rebuild],0,'Choice restarted menu rebuild');
                     assert(ram[ready] && ram[settings] && ram[index]===track && !ram[paused]);
                     const current = picture().subarray(88*160);
@@ -1098,7 +1492,8 @@ if (values.controls) {
                 cpu.inReg=255;
                 scan(); scan(); scan();
                 assert(changes>20);
-                applyOption(0,original,classic);
+                if (toneWave) applyOption(8,0,toneWave);
+                else applyOption(0,original,classic);
                 settle('afterBurst');
                 assert(stable.equals(picture().subarray(88*160)),'Stale value after rapid edits');
             }
@@ -1137,15 +1532,161 @@ if (values.controls) {
                 settle('listAfterGain');
                 menuToggle();
                 settle('savedGains');
-                assert.equal(ram[cursor],3);
+                if (toneWave) {
+                    assert.equal(ram[cursor],0);
+                    selectRow(3); settle('gainPage');
+                }
+                assert.equal(ram[cursor],optionRow(3));
                 assert.deepEqual(Array.from(ram.slice(mixGain,mixGain+2)),editedGains);
                 assert(gainPage.equals(picture().subarray(88*160)), 'Gain display changed on re-entry');
                 applyOption(4,1,repeatExtra);
                 applyOption(5,1,loopOne);
                 settle('playmode');
+                // Changing the selector must restore the other
+                // two labels without copying into the keys.
+                function checkLabels(selected) {
+                    const image = picture(), font = address('small_font',256);
+                    for (let lane=1;lane<=3;lane++) {
+                        if (lane===selected) continue;
+                        for (let dx=0;dx<20;dx++) {
+                            // An eight-row redraw leaks INK into the first two key rows.
+                            // Only test key faces. INK is correct in the separators.
+                            if (dx%3!==2) for (let y=0;y<2;y++) assert.notEqual(
+                                image[(14+18*lane+y)*160+13+dx],16,'MODE: overwrote keyboard '+lane);
+                            const bits = ram[font+4*('MODE:'.charCodeAt(dx>>2)-32)+(dx&3)];
+                            for (let y=0;y<5;y++) assert.equal(
+                                image[(8+18*lane+y)*160+13+dx],
+                                bits & (128>>y) ? 57 : 16, 'Restored MODE: '+lane);
+                        }
+                    }
+                }
+                if (sid) {
+                    const initial = ram[sid], selected = sidLane && ram[sidLane];
+                    function setPwm(lane, target = lane || 1) {
+                        if (!sidLane) return applyOption(6,lane,sid);
+                        selectRow(6);
+                        assert.equal(ram[cursor],optionRow(6));
+                        for (let i=0; i<2 && ram[sidLane]!==target; i++)
+                            tap(RIGHT,sidLane,'Select PWM channel');
+                        if (!!ram[sid] !== !!lane) tap(A,sid,'Toggle PWM');
+                        assert.equal(ram[sidLane],target);
+                        assert.equal(ram[sid],lane);
+                    }
+                    setPwm(2);
+                    settle('nextsid');
+                    menuToggle(); settle('afterSid'); menuToggle(); settle('savedSid');
+                    assert.equal(ram[cursor],optionRow(6));
+                    assert.equal(ram[sid],2);
+                    tap(LEFT,sid,'PWM A'); assert.equal(ram[sid],1);
+                    tap(RIGHT,sid,'PWM B'); assert.equal(ram[sid],2);
+                    if (sidGain) {
+                        checkLabels(2);
+                        if (sidLane) {
+                            // Repeated toggles must update both the text and the lane.
+                            const startTick = tickWord();
+                            function checkSwitch(on, lane) {
+                                settle(on ? 'pwmOn' : 'pwmOff');
+                                assert.equal(ram[sidLane],lane);
+                                assert.equal(ram[sid],on ? lane : 0);
+                                checkLabels(ram[sid]);
+                                const image = picture();
+                                const text = 'NEXTSID '+(on?'ON  ':'OFF ')+'<'+' ABC'[lane]+'> ';
+                                for (let x=0; x<64; x++) {
+                                    const bits = ram[pwmFont+4*(text.charCodeAt(x>>2)-32)+(x&3)];
+                                    const ink = x<32 ? 57 : x<48 ? (on?12:42) : [0,3,15,12][lane];
+                                    for (let y=0; y<5; y++)
+                                        assert.equal(image[(113+y)*160+11+x],bits&(128>>y)?ink:16,'PWM menu '+x+','+y);
+                                }
+                            }
+                            for (let i=0; i<6; i++) {
+                                tap(A,sid,'Bypass PWM');
+                                checkSwitch(false,ram[sidLane]);
+                                const lane = ram[sidLane]%3+1;
+                                tap(RIGHT,sidLane,'Preselect while off');
+                                checkSwitch(false,lane);
+                                cpu.inReg = 255 ^ A;
+                                for (let f=0; f<8; f++) scan();
+                                cpu.inReg = 255;
+                                scan(); scan(); scan();
+                                checkSwitch(true,lane);
+                            }
+                            assert(tickWord()>startTick,'PWM edit restarted or stalled playback');
+                        }
+                        const gain = ram[sidGain];
+                        selectRow(7);
+                        assert.equal(ram[cursor],optionRow(7));
+                        settle('sidGain');
+                        const before = picture().subarray(88*160);
+                        tap(gain ? LEFT : RIGHT,sidGain,'Change SID gain');
+                        settle('lowerSid');
+                        assert.equal(ram[sidGain],gain ? gain-1 : 1);
+                        const after = picture().subarray(88*160);
+                        assert(!before.equals(after));
+                        for (let p=0;p<before.length;p++) {
+                            if (before[p]!==after[p]) assert(p%160>=59 && p%160<75 &&
+                                Math.floor(p/160)>=25 && Math.floor(p/160)<30,'SID gain repainted other pixels');
+                        }
+                        tap(gain ? A : LEFT,sidGain,'Restore SID gain');
+                        menuToggle(); settle('sidReturn'); menuToggle(); settle('sidSaved');
+                        if (toneWave) {
+                            assert.equal(ram[cursor],0);
+                            selectRow(7); settle('sidGainPage');
+                        }
+                        assert.equal(ram[sidGain],gain);
+                        assert.equal(ram[cursor],optionRow(7));
+                        assert(before.equals(picture().subarray(88*160)));
+                        selectRow(6);
+                        setPwm(0);
+                        settle('sidOff');
+                        checkLabels(0);
+                    }
+                    setPwm(initial,selected);
+                    if (sidGain) selectRow(7);
+                }
+                if (sidShape) {
+                    selectRow(8);
+                    for (const [button,shape] of [[RIGHT,1],[A,2],[A,0],[LEFT,2],[LEFT,1],[LEFT,0]]) {
+                        tap(button,sidShape,'Wave selection');
+                        settle('wave'+shape);
+                        assert.equal(ram[sidShape],shape);
+                        checkLabels(shape || ram[sid] ? ram[sidLane] : 0);
+                        // VSYNC may occur between packet commit and drawing.
+                        // Check the completed icon upon entering the next wait.
+                        for (let n=0; n<5*frameCycles; n++) {
+                            if (cpu.pc===0x307 && cpu.y*256+cpu.x===waitEntry) break;
+                            cpu.tick(); vga.tick();
+                        }
+                        assert.equal(cpu.y*256+cpu.x,waitEntry);
+                        checkPwmIcon();
+                        scan(false,true);
+                        const image=picture(), text=(toneWave ? ['SQUARE  ','SAW     ','TRI     '] : ['OFF ','SAW ','TRI '])[shape];
+                        if (toneWave) for (const y of [89,97,105]) for (let row=0;row<5;row++)
+                            assert(image.subarray((y+row)*160+75,(y+row)*160+83).every(c=>c===16),
+                                'SQUARE suffix leaked into a shorter setting');
+                        for (let x=0;x<4*text.length;x++) {
+                            const bits=ram[pwmFont+4*(text.charCodeAt(x>>2)-32)+(x&3)];
+                            for (let y=0;y<5;y++)
+                                assert.equal(image[(113+y)*160+59+x],bits&(128>>y)?63:16,'Wave setting');
+                        }
+                    }
+                }
+                if (toneWave) selectRow(7);
                 tap(DOWN,cursor,'Wrap settings');
                 assert.equal(ram[cursor],0);
                 tap(UP,cursor,'Wrap backwards');
+                if (sidShape && !toneWave) {
+                    assert.equal(ram[cursor],8);
+                    tap(UP,cursor,'SID gain');
+                }
+                if (sidGain) {
+                    assert.equal(ram[cursor],optionRow(7));
+                    if (!toneWave) tap(UP,cursor,'PWM channel');
+                }
+                if (toneWave) tap(UP,cursor,'Play mode');
+                else if (sid) {
+                    assert.equal(ram[cursor],optionRow(6));
+                    tap(UP,cursor,'Play mode');
+                }
                 tap(RIGHT,loopOne,'Restore order');
                 tap(UP,cursor,'Repeat count');
                 tap(LEFT,repeatExtra,'Restore single pass');

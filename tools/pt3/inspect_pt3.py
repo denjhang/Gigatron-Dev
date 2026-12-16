@@ -227,7 +227,7 @@ def _stream(data, start, end, samples, ornaments, archive=False):
 def validate(data: bytes, *, archive=False) -> Song:
     """Return parsed, bounded PT3 data or raise ValueError for unsupported input."""
     _check(203 <= len(data) <= 0xc000, 'invalid PT3 size')
-    if data.startswith(b'Vortex Tracker II 1.0 module:'):
+    if data.startswith((b'Vortex Tracker II 1.0 module:', b'Vortex Tracker II 1.0a module:')):
         version = 6
     else:
         _check(data.startswith(b'ProTracker 3.') and data[13] in (b'12345678' if archive else b'567'), 'unsupported PT3 version')

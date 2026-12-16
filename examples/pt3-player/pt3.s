@@ -198,6 +198,55 @@ def scope():
         label('.pure')
         MOVQW(0,R22)
         label('.single')
+        # For a high square far above a slow triangle, neither the
+        # half-cycle lock nor any of the faster-ratio windows can hit.
+        # A free triangle follows the current divider directly.
+        LDW(R22);SUBI(144);_BGE('.ratio_cache')
+        LDWI('high');PEEK();_BEQ('.ratio_cache')
+        LDW(R10);SUBI(22);_BLT('.ratio_cache')
+        LDWI('shape');PEEK();STW(R9);XORI(14);_BEQ('.free_wave')
+        LD(R9);XORI(12);_BNE('.ratio_cache')
+        # Above 8.5 tone cycles per envelope the fast gate search
+        # cannot succeed, except at the exact 16:1 lock.
+        LDW(R22);SUBI(29);_BLT('.free_wave')
+        LDW(R22);SUBW(R10);_BEQ('.ratio_cache')
+        LDW(R22);LSLW(4);ADDW(R22);STW(R11)
+        LDW(R10);LSLW(5);SUBW(R11);_BLE('.ratio_cache')
+        label('.free_wave')
+        LDWI('retrigger');PEEK();_BEQ('.no_r13')
+        LDWI('retrigger');POKEQ(0)
+        LDWI(v('voices')+34);PEEK();_BNE('.restart_a')
+        LDWI(v('voices')+72);PEEK();_BNE('.restart_b')
+        LDWI('restart_lane');POKEQ(3);_BRA('.reset_phase')
+        label('.restart_b');LDWI('restart_lane');POKEQ(2);_BRA('.reset_phase')
+        label('.restart_a');LDWI('restart_lane');POKEQ(1)
+        label('.reset_phase');LDWI('fraction');DOKEQ(0)
+        label('.no_r13')
+        LD(R9);XORI(14);_BEQ('.free_tri')
+        if not small_keys:
+            LDWI('sid');PEEK();_BNE('.wt_ramp')
+            LDWI('sid_shape');PEEK();_BEQ('.raw_ramp')
+            label('.wt_ramp')
+            LDWI('loaded');PEEK();XORI(34);_BEQ('.free_ready')
+            LDWI('loaded');POKEQ(34);MOVIW('ay_saw',R11);_BRA('.load_free')
+        label('.raw_ramp')
+        MOVIW(0x0340,R11);_BRA('.free_word')
+        label('.free_tri')
+        LDWI('loaded');PEEK();XORI(50);_BEQ('.free_ready')
+        LDWI('loaded');POKEQ(50);MOVIW('ay_triangle',R11)
+        label('.load_free')
+        LDWI('edge');POKEQ(0);LDWI('fraction');DOKEQ(0)
+        LDWI('wt_mask');POKEQ(0);LDWI('wt_stride');POKEQ(1)
+        LDWI('wt_curve');DOKEA(R11);LDWI('gate_load');DOKEA(R11)
+        label('.free_ready');MOVIW(0x0140,R11)
+        label('.free_word')
+        LDWI('buzz_word');DOKEA(R11);LDWI('cached_word');DOKEA(R11)
+        LDWI('anchor');DOKEQ(0);LDWI('drift');DOKEQ(0)
+        LDWI('last_t');DOKEA(R22);LDWI('last_p');DOKEA(R10)
+        LDWI('slow_live');POKEQ(0)
+        LDW(R10);LSLW();LDXW(vAC,'buzz_keys');STW(R11)
+        LDWI('cached_key');DOKEA(R11);LDW(R11);_BRA('.done')
+        label('.ratio_cache')
         LDWI('retrigger');PEEK();_BNE('.retune')
         # Do not hit the invalidated cache when the raw divider is zero.
         LDWI('last_p');DEEK();_BEQ('.retune');STW(R11)
@@ -212,13 +261,18 @@ def scope():
         LDWI('wt_mask');PEEK();_BNE('.retune')
         LDWI('buzz_period');DEEK();STW(R14);SUBI(2);_BEQ('.min_tri')
         LDW(R14);LSLW(4);STW(R13)
-        # The high square can slide far above a free triangle.
-        # Below the two-gate window no other lock is possible.
-        LDW(R13);_SHRIU(1);SUBW(R22);SUBI(24);_BGT('.free_key')
+        # A sliding square may enter the triple gate from a free triangle.
+        LDW(R13);_SHRIU(1);SUBW(R22);SUBI(24);_BGT('.third_check')
         LDW(R22);SUBW(R13);SUBI(24);_BLE('.retune')
         ADDI(48);STW(R15);SUBW(R13);_BGE('.retune')
         LDW(R13);_SHRIU(1);STW(R13);LDW(R15);SUBW(R13)
         _BLT('.free_key');SUBI(48);_BLE('.retune');_BRA('.free_key')
+        label('.third_check')
+        LDW(R22);ADDWI(-256);_BLT('.near_three')
+        LDW(R22);LSLW();ADDW(R22);SUBW(R13);_BLE('.retune')
+        label('.near_three')
+        LDW(R22);LSLW();ADDW(R22);SUBW(R13);ADDI(88);_BLT('.free_key')
+        SUBI(176);_BLE('.retune');_BRA('.free_key')
         label('.min_tri')
         # Below 64 no ratio search runs. Up to 143 the slope is
         # saturated at 255. A detune of >=2 always exceeds 128,
@@ -249,6 +303,7 @@ def scope():
         label('.slide_ready')
         LDWI('drift');DOKEA(R14);LDWI('last_t');DOKEA(R11)
         label('.tone_hit')
+        LDWI('loaded');PEEK();XORI(220);_BEQ('.retune')
         LDWI('slow_live');POKEQ(0)
         LDWI('cached_word');DEEKA(R11);LDWI('buzz_word');DOKEA(R11)
         LDWI('drift');DEEK();_BEQ('.cached')
@@ -528,13 +583,16 @@ def scope():
         label('.gate')
         # Mirror T=16, N=128, E=4 and the unmasked AY level. Ordinary
         # tones without noise can use R19 directly as their output word.
-        LD(R19);LSLW(2);ST(R20);LD(R16);ST(R20+1);ST(R19+1)
+        LD(R16);ST(R19+1)
+        MOVW(R19,R20);LD(R19);LSLW(2);ST(R20)
         LD(R17+1);XORI(144);ANDI(144);ADDW(R20);STXW(R8,36)
-        # Buzz flags: 1 with tone gate open, 2 closed, 0 ordinary pulse.
-        # Reuse T/N/E from the display snapshot. Only fixed T+N is 0x90.
-        ANDI(255);XORI(144);_BEQ('.half_noise')
-        ANDI(16);_BEQ('.emit_gain')
-        MOVQB(0,R16);LD(R19);LSLW();ST(R19);_BRA('.snare_plain')
+        # Tone-only, with or without envelope: neither volume nor the
+        # buzz flag needs changing. Noise with envelope stays full-scale.
+        ANDI(144);XORI(16);_BEQ('.emit_gain')
+        XORI(128);_BNE('.no_tone')
+        LD(R19);_BEQ('.half_noise');_BRA('.emit_gain')
+        label('.no_tone')
+        LD(R19);LSLW();STW(R19);_BRA('.emit_gain')
         label('.half_noise')
         # Above ~1 kHz the separate GT noise masks the square, especially
         # near the pitch ceiling. Keep 3/4 of its level instead of 1/2.
@@ -602,29 +660,83 @@ def scope():
         XORI(4);MULW(R20);ADDI(2);_SHRIU(2);STW(R20)
         SUBI(63);_BLE('.voices');MOVQW(63,R20)
         label('.voices')
+        if not small_keys:
+            # R23 accumulates actual wave requests, including drum squares.
+            # R22 is zero when AY owns both wave slots.
+            MOVQW(8,R23);MOVQW(0,R22)
+            LDWI('native_mode');PEEK();_BEQ('.keys_ready');ST(R23+1)
+            LDWI('classic');PEEK();_BNE('.dry_output')
+            LDWI('pair_dirty');PEEK();_BNE('.dry_output')
+            # One-shot envelopes can still require the original AY ramp.
+            LDW(R8);_BEQ('.tone_ready')
+            LDWI('shape');PEEK();SUBI(8);_BLT('.dry_output')
+            label('.tone_ready');LD(R23+1);ST(R22+1);MOVQW(0,R23)
+            LDWI('sid_gain');PEEKA(R22)
+            LD(R22+1);XORI(1);_BNE('.keys_ready')
+            LDWI('slot3_kind');PEEK();XORI(3);_BNE('.keys_ready')
+            MOVQB(129,R22+1)
+            _BRA('.keys_ready')
+            label('.dry_output');MOVQB(0,R23+1)
+            label('.keys_ready')
         LDWI('noise_period');PEEKA(R18);LDWI('shape');PEEKA(R18+1)
         LDWI(v('preview')+2);DOKEA(R18);ADDI(2);STW(R18)
         MOVIW('voices',R9);MOVIW('packet',R10);MOVQW(3,R11);MOVQW(0,R12)
         MOVQW(0,R21)
-        label('.channel')
+        tryhop(144);label('.channel')
         LDXW(R9,32);STW(R15);DOKE(R18)
         LDXW(R9,34);STW(R13)
         LD(R13);_BNE('.enveloped')
-        LDXW(R9,36);STXW(R18,2);ADDSV(4,R18)
+        LDXW(R9,36)
+        if not small_keys: ST(R19)
+        STXW(R18,2);ADDSV(4,R18)
         label('.square_gain')
         # Compensate the 3.82 kHz clamp for both kinds of square.
         # Use the original period, not the clamped key. Round upward so
         # quiet slides survive. Noise and the AY display level stay intact.
         LDW(R15);SUBI(40);_BLT('.high_square')
         label('.pulse')
-        LD(R13+1);STW(R14);LDWI(0x027f);SUBW(R14);DOKE(R10)
-        LDW(R14);_BEQ('.key')
+        if not small_keys:
+            # Ordinary tones go straight into the final packet. P=67
+            # gives keyH=54; P=68 gives 53. Preserve hi-hats and T+N.
+            LD(R22+1);_BNE('.mixed_pulse')
+            label('.pwm_pulse')
+        # Gain is 0..63. XOR with the seven-bit mask computes
+        # wavA = 127 - gain. Slot 2 is the square carrier.
+        LD(R13+1);XORI(127);ADDWI(512);DOKE(R10)
+        LD(R13+1);_BEQ('.key')
         label('.divisor')
         LD(R15+1);SUBI(1 if small_keys else 2);_BGE('.long_key')
         LDW(R15);LSLW();LDXW(vAC,'tone_keys')
         label('.key')
         STXW(R10,2);ADDSV(4,R10);ADDSV(38,R9)
-        DEC(R11);LD(R11);_BNE('.channel');_BRA('.fourth')
+        DBNE(R11,'.channel');_BRA('.fourth')
+        if not small_keys:
+            tryhop(169);label('.mixed_pulse')
+            LDW(R15);SUBI(68);BLT('.normal_pulse')
+            LD(R19);XORI(16);BNE('.normal_pulse')
+            LD(R13+1);BEQ('.normal_pulse')
+            LD(R11);LSLW();LDXW(vAC,v('native_keys')-2);BEQ('.normal_pulse');STW(R14)
+            LD(R14);XORI(4);BNE('.apply_shape')
+            LD(R23);ORI(4);ST(R23);_BRA('.pwm_pulse')
+            label('.apply_shape')
+            LD(R22);XORI(6);BNE('.custom_gain')
+            LD(R13+1);XORI(127);ADDWI(v('sid_150')-64);PEEK();BRA('.mapped')
+            label('.custom_gain')
+            LD(R22);STW(R16);LD(R13+1);MULW(R16);ADDI(2);_SHRIU(2);SUBI(63);BLE('.cap');LDI(0)
+            label('.cap');ADDI(63);XORI(127)
+            label('.mapped');ST(R16);XORI(127);BEQ('.pwm_pulse_zero')
+            LDW(R14);ORW(R23);STW(R23)
+            # Logical selectors until pt_direct assigns physical slots.
+            LDSB(R22+1);BGE('.logical')
+            LDI(3);BRA('.store_slot')
+            label('.logical');LD(R14);LSLW();SUBI(1)
+            label('.store_slot');ST(R16+1)
+            LDW(R16);DOKE(R10);_BRA('.divisor')
+            label('.pwm_pulse_zero');LDWI(0x027f);DOKE(R10);_BRA('.divisor')
+            label('.normal_pulse')
+            LD(R13+1);_BEQ('.pwm_pulse')
+            LD(R23);ORI(8);ST(R23)
+            _BRA('.pwm_pulse')
         label('.high_square')
         LD(R13+1);_BEQ('.pulse');STW(R14)
         LDW(R15);LSLW();ADDW(R15);ADDI(8);MULW(R14);ADDI(127);_SHRIU(7);ST(R13+1)
@@ -668,7 +780,20 @@ def scope():
         LDW(R12);_BNE('.used')
         # A single short square may sweep far above the 3..8 gated
         # table range. Keep that square audible alongside a free ramp.
-        LD(R15+1);_BNE('.normal_first')
+        LD(R15+1);_BEQ('.short_sweep')
+        # When a triangle glides away from 3:1, retain both pitches
+        # until 5:1. Only borrow a silent fourth voice for a free WT.
+        LDWI('wt_mask');PEEK();_BNE('.normal_first')
+        LD(R13);XORI(1);_BNE('.normal_first')
+        LDW(R20);_BNE('.normal_first')
+        LDWI('classic');PEEK();_BNE('.normal_first')
+        LDWI('shape');PEEK();ANDI(11);XORI(10);_BNE('.normal_first')
+        LDW(R15);ADDWI(-1024);_BGE('.normal_first')
+        LDW(R15);LSLW();ADDW(R15);STW(R16)
+        LDWI('buzz_period');DEEK();LSLW(4);SUBW(R16);_BLT('.normal_first')
+        SUBW(R15);SUBW(R15);_BGT('.normal_first')
+        _BRA('.single_user')
+        label('.short_sweep')
         LD(R13);XORI(1);_BNE('.normal_first')
         LD(R15);SUBI(14);_BLT('.normal_first')
         LDWI('classic');PEEK();_BNE('.normal_first')
@@ -678,6 +803,7 @@ def scope():
         LDWI('buzz_word');PEEK();XORI(64);_BNE('.normal_first')
         LDW(R15);LSLW(4);ADDW(R15);STW(R16)
         LDWI('buzz_period');DEEK();LSLW(5);SUBW(R16);_BLE('.normal_first')
+        label('.single_user')
         # Another envelope user can carry the ramp. Do not duplicate
         # it on channel four or interfere with the common reset.
         LD(R11);SUBI(1);_BEQ('.solo_sweep')
@@ -769,13 +895,39 @@ def scope():
         LDW(R20);SUBI(64);_BLT('.noise_packet')
         LDWI('buzz_word');DEEK();ADDI(26);DOKE(R10);LDW(R20);_BRA('.silent')
         label('.noise_packet')
-        LD('frameCount');LSLW(2);ST(R14+1)
+        # Only the low six bits of frameCount - epoch reach wavX.
+        # First decode can cross VSYNC. Pin the first permutation, then
+        # let frameCount advance it normally, including across wrap.
+        LDWI('noise_epoch');DEEKA(R14);LD(R14+1);_BEQ('.noise_clock')
+        LD('frameCount');SUBI(17);ANDI(255);STW(R14);LDWI('noise_epoch');DOKEA(R14)
+        LDI(17);_BRA('.noise_index')
+        label('.noise_clock');LD('frameCount');SUBW(R14)
+        label('.noise_index');LSLW(2);ST(R14+1)
         LDI(127);SUBW(R20);ST(R14);LDW(R14);DOKE(R10)
         LDW(R20);_BEQ('.silent')
         LDWI('noise_period');DEEK();LSLW();LDXW(vAC,'noise_keys')
         label('.silent')
         STXW(R10,2)
         LDWI('mirror_lanes');DOKEA(R21)
+        if not small_keys:
+            LD(R22+1);_BEQ('.no_shapes')
+            LDWI('native_flags');DOKEA(R23)
+            LDWI('extra_kind');DEEK();_BNE('.allocate')
+            # No slot changes for the steady SAW, or PWM alone.
+            LDSB(R22+1);_BLT('.assigned')
+            label('.check_saw')
+            LD(R23);ANDI(3);_BEQ('.assigned');XORI(2);_BNE('.allocate')
+            LD(R23);ANDI(4);_BNE('.allocate')
+            LDWI('slot3_kind');PEEK();XORI(1);_BEQ('.assigned');_BRA('.allocate')
+            label('.no_shapes')
+            LDWI('extra_kind');DEEK();_BNE('.dry_alloc')
+            LDWI('native_flags');DEEK();_BEQ('.no_icons')
+            label('.dry_alloc');LDWI('native_flags');DOKEQ(0);_BRA('.allocate')
+            label('.no_icons');LDW(R8);_BEQ('.assigned')
+            LDWI('slot3_kind');PEEK();_BEQ('.assigned')
+            LDWI(v('buzz_word')+1);PEEK();ANDI(3);XORI(3);_BNE('.assigned')
+            label('.allocate');CALLI('pt_direct')
+            label('.assigned')
         # Fill a free slot before waiting for the deadline.
         LDWI('pair_dirty');PEEK();_BEQ('.load')
         LDWI('pair_lanes');DEEK();_BNE('.load')
@@ -786,11 +938,26 @@ def scope():
         CALLI('pt_copywave')
         label('.load')
         LDWI('gate_load');DEEKA(R10);LDW(R10);_BEQ('.out')
+        if not small_keys:
+            LDWI('rom_tri');POKEQ(0)
         # A companion triangle on oscillator four may still read slot 1.
         for lane in range(4):
             LDWI(0x1fb + 256*lane);PEEK();ANDI(3);XORI(1);_BEQ('.out')
         CALLI('pt_burst')
         label('.out');tryhop(2);POP();RET()
+
+    def unpack():
+        # R8 = PSG payload, R9 = mask, R10 = retained AY registers.
+        # No word reads across page ends. The linker drops this routine
+        # from tracker-only builds. R13 writes are handled by the caller.
+        nohop();label('pt_unpack')
+        for i in range(14):
+            tag = '.skip_reg'+str(i)
+            LD(R9+i//8);ANDI(1<<(i&7));BEQ(tag)
+            PEEKV(R8);POKE(R10);INCV(R8)
+            label(tag)
+            if i < 13: INCV(R10)
+        LDW(R8);RET()
 
     def wait_tick():
         # R8 = deadline frame mod 256, R9 = twice the line within that frame.
@@ -868,6 +1035,9 @@ def scope():
         LDWI('wt_curve');DEEKA(R11);LDWI('wt_stride');PEEK();STW(R12)
         # A 50% gate opens consecutive bins. Keep the sample index
         # and table pointer in registers; XOR bit 7 for the opposite edge.
+        LD(R10);XORI(3);BNE('.ordinary_gate')
+        PUSH();CALLI('pt_third');POP();RET()
+        label('.ordinary_gate')
         LD(R10);XORI(32);BNE('.move')
         LDW(R8);SUBI(128);BLT('.move')
         PUSH();CALLI('pt_run');POP();RET()
@@ -902,6 +1072,26 @@ def scope():
         LDWI('edge');POKEA(R9)
         label('.remainder')
         LDW(R8);RET()
+
+    def third():
+        # Gate bit = (3*(bin-edge)) & 32. Since 3*43 = 1 mod 64,
+        # each phase step moves one opening by 43 and closes its opposite.
+        # Reverse travel swaps those roles. Only two samples change per step.
+        nohop();label('pt_third')
+        MOVQW(43,R12);MOVQW(0,R14);LDW(R8);BGE('.go')
+        LDI(0);SUBW(R8);STW(R8)
+        MOVQW(21,R12);MOVQW(11,R14)
+        LDW(R9);SUBI(11);ANDI(63);STW(R9)
+        label('.go')
+        LDW(R9);LSLW(2);ADDWI(0x701);STW(R15)
+        LDW(R9);ADDW(R11);PEEK();POKE(R15)
+        LD(R15);XORI(128);ST(R15);LDI(0);POKE(R15)
+        LDW(R9);ADDW(R12);ANDI(63);STW(R9)
+        LDW(R8);SUBI(64);STW(R8);SUBI(64);BGE('.go')
+        LDW(R9);ADDW(R14);ANDI(63);STW(R9)
+        LDWI('edge');POKEA(R9)
+        LDW(R14);BEQ('.forward');LDI(0);SUBW(R8);RET()
+        label('.forward');LDW(R8);RET()
 
     def run():
         nohop();label('pt_run')
@@ -971,19 +1161,56 @@ def scope():
         DBNE(R12,'.repeat')
         LDWI('gate_load');DOKEI(0);RET()
 
+    def sweep():
+        # Anchor m square gates to the actual WT oscillator. Read OSC high
+        # before the burst, so changing m need not restart the carrier.
+        nohop();label('pt_sweep')
+        LDWI('wt_mask');PEEK();STW(R12)
+        LDWI('sweep_lane');PEEK();ST(R13+1);MOVQB(255,R13)
+        PEEKV(R13);MULW(R12);_SHRIU(2);STW(R14)
+        LDWI('sweep_phase');PEEK();STW(R15)
+        LDW(R14);SUBW(R15);ANDI(63);STW(R14)
+        LDWI('edge');POKEA(R14)
+        # The two envelope halves match. Even gate counts duplicate
+        # a sample, odd counts send it to just one of the two halves.
+        MOVIW(0x781,R13);MOVQB(32,R15)
+        LDW(R14);SUBI(1);ADDW(R12);LSLW(10);STW(R14)
+        LDW(R12);LSLW(10);STW(R16)
+        LD(R12);ANDI(1);BNE('.odd')
+        for odd in (0,1):
+            label('.odd' if odd else '.even')
+            LDW(R14);SUBW(R16);STW(R14);BLT('.mute%d'%odd)
+            PEEKV(R10);POKE(R11)
+            if odd: LDI(0)
+            BRA('.second%d'%odd)
+            label('.mute%d'%odd);LDI(0);POKE(R11)
+            if odd: PEEKV(R10)
+            label('.second%d'%odd);POKE(R13)
+            ADDSV(2,R10);ADDSV(4,R11);ADDSV(4,R13)
+            DBNE(R15,'.odd' if odd else '.even')
+            if not odd: BRA('.end_sweep')
+        label('.end_sweep')
+        LDWI('gate_load');DOKEI(0);RET()
+
     def burst():
         nohop();label('pt_burst')
         MOVIW(0x701,R11)
         LDWI('pair_lanes');DEEK();BEQ('.pair_one')
         PUSH();CALLI('pt_duofill');POP();RET()
         label('.pair_one')
-        LDWI('wt_mask');PEEK();_BEQ('.packed_gate');SUBI(16);BEQ('.two')
+        LDWI('wt_mask');PEEK();SUBI(4);_BLT('.packed_gate');SUBI(12);BEQ('.two')
+        BGE('.standard_gate')
+        PUSH();CALLI('pt_sweep');POP();RET()
+        label('.standard_gate')
         LDWI('wt_stride');PEEK();SUBI(4);BNE('.other_stride')
         PUSH();CALLI('pt_bass4');POP();RET()
         label('.other_stride')
+        ADDI(2);BNE('.not_octave')
+        PUSH();CALLI('pt_bass2');POP();RET()
+        label('.not_octave')
         # One gate. Close bins 0..31 and start the two open quadrants
         # at phases 32*stride and 48*stride.
-        ADDI(4);STW(R13);LSLW(4);ANDI(63);STW(R17)
+        ADDI(2);STW(R13);LSLW(4);ANDI(63);STW(R17)
         LSLW();ANDI(63);STW(R14)
         MOVIW(0x741,R18);MOVIW(0x781,R15);BRA('.fill_gate')
         label('.two')
@@ -1002,16 +1229,276 @@ def scope():
         LDWI('gate_load');DOKEI(0);RET()
         label('.packed_gate')
         LDWI('gate_load');DOKEI(0)
-        label('pt_copywave')
-        MOVQB(16,R12)
+        PUSH();CALLI('pt_copywave');POP();RET()
+
+    def copywave():
+        # T3 advances across page boundaries. POKEA leaves vAC pointing
+        # at the destination. Never write through an adjacent wave slot.
+        nohop();label('pt_copywave')
+        MOVW(R10,T3);MOVQB(8,R10)
         label('.burst')
-        for i in range(4):
-            PEEKV(R10);POKE(R11);INCV(R10);ADDSV(4,R11)
-        DBNE(R12,'.burst')
-        RET()
+        MOVQW(R12,T2);COPYN(8);LDW(R11)
+        for i in range(8):
+            POKEA(R12+i);ADDI(4)
+        STW(R11);DBNE(R10,'.burst');RET()
+
+    def bass2():
+        # Closed first half and every second sample of a single cycle.
+        nohop();label('pt_bass2')
+        MOVW(R10,T3);MOVQB(4,R10);MOVIW(0x781,R11)
+        label('.octave')
+        MOVQW(R12,T2);COPYN(16);LDW(R11);SUBI(128)
+        for i in range(8):
+            POKEQ(0);ADDI(4)
+        ADDI(96)
+        for i in range(8):
+            POKEA(R12+2*i);ADDI(4)
+        STW(R11);DBNE(R10,'.octave')
+        LDWI('gate_load');DOKEI(0);RET()
+
+    def direct():
+        # Request bits 1 TRI, 2 SAW, 4 PWM, 8 unmodified square.
+        # Keep the music key in R8. Use the actual requests, not the
+        # menu alone: drums and AY gates can release a lane mid-note.
+        label('pt_direct');PUSH()
+        MOVQW(0,R19)
+        LDWI('pair_dirty');PEEK();_BNE('.pair_owned')
+        LDW(R8);_BEQ('.choose')
+        LDWI(v('buzz_word')+1);PEEK();ANDI(3);XORI(3);_BNE('.choose')
+        for j in range(3):
+            LDWI(v('voices')+34+38*j);PEEK();_BNE('.use_ramp')
+        MOVQW(0,R8);_BRA('.choose')
+        label('.use_ramp')
+        LDWI('classic');PEEK();_BNE('.restore_extra')
+        LDWI('slot3_kind');PEEK();_BEQ('.restore_extra')
+        MOVIW('ay_saw',R10);MOVIW(0x703,R11);CALLI('pt_copywave')
+        label('.pair_owned')
+        LDWI('slot3_kind');POKEQ(0);_BRA('.restore_extra')
+        label('.choose')
+        LD(R23);ANDI(3);_BEQ('.restore_extra')
+        # R16 = physical TRI, R17 = physical SAW. Slot 3 is first
+        # choice except for PWM, a static saw, or an intact boot TRI.
+        MOVQW(1,R16);MOVQW(3,R17)
+        LD(R23);ANDI(4);_BNE('.with_pwm')
+        LD(R23);ANDI(2);_BNE('.saw3')
+        LDW(R8);_BNE('.third_tri')
+        LDWI('rom_tri');PEEK();XORI(1);_BEQ('.restore_extra')
+        label('.third_tri');MOVQB(3,R16);LDWI('slot3_kind');PEEK();XORI(3);_BEQ('.remap')
+        MOVIW('sid_triangle',R10);MOVIW(0x703,R11);CALLI('pt_copywave')
+        LDWI('slot3_kind');POKEQ(3);_BRA('.remap')
+        label('.saw3')
+        LDWI('slot3_kind');PEEK();XORI(1);_BEQ('.saw_ok')
+        MOVIW('ramp',R10);MOVIW(0x703,R11);CALLI('pt_copywave')
+        LDWI('slot3_kind');POKEQ(1)
+        label('.saw_ok')
+        LD(R23);ANDI(1);_BEQ('.restore_extra')
+        _BRA('.tri_second')
+        label('.with_pwm')
+        LD(R23);ANDI(2);_BEQ('.tri_second')
+        MOVQB(1,R19);LD(R23);ANDI(1);_BEQ('.saw_second')
+        # Three separate replacements leave no unmodified square.
+        MOVQB(2,R17);_BRA('.restore_tri')
+        label('.saw_second')
+        MOVQB(2,R17);_BRA('.second')
+        label('.tri_second')
+        LDW(R8);_BNE('.extra_tri')
+        LD(R23);ANDI(8);_BNE('.restore_tri')
+        LDWI('rom_tri');PEEK();_BEQ('.extra_tri')
+        label('.restore_tri')
+        LDWI('rom_tri');PEEK();XORI(1);_BEQ('.remap')
+        LDWI('rom_tri');POKEQ(2)
+        LDWI('loaded');POKEQ(0);LDWI('last_p');DOKEI(0);LDWI('pair_signature');DOKEI(0)
+        _BRA('.remap')
+        label('.extra_tri');MOVQB(2,R16);MOVQB(3,R19)
+        label('.second')
+        # A simultaneous SFX companion on OSC4 leaves noise idle.
+        # Keep square 2 for the high slide and borrow 0 only then.
+        LD(R23);ANDI(8);_BNE('.needs_square')
+        LDW(R20);_BNE('.remap')
+        LDWI(v('extra_kind')+1);PEEK();SUBW(R19);_BNE('.remap')
+        _BRA('.use_zero')
+        label('.needs_square');LDW(R20);SUBI(64);_BLT('.square_pair')
+        label('.use_zero')
+        LD(R19);ST(R19+1);MOVQB(0,R19)
+        LD(R19+1);XORI(1);_BEQ('.saw_zero')
+        MOVQB(0,R16);_BRA('.remap')
+        label('.saw_zero');MOVQB(0,R17);_BRA('.remap')
+        label('.square_pair')
+        # PWM + saw + square without an envelope can use slot 1.
+        LD(R19);XORI(1);_BEQ('.saw1')
+        MOVQB(0,R19);MOVQB(1,R16);_BRA('.restore_tri')
+        label('.saw1');MOVQB(0,R19);MOVQB(1,R17)
+        LDWI('rom_tri');PEEK();XORI(3);_BEQ('.remap')
+        LDWI('rom_tri');POKEQ(4)
+        LDWI('loaded');POKEQ(0);LDWI('last_p');DOKEI(0);LDWI('pair_signature');DOKEI(0)
+        label('.remap')
+        LDW(R16);SUBI(1);_BNE('.change_slots')
+        LDW(R17);XORI(3);_BEQ('.restore_extra')
+        label('.change_slots')
+        for i in range(3):
+            tag=str(i)
+            tryhop(44);LD(R23+1);ANDI(1<<i);BEQ('.mapped'+tag)
+            LDWI(v('packet')+1+i*4);STW(R9);PEEK();XORI(1);BNE('.map_saw'+tag)
+            LD(R16);POKE(R9);BRA('.mapped'+tag)
+            label('.map_saw'+tag);LD(R17);POKE(R9)
+            label('.mapped'+tag)
+        label('.restore_extra')
+        # Retain spare tables while their owners are silent. Never let
+        # them escape into a real square or noise packet.
+        LDWI('extra_kind');DEEK();SUBW(R19);_BEQ('.direct_end')
+        for i in range(2):
+            tag=str(i)
+            if i==0:
+                LD(R19);_BNE('.check_square')
+                LD(R23);ANDI(8);_BEQ('.same_extra0')
+                label('.check_square')
+            if i==1:
+                LD(R19+1);_BNE('.check_noise')
+                LDW(R20);_BEQ('.same_extra1');SUBI(64);_BGE('.same_extra1')
+                label('.check_noise')
+            LDWI(v('extra_kind')+i);PEEK();XORW(R19+i);ANDI(255);_BEQ('.same_extra'+tag)
+            LDWI(v('extra_kind')+i);POKEA(R19+i)
+            MOVIW(0x702-i*2,R11)
+            LD(R19+i);_BEQ('.reset_extra'+tag);XORI(1);_BEQ('.extra_ramp'+tag)
+            MOVIW('sid_triangle',R10);_BRA('.copy_extra'+tag)
+            label('.extra_ramp'+tag);MOVIW('ramp',R10);_BRA('.copy_extra'+tag)
+            label('.reset_extra'+tag)
+            if i==0:
+                MOVQB(4,R12)
+                tryhop(100);label('.square_fill')
+                LDW(R11)
+                for j in range(8):
+                    POKEQ(0);ADDI(4)
+                ADDI(96)
+                for j in range(8):
+                    POKEQ(63);ADDI(4)
+                SUBI(128);STW(R11);DBNE(R12,'.square_fill');_BRA('.same_extra'+tag)
+            else: MOVIW('noise_copy',R10)
+            label('.copy_extra'+tag);CALLI('pt_copywave')
+            label('.same_extra'+tag)
+        label('.direct_end');tryhop(2);POP();RET()
+
+    def sid_pwm():
+        # Creep's alternating volume gate intersects one half of a pulse.
+        # Borrow slot 3 only for WT playback without a ramp or paired bass.
+        # R8 must survive until pt_commit copies the four hardware packets.
+        label('pt_sid');PUSH()
+        LDWI(v('sid')+4);POKEQ(0)
+        LDWI('pair_dirty');PEEK();_BNE('.sid_forget')
+        LDWI('classic');PEEK();_BNE('.sid_forget')
+        # A stale buzz_word is not a slot reservation. With a mixed
+        # preset the actual packet already records the admitted PWM lane.
+        LDWI('native_mode');PEEK();_BEQ('.sid_solo')
+        LDWI('native_flags');PEEK();ANDI(4);_BEQ('.sid_inactive')
+        LDWI('sid');PEEK();SUBI(1);LSLW(2);ADDW(R8);STW(R9)
+        LDXW(R9,2);STW(R10);_BRA('.sid_key')
+        label('.sid_inactive')
+        LDWI('sid');PEEK();_BEQ('.sid_default')
+        LDWI('slot3_kind');PEEK();XORI(2);_BNE('.sid_forget');_BRA('.sid_done')
+        label('.sid_solo')
+        LDWI('sid');PEEK();_BEQ('.sid_default')
+        SUBI(1);LSLW(2);STW(R10);ADDWI(v('preview')+6);PEEK()
+        ANDI(148);XORI(16);_BNE('.sid_done')
+        LDW(R10);ADDW(R8);STW(R9)
+        LDXW(R9,2);_BEQ('.sid_done');STW(R10)
+        LD(R10+1);SUBI(54);_BGE('.sid_done')
+        # A one-shot may actually use slot 3. Check only when needed.
+        LDWI(v('buzz_word')+1);PEEK();ANDI(3);XORI(3);_BNE('.sid_key')
+        for ch in range(4):
+            LDWI(v('packet')+1+4*ch);PEEK();ANDI(3);XORI(3);_BEQ('.sid_forget')
+        label('.sid_key')
+        # Packed key K = 128*hi + lo. Creep shift 3 / detune +13 gives
+        # about K*K/2048 phase units per 50 Hz tick in a 16-bit cycle.
+        tryhop(70);LDWI(v('sid')+6);DEEK();SUBW(R10);BNE('.sid_tune')
+        LDWI(v('sid')+8);DEEKA(R11);BRA('.sid_phase')
+        label('.sid_tune')
+        LDWI(v('sid')+6);DOKEA(R10)
+        LD(R10+1);LSLW(2);STW(R11)
+        LD(R10);ADDI(16);_SHRIU(5);ADDW(R11);STW(R11);MULW(R11)
+        ADDI(1);_SHRIU(1);STW(R11)
+        LDWI(v('sid')+8);DOKEA(R11)
+        label('.sid_phase')
+        MOVIW(v('sid')+2,R14);DEEKV(R14);ADDW(R11);DOKE(R14);STW(R11)
+        # Reflect the opening edge using wavX, no second table required.
+        # Positive detune lags the carrier. The trailing half opens
+        # first, then the leading half grows after the null.
+        MOVQB(127,R12);LD(R11+1);_SHRIU(2);SUBI(32);_BLT('.sid_falling')
+        MOVQB(3,R12);_BRA('.sid_width')
+        label('.sid_falling')
+        STW(R13);LDI(0);SUBW(R13)
+        label('.sid_width');STW(R13)
+        LDWI('slot3_kind');PEEK();XORI(2);_BNE('.sid_init')
+        LDWI(v('sid')+1);PEEK();ADDI(1);ANDI(255);SUBI(2);_BGE('.sid_previous')
+        label('.sid_init')
+        # First use: only close the suffix. The leading width samples
+        # will be opened below. No sample needs to be written twice.
+        LDWI('slot3_kind');POKEQ(2)
+        LDW(R13);LSLW(2);ADDWI(0x703);STW(R14)
+        LDI(64);SUBW(R13);ST(R15)
+        tryhop(20);label('.sid_clear')
+        LDI(63);POKE(R14);ADDSV(4,R14);DBNE(R15,'.sid_clear')
+        LDI(0)
+        label('.sid_previous');STW(R14);SUBW(R13);_BEQ('.sid_slot');_BGT('.sid_narrow')
+        LDW(R13);SUBW(R14);ST(R15);MOVQB(0,R16)
+        LDWI('sid_shape');PEEK();_BEQ('.sid_paint')
+        SUBI(1);_BEQ('.sid_ramp')
+        # The open half of a pulse spans one full source cycle. Advance
+        # two samples on the curve for each newly opened table bin.
+        LDW(R14);LSLW();STW(R10);ADDWI('sid_triangle');STW(R11)
+        LDW(R10);LSLW();ADDWI(0x703);STW(R14)
+        tryhop(20);label('.sid_curve_edge')
+        PEEKV(R11);POKE(R14);ADDSV(2,R11);ADDSV(4,R14);DBNE(R15,'.sid_curve_edge')
+        _BRA('.sid_slot')
+        # A linear ramp needs only a shift and increments, no lookup.
+        label('.sid_ramp')
+        LDW(R14);LSLW();STW(R10);LSLW();ADDWI(0x703);STW(R14)
+        tryhop(20);label('.sid_ramp_edge')
+        LD(R10);POKE(R14);ADDSV(2,R10);ADDSV(4,R14);DBNE(R15,'.sid_ramp_edge')
+        _BRA('.sid_slot')
+        label('.sid_narrow')
+        ST(R15);MOVW(R13,R14);MOVQB(63,R16)
+        label('.sid_paint')
+        LDW(R14);LSLW(2);ADDWI(0x703);STW(R14)
+        tryhop(16);label('.sid_edge')
+        LD(R16);POKE(R14);ADDSV(4,R14);DBNE(R15,'.sid_edge')
+        label('.sid_slot')
+        LD(R13);ADDI(1);ST(R13);LDWI(v('sid')+1);POKEA(R13)
+        label('.sid_gain')
+        # Scale only an admitted fixed tone. Preserve the original packet
+        # across pause/resume, including wavA, so gain never compounds.
+        MOVW(R9,R17);DEEKV(R9);STW(R18)
+        LD(R12);ST(R12+1);LDWI('sid_gain');PEEK();XORI(6);_BNE('.sid_scale')
+        LD(R18);ADDWI(v('sid_150')-64);PEEK();_BRA('.sid_write')
+        label('.sid_scale');LDI(127);SUBW(R18);ANDI(255);STW(R19)
+        LDWI('sid_gain');PEEK();MULW(R19);ADDI(2);_SHRIU(2)
+        SUBI(63);_BLE('.sid_limit');LDI(0)
+        label('.sid_limit');ADDI(63);XORI(127)
+        label('.sid_write');ST(R12)
+        LDW(R12);DOKE(R9);LD(R12);XORI(127);_BEQ('.sid_done')
+        LDWI(v('sid')+4);POKEA(R13);_BRA('.sid_done')
+        label('.sid_default')
+        LDWI('slot3_kind');PEEK();XORI(2);_BNE('.sid_forget')
+        MOVIW('ramp',R10);MOVIW(0x703,R11);CALLI('pt_copywave')
+        LDWI('slot3_kind');POKEQ(1);_BRA('.sid_forget')
+        label('.sid_forget')
+        LDWI(v('sid')+1);POKEQ(0)
+        label('.sid_done');tryhop(2);POP();RET()
+
+    def restore():
+        nohop();label('pt_restore');PUSH()
+        LDWI('rom_tri');PEEK();SUBI(1);STW(R9);SUBI(1);BEQ('.tri')
+        MOVIW('ramp',R10);BRA('.load_restore')
+        label('.tri');MOVIW('sid_triangle',R10)
+        label('.load_restore');MOVIW(0x701,R11);CALLI('pt_copywave')
+        LDWI('rom_tri');POKEA(R9);POP();RET()
 
     def commit():
-        nohop();label('pt_commit')
+        label('pt_commit')
+        if not small_keys:
+            LDWI('rom_tri');PEEK();BEQ('.tri_ready');ANDI(1);BNE('.tri_ready')
+            PUSH();CALLI('pt_restore');POP()
+            label('.tri_ready')
+        nohop()
         # Only overwrite a live wave at the packet boundary.
         LDWI('gate_load');DEEKA(R10);LDW(R10);BEQ('.ready')
         PUSH();CALLI('pt_burst');POP()
@@ -1038,24 +1525,38 @@ def scope():
         LD(R10);ANDI(1);BEQ('.no_mirror')
         LDWI(0x3fe);DOKEA(R11)
         label('.no_mirror')
+        if not small_keys:
+            # Only the hardware copy gets the PWM slot. A paused player
+            # may reuse the original packet on resume.
+            MOVQW(0,R17);LDWI('sid');DEEK();BEQ('.no_sid')
+            PUSH();CALLI('pt_sid');POP()
+            label('.no_sid')
         MOVIW('preview',T3);MOVIW('live',T2);COPYN(16)
         MOVW(R8,T3)
         for ch in range(4):
             MOVIW(0x1fa + ch * 256,T2);COPYN(4)
+        if not small_keys:
+            LDW(R17);BEQ('.committed');DOKEA(R18)
+            label('.committed')
         RET()
 
     module(name='pt3.s', code=[('IMPORT', name) for name in (
-        'clamp_gain','mix_gain','loaded','fast_gate','fast_gate_16','chop','pt_split','anchor','slope','last_p','last_t','cached_word','cached_key','drift','fraction','resolve_buzz','edge', 'wt_mask', 'wt_curve', 'wt_stride', 'live', 'preview', 'periods', 'volume_table', 'env_add', 'noise_base', 'noise_period',
+        'sweep_phase','sweep_lane','clamp_gain','mix_gain','loaded','fast_gate','fast_gate_16','chop','pt_split','anchor','slope','last_p','last_t','cached_word','cached_key','drift','fraction','resolve_buzz','edge', 'wt_mask', 'wt_curve', 'wt_stride', 'live', 'preview', 'periods', 'volume_table', 'env_add', 'noise_base', 'noise_period',
         'samples', 'ornaments', 'shape', 'fx', 'speed', 'env_base', 'env_slide', 'env_count',
         'attack', 'slow_phase', 'sync_interval', 'last_trigger', 'row_tick', 'pt_effects',
         'env_step', 'env_delay', 'high', 'buzz_keys', 'sync_keys', 'wt_origins', 'ticks', 'pt_slow',
-        'pair_signature','pair_anchor','pair_key','pt_pair','mirror_lanes','pair_lanes','pair_dirty','gate_load', 'retrigger', 'buzz_word', 'buzz_period', 'classic', 'slow_live', 'slow_half', 'slow_sample', 'ay_saw', 'slow_gain', 'env_noise', 'restart_lane', 'step_base' if small_keys else 'step_lo', 'stc_cursor', 'pure_n', 'noise_gain', 'voices', 'packet', 'slow_level', 'tone_keys', 'noise_keys')]
-        + [('EXPORT','pt_fast'), ('CODE','pt_fast',fast), ('EXPORT','pt_gate'), ('CODE','pt_gate',gate), ('CODE','pt_run',run), ('EXPORT','scatter'), ('CODE','scatter',scatter), ('EXPORT', 'pt_buzz'), ('CODE', 'pt_buzz', buzz),
+        'pair_signature','pair_anchor','pair_key','pt_pair','mirror_lanes','pair_lanes','pair_dirty','gate_load', 'retrigger', 'buzz_word', 'buzz_period', 'classic', 'slow_live', 'slow_half', 'slow_sample', 'ay_saw', 'ay_triangle', 'slow_gain', 'env_noise', 'restart_lane', 'step_base' if small_keys else 'step_lo', 'stc_cursor', 'pure_n', 'noise_gain', 'voices', 'packet', 'slow_level', 'tone_keys', 'noise_keys')]
+        + ([] if small_keys else [('IMPORT','sid'), ('IMPORT','sid_gain'), ('IMPORT','sid_shape'), ('CODE','pt_sid',sid_pwm),
+            ('IMPORT','native_flags'), ('IMPORT','native_keys'), ('IMPORT','native_mode'),
+            ('CODE','pt_restore',restore), ('IMPORT','extra_kind'), ('IMPORT','noise_copy'), ('IMPORT','rom_tri'), ('IMPORT','slot3_kind'), ('IMPORT','ramp'), ('IMPORT','sid_triangle'), ('CODE','pt_direct',direct),
+            ('IMPORT','sid_150')])
+        + ([] if 'pt_no_psg' in args.opts else [('EXPORT','pt_unpack'), ('CODE','pt_unpack',unpack)])
+        + [('EXPORT','pt_fast'), ('CODE','pt_fast',fast), ('EXPORT','pt_gate'), ('CODE','pt_gate',gate), ('CODE','pt_third',third), ('CODE','pt_run',run), ('EXPORT','scatter'), ('CODE','scatter',scatter), ('EXPORT', 'pt_buzz'), ('CODE', 'pt_buzz', buzz),
            ('EXPORT', 'pt_cell'), ('CODE', 'pt_cell', cell),
            ('EXPORT', 'pt_steps'), ('CODE', 'pt_steps', steps),
            ('EXPORT','pt_frame'), ('CODE','pt_frame',frame), ('EXPORT', 'pt_instrument'), ('CODE', 'pt_instrument', instrument),
            ('EXPORT', 'pt_output'), ('CODE', 'pt_output', output),
            ('EXPORT', 'pt_wait'), ('CODE', 'pt_wait', wait_tick),
-           ('CODE','pt_bass4',bass4), ('CODE','pt_duofill',duofill), ('CODE','pt_burst',burst), ('EXPORT', 'pt_commit'), ('CODE', 'pt_commit', commit)])
+           ('CODE','pt_copywave',copywave), ('CODE','pt_bass2',bass2), ('CODE','pt_bass4',bass4), ('CODE','pt_duofill',duofill), ('CODE','pt_sweep',sweep), ('CODE','pt_burst',burst), ('EXPORT', 'pt_commit'), ('CODE', 'pt_commit', commit)])
 
 scope()

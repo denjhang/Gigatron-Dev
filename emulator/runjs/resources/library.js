@@ -8,7 +8,7 @@ export function attachLibrary(current, load) {
     const refresh = document.getElementById('gt-refresh');
     const groups = ['Pator', 'MmcM', '旧引擎 · 128K 合集', '旧引擎 · 巴赫 Bach', '旧引擎 · 其他音乐', '其他程序'];
     const artists = {mmcm:'MmcM', pator:'Pator', nq:'NQ', oisee:'Oisee', jaan:'Jaan',
-        fatalsnipe:'Fatal Snipe', kuvo:'Kuvo', scalesmann:'Scalesmann', yerzmyey:'Yerzmyey', ironman:'Ironman', ea:'EA'};
+        fatalsnipe:'Fatal Snipe', kuvo:'Kuvo', scalesmann:'Scalesmann', yerzmyey:'Yerzmyey', 'sergey-bulba':'Sergey Bulba', ironman:'Ironman', ea:'EA'};
     const folders = new Map();
     let entries = [];
     let active = current;
@@ -111,7 +111,7 @@ export function attachLibrary(current, load) {
             entries = data.map(f => {
                 const demos = {'comet.gt1': ['yerzmyey','2010'], 'adventura.gt1': ['nq','2025']};
                 const demo = Object.hasOwn(demos, f.name) && demos[f.name];
-                const yearly = demo ? [f.name, ...demo, '0'] : /^([a-z]+)-(\d{4}|unknown)-(\d+)\.gt1$/i.exec(f.name);
+                const yearly = demo ? [f.name, ...demo, '0'] : /^([a-z]+(?:-[a-z]+)*)-(\d{4}|unknown)-(\d+)\.gt1$/i.exec(f.name);
                 const album = /^(pator|pt3)(?:-(\d+))?\.gt1$/i.exec(f.name);
                 const title = f.name.replace(/\.gt1$/i, '').replace(/^music-/i, '')
                     .replace(/_/g, ' ').replace(/^bvwv/i, 'bwv').replace(/^(?=84[67]f|883f)/i, 'bwv')

@@ -18,6 +18,7 @@ extern void pt_output(unsigned buzz);
 static const byte *cursor, *resume;
 static unsigned remaining;
 static byte copied, regs[14];
+extern const byte *pt_unpack(const byte *src, unsigned mask, byte *dst);
 
 static void restart(void)
 {
@@ -39,7 +40,6 @@ static void read_frame(void)
 {
     const byte *p = cursor;
     unsigned code = *p++, mask;
-    byte *r = regs;
     if (code >= 192) {
         /* Only literal frames can be referenced, so no return stack. */
         copied = code - 191;
@@ -56,12 +56,8 @@ static void read_frame(void)
     }
     /* Register writes are strictly increasing. R13 is an event, not just
        a value: even consecutive identical shapes restart the envelope. */
-    while (mask) {
-        if (mask & 1) *r = *p++;
-        r++;
-        mask >>= 1;
-    }
-    if (r == regs + 14) {
+    if (mask) p = pt_unpack(p, mask, regs);
+    if (mask & 0x2000) {
         retrigger = slow_live = 1;
         shape = regs[13];
         attack = shape & 4;

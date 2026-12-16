@@ -188,7 +188,7 @@ def build_volumes(cc, demo, pack, volumes, target):
                 number += 1
 
 
-def place_album_tracks(header):
+def place_album_tracks(header, target=11600):
     """Reserve contiguous module blocks before glink places smaller fragments."""
     text = header.read_text(encoding='ascii')
     # pack.py emits decimal bytes, with a trailing comma for every byte.
@@ -204,7 +204,7 @@ def place_album_tracks(header):
         for low in itertools.combinations(sizes, count):
             used = sum(sizes[name] for name in low)
             if used <= 15000 and total - used <= 0x10000 - 0x8240:
-                choices.append((abs(used - 11600), low))
+                choices.append((abs(used - target), low))
     if not choices:
         return False
     low = min(choices)[1]
@@ -234,10 +234,17 @@ def compile_gt1(cc, work, name, overlay, sources, music=False, tracks=None):
     if ('pt3.s' in sources and header.is_file()
             and '#define STC_CURSOR' not in header.read_text(encoding='ascii')):
         command.append('--option=pt_no_stc')
+    if 'pt3.s' in sources and 'ay_extra.c' not in sources:
+        command.append('--option=pt_no_psg')
     # glink 2.6.37 oscillates instead of reporting a fit error for these
     # volumes. Use the same placement pass before starting the linker.
     preplace = name in {'pt3', 'fatalsnipe-unknown-72', 'kuvo-2020-01', 'mmcm-2015-01'}
-    placed = preplace and header.is_file() and place_album_tracks(header)
+    # At 11600 the compact linker cycles between placements on NQ 2003
+    # volume 4. The 11000 target keeps all eight tracks in their order.
+    if name == 'nq-2003-04' and header.is_file():
+        placed = place_album_tracks(header, 11000)
+    else:
+        placed = preplace and header.is_file() and place_album_tracks(header)
     result = subprocess.run(command, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if ((result.returncode or not gt1.is_file()) and tracks is not None
             and b"cannot fit DATA fragment 'track" in result.stdout
