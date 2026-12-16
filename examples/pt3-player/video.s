@@ -245,7 +245,7 @@ def scope():
         # an old (late) line on the new frame only shortens the budget.
         LD('videoY');ST(T0)
         LD('frameCount');SUBW(R22);ST(T1);LDSB(T1);_BGT('.stop');BEQ('.current_frame')
-        ADDI(1);_BLT('.draw')
+        ADDI(1);_BLT('.early')
         LDW(R9);ADDWI(521);BRA('.test')
         label('.current_frame')
         LDW(R9)
@@ -277,7 +277,8 @@ def scope():
         LDWI('draw_stage');POKEQ(0);BRA('.rotate')
         label('.late')
         LD(0x0a);XORI(10);_BEQ('.stop')
-        LDW(T1);SUBI(2);_BLT('.stop')
+        LDW(T1);SUBI(2);_BLT('.stop');_BRA('.draw')
+        label('.early');MOVIW(65536-521,T1)
         label('.draw')
         LDWI('last_paint');POKEA('frameCount')
         CALLI('pt_lane');LDWI('draw_stage');PEEK();_BNE('.budget')
@@ -665,6 +666,7 @@ def scope():
         MOVIW('draw_regs',T3);MOVQW(R10,T2);COPYN(24)
         _BRA('.render')
         label('.prepare')
+        MOVW(T1,R17)
         # Keep R8/R9/R22 for the raster scheduler. Snapshot at commit.
         LDW(R8);LSLW(2);STW(R10);ADDWI(v('live')+4);STW(R11)
         LDXW(R11,2);STW(R19);ANDI(16);_BEQ('.no_t')
@@ -716,6 +718,9 @@ def scope():
         # fresh keys now instead of spilling and rereading 24 bytes.
         LD(0x0a);XORI(10);_BEQ('.render')
         LDWI('draw_stage');PEEK();_BNE('.render')
+        # R17 saves the signed scanline difference before COPYN.
+        # Finish fresh keys now if there is enough time for both stages.
+        LDW(R17);ADDI(46);_BLE('.render')
         MOVQW(R10,T3);MOVIW('draw_regs',T2);COPYN(24)
         LDWI('draw_stage');POKEQ(1);_BRA('.done')
         label('.render')

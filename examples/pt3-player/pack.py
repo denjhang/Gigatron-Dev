@@ -288,6 +288,11 @@ def emit(work, files, *, archive=False):
         array('tone_keys', tone_keys[:256])
         print('#else', file=out)
         array('tone_keys', tone_keys)
+        array('sid_width', [abs(i-32) | ((127 if i < 32 else 3) << 8) for i in range(64)])
+        # Up to three 6-bit AY contributions. Match the mixer exactly:
+        # knee, rounded half amplitude, then rounded 150% gain.
+        knee = [n if n <= 40 else 40 + (n-40)//4 for n in range(3*63+1)]
+        array('noise_150', [(((n+1)//2)*6+2)//4 for n in knee], 'byte')
         print('#endif', file=out)
         array('buzz_keys', [key(CLOCK / (256 * max(p, 1))) for p in range(347)])
         # Bound slot 0 to 80..833 Hz of table rotation. Avoid short

@@ -652,8 +652,11 @@ def scope():
             # its noise share. Keep the slide above for the next fixed row.
             LD(R19);BEQ('.fixed_level');MOVQB(63,R16);BRA('.simple_gate')
             label('.fixed_level')
+            LDW(R16);BNE('.sample_clamp')
+            LD(R17+1);ANDI(15);BRA('.sample_table')
+            label('.sample_clamp')
             LD(R17+1);ANDI(15);ADDW(R16);ADDWI(v('clamp_gain')+15);PEEK()
-            ADDW(R13+1);ANDI(255);ADDWI('volume_table');PEEKA(R16)
+            label('.sample_table');ADDW(R13+1);ANDI(255);ADDWI('volume_table');PEEKA(R16)
             label('.simple_gate');LDSB(R17+1);_BGE('.simple_noise')
             ANDI(16);_BNE('.gate')
             LD(R16);ST(R19+1);LDW(R19);STXW(R8,34)
@@ -663,7 +666,17 @@ def scope():
             LDW(R8);ADDI(30);POKEQ(253)
             label('.simple_end');POP();RET()
             label('.simple_noise')
-            LDWI('noise_base');PEEK();ANDI(31);STW(R20);_BRA('.absolute_noise')
+            # Tone + noise: mirror the full level, then attenuate only
+            # the audio carrier. Pure N still uses the shared mixer.
+            tryhop(120);LDWI('noise_base');PEEK();ANDI(31);STW(R20)
+            LD(R17+1);ANDI(16);_BNE('.absolute_noise')
+            LDWI('noise_period');DOKEA(R20)
+            LD(R16);ST(R19+1);LD(R19);BEQ('.fixed_tn')
+            MOVIW('env_noise',R20);PEEKV(R20);ADDI(1);POKE(R20)
+            LDW(R19);ADDI(147);STXW(R8,36);_BRA('.emit_gain')
+            label('.fixed_tn')
+            MOVIW('noise_gain',R20);PEEKV(R20);ADDW(R16);POKE(R20)
+            LDW(R19);ADDI(144);STXW(R8,36);_BRA('.half_noise')
 
     def output():
         # R8 = shared Buzz key. Resolve only after all three envelope adds.
@@ -695,7 +708,15 @@ def scope():
         # Beyond that knee each extra 8 DAC steps adds one GT step.
         label('.sum_gain')
         # Pure noise is a subset of noise_gain, so a zero sum is final.
-        STW(R20);_BEQ('.voices');SUBI(40);_BLE('.noise_ready')
+        STW(R20);_BEQ('.voices')
+        if not small_keys:
+            # T+N and E+N without a pure-N contribution. The default
+            # gain, knee and both roundings fit one indexed read.
+            LDWI('pure_n');PEEK();_BNE('.mix_slow')
+            LDWI('mix_gain');PEEK();XORI(6);_BNE('.mix_slow')
+            LDW(R20);ADDWI('noise_150');PEEKA(R20);_BRA('.voices')
+            label('.mix_slow');LDW(R20)
+        SUBI(40);_BLE('.noise_ready')
         _SHRIU(2);ADDI(40);STW(R20)
         label('.noise_ready')
         LDW(R20);ADDI(1);_SHRIU(1);STW(R20)
@@ -1479,11 +1500,9 @@ def scope():
         # Reflect the opening edge using wavX, no second table required.
         # Positive detune lags the carrier. The trailing half opens
         # first, then the leading half grows after the null.
-        MOVQB(127,R12);LD(R11+1);_SHRIU(2);SUBI(32);_BLT('.sid_falling')
-        MOVQB(3,R12);_BRA('.sid_width')
-        label('.sid_falling')
-        STW(R13);LDI(0);SUBW(R13)
-        label('.sid_width');STW(R13)
+        # The six phase bits select both edge width and reflected wavX.
+        LD(R11+1);_SHRIU(2);LSLW();LDXW(vAC,'sid_width');STW(R12)
+        LD(R12);STW(R13)
         LDWI('slot3_kind');PEEK();XORI(2);_BNE('.sid_init')
         LDWI(v('sid')+1);PEEK();ADDI(1);ANDI(255);SUBI(2);_BGE('.sid_previous')
         label('.sid_init')
@@ -1531,7 +1550,7 @@ def scope():
         # Scale only an admitted fixed tone. Preserve the original packet
         # across pause/resume, including wavA, so gain never compounds.
         MOVW(R9,R17);DEEKV(R9);STW(R18)
-        LD(R12);ST(R12+1);LDWI('sid_gain');PEEK();XORI(6);_BNE('.sid_scale')
+        LDWI('sid_gain');PEEK();XORI(6);_BNE('.sid_scale')
         LD(R18);ADDWI(v('sid_150')-64);PEEK();_BRA('.sid_write')
         label('.sid_scale');LDI(127);SUBW(R18);ANDI(255);STW(R19)
         LDWI('sid_gain');PEEK();MULW(R19);ADDI(2);_SHRIU(2)
@@ -1613,7 +1632,7 @@ def scope():
         + ([] if small_keys else [('IMPORT','sid'), ('IMPORT','sid_gain'), ('IMPORT','sid_shape'), ('CODE','pt_sid',sid_pwm),
             ('IMPORT','native_flags'), ('IMPORT','native_keys'), ('IMPORT','native_mode'),
             ('CODE','pt_restore',restore), ('IMPORT','extra_kind'), ('IMPORT','noise_copy'), ('IMPORT','rom_tri'), ('IMPORT','slot3_kind'), ('IMPORT','ramp'), ('IMPORT','sid_triangle'), ('CODE','pt_direct',direct),
-            ('IMPORT','sid_150')])
+            ('IMPORT','sid_150'), ('IMPORT','sid_width'), ('IMPORT','noise_150')])
         + ([] if 'pt_no_psg' in args.opts else [('EXPORT','pt_unpack'), ('CODE','pt_unpack',unpack)])
         + [('EXPORT','pt_fast'), ('CODE','pt_fast',fast), ('EXPORT','pt_gate'), ('CODE','pt_gate',gate), ('CODE','pt_third',third), ('CODE','pt_run',run), ('EXPORT','scatter'), ('CODE','scatter',scatter), ('EXPORT', 'pt_buzz'), ('CODE', 'pt_buzz', buzz),
            ('EXPORT', 'pt_cell'), ('CODE', 'pt_cell', cell),

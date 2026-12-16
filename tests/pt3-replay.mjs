@@ -150,7 +150,19 @@ function sampleScope() {
     scopeChecks++;
 }
 // pt_refresh starts with PUSH, MOVW(R8,R22). Read the GLCC register
-// operand only for this layout. Measure render starts, even on retained keys.
+// operand only for this layout. Stage 1 only counts deferred renders.
+// In the current GLCC layout both paths commit the 12-byte lane cache
+// through COPYN(12). Probe that instruction before the bank relocation,
+// leaving the metric absent for builds without a unique match.
+const keyStores = [];
+if (values.visual) for (const f of map.fragments) {
+    if (f.kind !== 'CODE' || f.name !== 'pt_lane') continue;
+    for (let pc=f.start; pc+2<f.end; pc++)
+        if (ram[pc]===0x35 && ram[pc+1]===0xcf && ram[pc+2]===12) keyStores.push(pc);
+}
+const keyStorePC = keyStores.length===1 ? keyStores[0] : -1;
+const keyCommitLag = [];
+let immediateKeys = 0, deferredKeys = 0;
 const refreshPC = map.fragments.find(f => f.name === 'pt_refresh')?.start;
 const refreshEntry = refreshPC >= 0x8000 && map.fragments.some(f => f.name === '_map128ksetup')
     ? refreshPC + 0x8000 : refreshPC;
@@ -183,6 +195,11 @@ function scan(measure = false, partial = false) {
                 restartCount++;
                 if (phase>=64) nonzeroOrigin++;
                 triggerLane=0;
+            }
+            if (pc===keyStorePC && (stage===0 || stage===1)) {
+                if (stage===0) immediateKeys++;
+                else deferredKeys++;
+                if (preparedAt!==null) keyCommitLag.push(frames*frameCycles+cycle-preparedAt);
             }
             if (stageAddr && (pc === laneEntry || pc === waitEntry)) {
                 const stamp = frames * frameCycles + cycle;
@@ -393,6 +410,19 @@ if (values['settings-test']) {
     const turn = n => { while (n-- > 0) scan(); };
     turn(8);
     if (test === 'wave') {
+        // Validate the linked LUTs in the CPU bank, including the zero
+        // crossing, the mixer knee, and a three-channel full-scale sum.
+        const widths = address('sid_width', 128);
+        for (let phase=0; phase<64; phase++) {
+            assert.equal(ram[widths+2*phase], Math.abs(32-phase), 'PWM width at '+phase);
+            assert.equal(ram[widths+2*phase+1], phase<32 ? 127 : 3, 'PWM wavX at '+phase);
+        }
+        const gain150 = address('noise_150', 190);
+        for (let sum=0; sum<=3*63; sum++) {
+            const knee = Math.min(40,sum) + Math.floor(Math.max(0,sum-40)/4);
+            const expected = Math.round(Math.ceil(knee/2)*1.5);
+            assert.equal(ram[gain150+sum], expected, 'T+N gain at '+sum);
+        }
         const sq = key(0x1fa);
         const other = Array.from(ram.slice(0x2fa,0x2fe));
         const normal = Array.from({length:64},(_,i)=>ram[0x703+4*i]);
@@ -1380,6 +1410,7 @@ if (values.summary) console.log(JSON.stringify({song, mode, scheme, high: ram[hi
     ...(sidGain && {pwmIcons: pwmIcons.size}),
     buzzTicks, tableTicks, gateTicks, gateChanges, gapMs, decodeMs, late, maxGapMs: maxGap * 1000 / cpu.hz,
     ...(stageAddr && {visual: {scopeChecks,waveStats,restartCount,nonzeroOrigin,rawMissed,rawLongest,rawMax,rawTicks,rawLate,rawFullFrames,dimN, dimP, gateHits, visibleHits, noiseSamples, noiseMiss, noiseFalse, noiseShort, noiseShortMiss, changes: meter.changes, stageCalls: stageCosts.map(a => a.length),
+        ...(keyStorePC>=0 && {keyCommits:{immediate:immediateKeys, deferred:deferredKeys, lagMs:timings(keyCommitLag)}}),
         visitGaps: visitGaps.map(g => ({count:g.length,...timings(g)})), renderGaps: renderGaps.map(g => ({count:g.length,...timings(g)})), stageMs: stageCosts.map(timings), paintLagMs: timings(paintLag)}}),
     pitchHash: pitches.digest('hex'), registerHash: registers.digest('hex')}));
 assert(count || frames < 3, 'No music ticks');
