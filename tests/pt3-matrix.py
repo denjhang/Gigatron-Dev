@@ -111,8 +111,10 @@ def summarize(rows):
     return dict(
         ticks=sum(r['count'] for r in rows),
         late=sum(r['late'] for r in rows),
-        paints=sum(v['stageCalls'][1] for v in visuals),
-        paintMaxMs=max(v['paintLagMs']['max'] for v in visuals),
+        paints=sum(v['keyCommits']['immediate'] + v['keyCommits']['deferred']
+                   if 'keyCommits' in v else v['stageCalls'][1] for v in visuals),
+        paintMaxMs=max((v['keyCommits']['lagMs'] if 'keyCommits' in v else v['paintLagMs'])['max']
+                       for v in visuals),
         visitMaxMs=max(g['max'] for v in visuals for g in v['visitGaps']),
         missedPeriods=sum(v['rawMissed'] for v in visuals),
         missedNoise=sum(v['noiseMiss'] for v in visuals),

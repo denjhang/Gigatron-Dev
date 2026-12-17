@@ -1,5 +1,6 @@
 // Node 24: node tests/pt3-replay.mjs [--gt1 build/pt3-02.gt1] [--song 2] [--high | --low] [--classic | --buzz wt|saw|wa|wx|ax] [--trace FILE] [--osc FILE] [--edges FILE] [--gate-times FILE]
-//   [--frames N] [--mode 0..3] [--loop] [--dump DIR] [--controls] [--scroll] [--rapid] [--visual]
+//   [--frames N] [--mode 0..3] [--rate 50|60] [--loop] [--dump DIR] [--controls] [--scroll] [--rapid] [--visual]
+//   [--key-preset 1012] set A/B/C wave and PWM using the menu, leave it open for --visual
 //   [--matrix FIRST_TICK,INTERVALS [--cases 0000,1211,2223] [--max-span MS]]
 //   [--sid A|B|C] [--all-saw | --all-tri] [--sid-gain 0..400] [--start-every N] [--tick-cycles FILE]   N in frames, first press after N frames.
 // --frames counts complete VSYNC periods after setup (600; --loop caps at 36000, or 120000 in mode 0).
@@ -15,14 +16,14 @@ import { findSysExec, loadGt1 } from '../emulator/runjs/resources/gt1.js';
 import { FrameMeter, ROM_128K7S8, validMap } from '../emulator/runjs/resources/profile.js';
 
 const { values } = parseArgs({ options: {
-    matrix: { type: 'string' }, cases: { type: 'string' }, 'max-span': { type: 'string' },
+    'key-preset': { type: 'string' }, matrix: { type: 'string' }, cases: { type: 'string' }, 'max-span': { type: 'string' },
     'all-saw': { type: 'boolean' }, 'all-tri': { type: 'boolean' },
     gt1: { type: 'string' }, sid: { type: 'string' }, 'sid-gain': { type: 'string' }, frames: { type: 'string' }, song: { type: 'string' },
     'gate-times': { type: 'string' }, edges: { type: 'string' }, buzz: { type: 'string' }, trace: { type: 'string' }, osc: { type: 'string' }, live: { type: 'string' }, profile: { type: 'string' }, classic: { type: 'boolean' }, high: { type: 'boolean' }, low: { type: 'boolean' }, dump: { type: 'string' }, controls: { type: 'boolean' },
     'settings-test': { type: 'string' }, // synthetic inputs from pt3-settings.py
     scroll: { type: 'boolean' }, rapid: { type: 'boolean' }, loop: { type: 'boolean' },
     'start-every': { type: 'string' }, 'tick-cycles': { type: 'string' },
-    'noise-sweep': { type: 'boolean' },
+    'noise-sweep': { type: 'boolean' }, rate: { type: 'string' },
     visual: { type: 'boolean' }, summary: { type: 'boolean' }, mode: { type: 'string' },
 } });
 const lines = 521, lineCycles = 200, frameCycles = lines * lineCycles;
@@ -315,7 +316,9 @@ const toneWave = map.fragments.some(f=>f.name==='tone_wave') ? address('tone_wav
 const nativeWaves = map.fragments.some(f=>f.name==='native_seen');
 const slot3Kind = nativeWaves && address('slot3_kind');
 const toneCache = toneWave && address('tone_cache',3);
-const optionRow = id => toneWave ? [4,5,6,7,8,9,3,10,0,1,2][id] : id;
+const rate60 = map.fragments.some(f=>f.name==='rate60') ? address('rate60') : 0;
+const rateRow = toneWave ? 11 : 6;
+const optionRow = id => toneWave ? [4,5,6,7,8,9,3,10,0,1,2,11][id] : id;
 function selectRow(id) {
     const row=optionRow(id);
     for(let i=0;i<11 && ram[menuCursor]!==row;i++) tap(DOWN,menuCursor,'Setting '+id);
@@ -360,10 +363,27 @@ if (hasTables) {
     if (settings && scheme !== 'wt') menuToggle();
     assert.equal(schemes[ram[classic]], scheme);
 }
-if (toneWave) assert.deepEqual(Array.from(ram.slice(toneWave,toneWave+3)),[0,0,0]);
-if (sidShape) {
-    assert.equal(ram[sid],0,'Power-up must leave PWM off');
-    assert.equal(ram[sidShape],0,'Power-up must leave tone replacement off');
+const victory = map.fragments.some(f=>f.name==='victory_track') &&
+    ram[address('victory_track')] === ram[index];
+if (victory) assert.equal(map.tracks[song-1],'Day of Victory');
+function checkDefaults(preset) {
+    if (toneWave) assert.deepEqual([...ram.slice(toneWave,toneWave+3)],preset ? [1,0,1] : [0,0,0]);
+    if (sidShape) {
+        assert.equal(ram[sid],preset ? 2 : 0);
+        assert.equal(ram[sidShape],0);
+        if (preset) assert.equal(ram[sidLane],2);
+    }
+    if (rate60) assert.equal(ram[rate60],+preset);
+}
+checkDefaults(victory);
+// Explicit diagnostic overrides start from neutral settings, just like
+// a normal volume. Leave the actual power-up state untouched otherwise.
+if (victory && (values.matrix || values['all-saw'] || values['all-tri'] || values.sid)) {
+    menuToggle();
+    selectRow(6);
+    tap(A,sid,'Bypass default PWM');
+    for (const lane of [0,2]) applyOption(8+lane,0,toneWave+lane);
+    menuToggle();
 }
 // Select without advancing the song for aligned A/B runs. The controls
 // test below uses real button presses and visits the seventh menu row.
@@ -404,13 +424,93 @@ const raster = () => rasters.findIndex(r => r.every((v, i) => ram[10 + i] === v)
 if (values.mode !== undefined) ram.set(rasters[values.mode], 10);
 const mode = raster();
 assert.notEqual(mode, -1, 'Unknown raster');
+if (values.rate !== undefined) {
+    assert(rate60 && ['50','60'].includes(values.rate), 'Expected rate-capable GT1 and --rate 50 or 60');
+    const requestedRate = +(values.rate === '60');
+    if (ram[rate60] !== requestedRate) {
+        menuToggle();
+        if (!ram[menuCursor]) tap(UP, menuCursor, 'Wrap to PLAY RATE');
+        applyOption(rateRow,requestedRate,rate60);
+        menuToggle();
+        assert.equal(ram[rate60],requestedRate);
+    }
+}
 const key = base => (ram[base + 2] & 127) + 128 * ram[base + 3]; // base = channel.wavA
 if (values['settings-test']) {
     // Run through the same ROM and button path as a normal listening test.
     const test = values['settings-test'];
     const turn = n => { while (n-- > 0) scan(); };
     turn(8);
-    if (test === 'wave') {
+    if (test === 'victory') {
+        assert(victory && map.tracks.length>1);
+        const dirty=address('list_dirty');
+        const arrive = () => waitFor(()=>ram[ready] && tickWord()>0 && !ram[dirty],400,'Preset switch');
+        menuToggle();
+        applyOption(8,2,toneWave);
+        selectRow(6);
+        tap(A,sid,'Bypass preset PWM');
+        applyOption(rateRow,0,rate60);
+        menuToggle();
+        tap(RIGHT,index,'Leave preset');
+        arrive();
+        checkDefaults(false);
+        assert.equal(ram[sidLane],1);
+        menuToggle();
+        applyOption(9,1,toneWave+1);
+        menuToggle();
+        tap(LEFT,index,'Return to preset');
+        arrive();
+        assert.deepEqual([...ram.slice(toneWave,toneWave+3)],[2,0,1]);
+        assert.equal(ram[sidLane],2);
+        assert.equal(ram[sid],0);
+        assert.equal(ram[rate60],0);
+        tap(RIGHT,index,'Restore regular settings');
+        arrive();
+        assert.deepEqual([...ram.slice(toneWave,toneWave+3)],[0,1,0]);
+        assert.equal(ram[sidLane],1);
+    } else if (test === 'rate') {
+        assert(rate60 && !ram[rate60]);
+        const dirty = address('list_dirty'), font = address('small_font',256);
+        const checkRate = value => {
+            waitFor(()=>!ram[dirty],240,'Rate menu repaint');
+            turn(3);
+            const label = 'PLAY RATE   '+value+'HZ', image = picture();
+            assert.equal(ram[menuCursor],rateRow);
+            for(let x=0;x<64;x++) {
+                const bits=ram[font+4*(label.charCodeAt(x>>2)-32)+(x&3)];
+                for(let y=0;y<5;y++)
+                    assert.equal(image[(89+y)*160+11+x],bits&(128>>y)?(x<48?57:63):16,'Rate glyph '+x+','+y);
+            }
+        };
+        tap(B,paused,'Pause to edit');
+        const frozen=tickWord(), track=ram[index];
+        menuToggle();
+        tap(UP,menuCursor,'Last setting');
+        checkRate(50);
+        for (const btn of [A,LEFT,RIGHT,A,RIGHT]) {
+            tap(btn,rate60,'Rate change');
+            checkRate(ram[rate60]?60:50);
+        }
+        assert.equal(ram[rate60],1);
+        menuToggle();
+        assert.equal(tickWord(),frozen);
+        tap(B,paused,'Resume');
+        const start=tickWord();
+        turn(60);
+        assert(Math.abs(tickWord()-start-60)<=1,'60 Hz cadence');
+        tap(RIGHT,index,'Next track');
+        assert.notEqual(ram[index],track);
+        assert.equal(ram[rate60],1,'Rate survived song change');
+        menuToggle();
+        if(!ram[menuCursor]) tap(UP,menuCursor,'Last setting');
+        assert.equal(ram[menuCursor],rateRow);
+        tap(LEFT,rate60,'Restore 50 Hz');
+        menuToggle();
+        turn(10);
+        const normal=tickWord();
+        turn(60);
+        assert(Math.abs(tickWord()-normal-50)<=1,'50 Hz cadence');
+    } else if (test === 'wave') {
         // Validate the linked LUTs in the CPU bank, including the zero
         // crossing, the mixer knee, and a three-channel full-scale sum.
         const widths = address('sid_width', 128);
@@ -743,7 +843,8 @@ function runMatrix(begin, length) {
     const wave=(kind,x)=>kind===0 ? (x<32 ? 0 : 63) : kind===1 ? x : x<32 ? 2*x : 127-2*x;
     const result=[];
     const until = n => waitFor(()=>tickWord()>=n,3*n+200,'matrix seek');
-    until(Math.max(0,begin-78));
+    const interval = rate60 && ram[rate60] ? frameCycles*1000/cpu.hz : 20;
+    until(Math.max(0,begin-(interval<20 ? 116 : 78)));
     menuToggle();
     const root=snapshot();
     const filter=values.cases?.split(',');
@@ -814,8 +915,8 @@ function runMatrix(begin, length) {
             const ms=times.map(n=>n*1000/cpu.hz);
             const gaps=ms.slice(1).map((t,i)=>t-ms[i]);
             const round=n=>+n.toFixed(2);
-            const offsets=ms.map((t,i)=>t-ms[0]-20*i);
-            const entry={name,span:round(Math.max(...offsets)-Math.min(...offsets)),drift:round(ms.at(-1)-ms[0]-20*length),max:round(Math.max(...gaps)),eligible,bad,first};
+            const offsets=ms.map((t,i)=>t-ms[0]-interval*i);
+            const entry={name,span:round(Math.max(...offsets)-Math.min(...offsets)),drift:round(ms.at(-1)-ms[0]-interval*length),max:round(Math.max(...gaps)),eligible,bad,first};
             result.push(entry);
             console.log(JSON.stringify(entry));
         }
@@ -833,6 +934,24 @@ if (values.matrix) {
     assert(toneWave && nativeWaves && !ram[sid] && scheme==='wt');
     runMatrix(...values.matrix.split(',').map(Number));
     process.exit(process.exitCode ?? 0);
+}
+if (values['key-preset'] !== undefined) {
+    const preset = values['key-preset'];
+    assert.match(preset,/^[012]{3}[0123]$/);
+    assert(values.visual && toneWave && sidLane && scheme==='wt' &&
+        !values['all-saw'] && !values['all-tri'] && !startEvery && !values.controls);
+    const [a,b,c,pwm] = [...preset].map(Number);
+    menuToggle();
+    for (const [i,shape] of [a,b,c].entries())
+        if (shape!==ram[toneWave+i]) applyOption(8+i,shape,toneWave+i);
+    selectRow(6);
+    if (ram[sid] && !pwm) tap(A,sid,'Disable PWM');
+    if (pwm) {
+        for (let n=0;n<3 && ram[sidLane]!==pwm;n++) tap(RIGHT,sidLane,'PWM select');
+        if (!ram[sid]) tap(A,sid,'Enable PWM');
+    }
+    assert.equal(ram[sid],pwm);
+    assert.deepEqual([...ram.slice(toneWave,toneWave+3)],[a,b,c]);
 }
 const initialTicks = tickWord(), initialLoops = values.loop ? ram[loops] : 0;
 console.log('GT1', path, hash, { warmup, mode, song, high: ram[high], initialTicks, budget });
@@ -1113,9 +1232,40 @@ let previousNoise, previousGate = false, deferredNoise = 0, noiseLag = 0, longes
 const packetBase = values.live || map.fragments.some(f => f.name === 'pair_dirty') ? address('live',16) : 0;
 let checkedTick = 0, sampledTick = 0, noiseSamples = 0, noiseMiss = 0, noiseFalse = 0, noiseShort = 0, noiseShortMiss = 0;
 const pulses = [0,0,0], seen = [false,false,false];
+// Once per packet at pt_wait, after drawing. Count actual visible tone
+// changes separately from lane visits. E and N can hide a correct key.
+// checkLanes independently verifies the face pixels against this cache.
+const keyStats = liveBase && laneData && fastNoise && noiseFace &&
+    ['ay_note','key_xy','n_last'].every(name=>map.fragments.some(f=>f.name===name)) ?
+    Array.from({length:3},()=>({changes:0,active:0,matched:0})) : null;
+const toneNotes = keyStats && address('ay_note',256);
+const keyXY = keyStats && address('key_xy',170);
+const noiseOverlay = keyStats && address('n_last',3);
+const lastTone = [];
+function sampleKeys() {
+    const key = (x,g) => x && g ? x*4+(g<=8 ? 1 : g<=36 ? 2 : 3) : 0;
+    for (let i=0;i<3;i++) {
+        const p = laneData+12*i, src = liveBase+4+4*i, stats = keyStats[i];
+        const x = ram[p], noise = noiseKeys[ram[noiseOverlay+i]-1];
+        const shown = x===ram[p+4] || x===noise?.x ? 0 : key(x,ram[p+7]);
+        if (lastTone[i]!==undefined && shown!==lastTone[i]) stats.changes++;
+        lastTone[i] = shown;
+        if (!(ram[src+2]&17) || !ram[src+3]) continue;
+        let period = ram[src]+256*ram[src+1], offset = 0;
+        while (period>=256) { period>>=1; offset+=12; }
+        let note = ram[toneNotes+period]-offset;
+        while (note<=0) note+=12;
+        while (note>84) note-=12;
+        const target = ram[keyXY+2*note];
+        if (target===ram[p+4] || target===noise?.x) continue;
+        stats.active++;
+        if (shown===key(target,ram[src+3])) stats.matched++;
+    }
+}
 function sampleNoise() {
     if (sampledTick === count) return;
     sampledTick = count;
+    if (keyStats) sampleKeys();
     if (sweepSeen) {
         const pitch=visualNoise(), livePitch=ram[liveBase+2];
         if (pitch!==livePitch) {
@@ -1437,7 +1587,7 @@ function timings(samples) {
     return {min: pct(0), median: pct(.5), p99: pct(.99), max: pct(1)};
 }
 const gapMs = timings(gaps), decodeMs = timings(decodeCycles);
-const period = cpu.hz / 50;
+const period = rate60 && ram[rate60] ? frameCycles : cpu.hz / 50;
 let skew = 0, minSkew = 0, maxSkew = 0;
 for (const gap of gaps) {
     skew += gap - period;
@@ -1449,7 +1599,7 @@ const cadence = {hz: +(count / seconds).toFixed(4), anomalies,
     spanMs: +((maxSkew - minSkew) * 1000 / cpu.hz).toFixed(3),
     ...(startEvery && {presses: startPresses.length, toggles: pageChanges.length, painted: pageReady.length,
         pageMs: timings(pageCosts), menuGapMs: timings(menuGaps)})};
-const late = gaps.filter(n => Math.abs(n - cpu.hz / 50) > cpu.hz / 1000).length;
+const late = gaps.filter(n => Math.abs(n - period) > cpu.hz / 1000).length;
 console.log('Timing (ms)', {gapMs, decodeMs, outside1ms: late});
 console.log('Playback', {
     frames, seconds, ticks: count, ticksPerSecond: +(count / seconds).toFixed(4),
@@ -1470,6 +1620,7 @@ if (values.summary) console.log(JSON.stringify({song, mode, scheme, high: ram[hi
     buzzTicks, tableTicks, gateTicks, gateChanges, gapMs, decodeMs, late, maxGapMs: maxGap * 1000 / cpu.hz,
     ...(sweepSeen && {deferredNoise, longestNoiseLag}),
     ...(stageAddr && {visual: {scopeChecks,waveStats,restartCount,nonzeroOrigin,rawMissed,rawLongest,rawMax,rawTicks,rawLate,rawFullFrames,dimN, dimP, gateHits, visibleHits, noiseSamples, noiseMiss, noiseFalse, noiseShort, noiseShortMiss, changes: meter.changes, stageCalls: stageCosts.map(a => a.length),
+        ...(keyStats && {toneKeys:keyStats}),
         ...(keyStorePC>=0 && {keyCommits:{immediate:immediateKeys, deferred:deferredKeys, lagMs:timings(keyCommitLag)}}),
         visitGaps: visitGaps.map(g => ({count:g.length,...timings(g)})), renderGaps: renderGaps.map(g => ({count:g.length,...timings(g)})), stageMs: stageCosts.map(timings), paintLagMs: timings(paintLag)}}),
     pitchHash: pitches.digest('hex'), registerHash: registers.digest('hex')}));
@@ -1477,7 +1628,7 @@ assert(count || frames < 3, 'No music ticks');
 if (startEvery) assert.equal(pageChanges.length, startPresses.length, 'Lost Start presses');
 if (values.loop) assert(looped, `No loop within ${budget} frames; increase --frames`);
 
-if (repeatExtra && values.loop && !ram[loopOne] && !ram[repeatExtra]) {
+if (repeatExtra && values.loop && map.tracks.length > 1 && !ram[loopOne] && !ram[repeatExtra]) {
     waitFor(() => !ram[ready], 30, 'Missed track end');
     waitFor(() => ram[ready], 1200, 'Next track never started');
     assert.equal(ram[index], song % map.tracks.length, 'Wrong track after end');
@@ -1490,7 +1641,14 @@ if (repeatExtra && values.loop && !ram[loopOne] && !ram[repeatExtra]) {
     }
 } else if (settings && values.loop) {
     const ptr = address('loop_seconds')+2*(song-1), elapsed = address('elapsed',2);
+    // A single-song ORDER volume stays in the live decoder at the
+    // module loop point. A restart clears ready and resets both counters.
+    const boundary = tickWord();
     scan(); scan();
+    if (map.tracks.length === 1) {
+        assert(ram[ready] && ram[loops] !== initialLoops, 'Single song restarted at EOF');
+        assert(((tickWord()-boundary)&65535) < 6, 'Single song reset its tick counter');
+    }
     const delta = (ram[elapsed]+256*ram[elapsed+1])-(ram[ptr]+256*ram[ptr+1]);
     assert(delta === 0 || delta === 1,'Clock missed loop point');
 }
@@ -1541,8 +1699,13 @@ if (values.controls) {
             }
             // The rapid-edit and ownership tests start on an unmodified
             // preset. Undo the measured preset through the actual menu.
-            if (values['all-saw'] || values['all-tri']) {
-                for (let i=0;i<3;i++) applyOption(8+i,0,toneWave+i);
+            if (victory || values['all-saw'] || values['all-tri']) {
+                if (victory) {
+                    selectRow(6);
+                    if (ram[sid]) tap(A,sid,'Bypass preset for controls');
+                    while (ram[sidLane]!==1) tap(LEFT,sidLane,'Restore lane A');
+                }
+                for (let i=2;i>=0;i--) applyOption(8+i,0,toneWave+i);
                 menuToggle();
                 settle('wavePlaylist');
                 menuToggle();
@@ -1762,9 +1925,14 @@ if (values.controls) {
                     }
                 }
                 if (toneWave) selectRow(7);
+                if (rate60) tap(DOWN,cursor,'Playback rate');
                 tap(DOWN,cursor,'Wrap settings');
                 assert.equal(ram[cursor],0);
                 tap(UP,cursor,'Wrap backwards');
+                if (rate60) {
+                    assert.equal(ram[cursor],rateRow);
+                    tap(UP,cursor,'Previous setting');
+                }
                 if (sidShape && !toneWave) {
                     assert.equal(ram[cursor],8);
                     tap(UP,cursor,'SID gain');

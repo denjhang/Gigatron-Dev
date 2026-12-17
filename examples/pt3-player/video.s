@@ -228,14 +228,10 @@ def scope():
         tryhop(121);label('pt_refresh');PUSH()
         MOVW(R8,R22);MOVQB(3,R22+1);MOVW(R10,R8)
         LD(0x0a);XORI(10);BEQ('.dense')
-        LD(0x0b);XORI(246);BNE('.normal')
-        # The counter now limits completed lanes. A render or plot can
-        # continue after a new deadline check without spending another lane.
-        # Leave 80/94 lines in modes 3/2. Late key work may use 24
-        # of those lines. Starting a full wave needs 46 extra lines.
-        LDW(R9);SUBI(80);BRA('.deadline')
-        label('.normal')
-        LDW(R9);SUBI(94);BRA('.deadline')
+        # Check the deadline between lanes, never between preparing and
+        # painting a key. Reserve 54 lines in modes 2/3, 46 more for the
+        # scope plot. A fresh key may borrow up to 24 of those 54 lines.
+        LDW(R9);SUBI(54);BRA('.deadline')
         label('.dense')
         LDW(R9);SUBI(136)
         label('.deadline')
@@ -244,8 +240,8 @@ def scope():
         # Sample the scanline first. If VSYNC falls between the two loads,
         # an old (late) line on the new frame only shortens the budget.
         LD('videoY');ST(T0)
-        LD('frameCount');SUBW(R22);ST(T1);LDSB(T1);_BGT('.stop');BEQ('.current_frame')
-        ADDI(1);_BLT('.early')
+        LD('frameCount');SUBW(R22);ST(T1);LDSB(T1);_BGT('.overdue');BEQ('.current_frame')
+        ADDI(1);_BLT('.draw')
         LDW(R9);ADDWI(521);BRA('.test')
         label('.current_frame')
         LDW(R9)
@@ -268,8 +264,7 @@ def scope():
         LDWI('draw_stage');PEEK();ST(T0);XORI(4);_BEQ('.age')
         LDW(T1);_BLE('.draw');SUBI(24);_BGT('.age')
         LD(0x0a);XORI(10);_BEQ('.age')
-        LD(T0);_BEQ('.draw');SUBI(1);_BNE('.age')
-        LDWI(v('draw_regs')+9);PEEK();ANDI(2);_BNE('.draw')
+        LD(T0);_BEQ('.draw')
         tryhop(98);label('.age')
         LDWI('last_paint');PEEK();STW(T1)
         LD('frameCount');SUBW(T1);ANDI(255);SUBI(2);_BLT('.stop');STW(T1)
@@ -278,10 +273,6 @@ def scope():
         label('.late')
         LD(0x0a);XORI(10);_BEQ('.stop')
         LDW(T1);SUBI(2);_BLT('.stop')
-        # If the previous turn is six frames old, avoid waiting a
-        # second time for the matching paint after preparing these keys.
-        SUBI(2);_BLT('.draw')
-        label('.early');MOVIW(65536-521,T1)
         label('.draw')
         LDWI('last_paint');POKEA('frameCount')
         CALLI('pt_lane');LDWI('draw_stage');PEEK();_BNE('.budget')
@@ -291,6 +282,13 @@ def scope():
         DEC(R22+1);LD(R22+1);_BNE('.budget')
         label('.stop')
         LDW(R8);POP();RET()
+        label('.overdue')
+        # A budget deficit can persist across many VSYNCs. Don't let
+        # a pending scope sample hold up all three tone keys indefinitely.
+        LDWI('last_paint');PEEK();STW(T1)
+        LD('frameCount');SUBW(T1);ANDI(255);SUBI(5);_BLT('.stop')
+        LDWI('draw_stage');PEEK();SUBI(2);_BLT('.draw')
+        LDWI('draw_stage');POKEQ(0);_BRA('.rotate')
 
     def pitch():
         # R12 = AY period. R13 subtracts octaves for the envelope divider.
@@ -680,31 +678,25 @@ def scope():
     def lane():
         label('pt_lane');PUSH()
         LDWI('draw_stage');PEEK();_BEQ('.prepare');SUBI(3);_BEQ('.prepare')
-        _BGT('.check_lamp');ADDI(1);_BNE('.resume_lane')
-        label('.check_lamp')
         # A deferred snapshot must never light a released envelope.
         LDW(R8);LSLW(2);ADDWI(v('live')+6);PEEK();ANDI(4);_BEQ('.no_scope')
         LDWI('draw_stage');PEEK();XORI(4);_BEQ('.plot_wave')
         CALLI('pt_scope');POP();RET()
         label('.plot_wave');CALLI('pt_scope_pixels');POP();RET()
-        label('.resume_lane')
-        MOVIW('draw_regs',T3);MOVQW(R10,T2);COPYN(24)
-        _BRA('.render')
         label('.prepare')
-        MOVW(T1,R17)
-        # Keep R8/R9/R22 for the raster scheduler. Snapshot at commit.
+        # R8/R9/R22 belong to the scheduler. Consume one live packet
+        # in this turn. Only the eight scope heights can cross a tick.
         LDW(R8);LSLW(2);STW(R10);ADDWI(v('live')+4);STW(R11)
         LDXW(R11,2);STW(R19);ANDI(16);_BEQ('.no_t')
         LD(R19);ORI(1);ST(R19)
         label('.no_t')
         LD(R19);ANDI(5);ST(R19)
         LDW(R10);LSLW();ADDW(R10);ADDWI('lanes');STW(R10)
-        LDXW(R10,8);STW(R20);LDXW(R10,10);STW(R21)
+        LDXW(R10,8);STW(R20);LDW(R8);ADDWI('lane_colors');PEEK();STW(R21)
         MOVQW(0,R16);MOVQW(0,R18)
         LD(R19);ANDI(1);_BEQ('.noise')
         DEEKV(R11);STW(R12);MOVQW(0,R13);CALLI('pt_pitch');STW(R16)
         label('.noise')
-        MOVQB(0,R21+1)
         LDWI(v('live')+3);PEEK();STW(R11);ADDWI('env_row');PEEKA(R20)
         LD(R19);ANDI(4);_BEQ('.compare_lane')
         MOVQW(48,R13);LD(R11);ANDI(11);XORI(10);_BNE('.saw')
@@ -719,17 +711,18 @@ def scope():
         LDXW(R10,10);SUBW(R21);_BNE('.dirty')
         _BRA('.scope_check')
         label('.dirty')
-        LD(R14+1);STW(R12);MOVQB(0,R14+1)
+        MOVW(R10,R17);LD(R14+1);STW(R12);MOVQB(0,R14+1)
         # Reuse a static T lamp and an unchanged shared R13 icon.
         LD(R14);XORW(R19);ANDI(1);_BNE('.update_header')
         LDW(R15);SUBW(R20);_BNE('.update_header')
-        LD(R14+1);ORI(2);ST(R14+1)
+        MOVQB(2,R14+1)
         label('.update_header')
-        # Cache three independent shades before mapping the video bank.
-        LD(R19+1);ADDI(3);_SHRIU(2);ADDWI('key_level');PEEKA(R10)
+        # Compute both inks before switching to the video bank.
+        LD(R19+1);ADDWI('key_level');PEEKA(R10)
         for key,slot,dst in [(R16,None,R10+1),(R18,'shades_e',R15)]:
             LD(key);_BEQ('.tint'+str(key))
-            LD(key+1);ANDI(64);_SHRIU(4);ADDW(R10);ANDI(7);STW(T0)
+            LD(key+1);ANDI(64);_BEQ('.white'+str(key));LDI(4)
+            label('.white'+str(key));ADDW(R10);ANDI(7);STW(T0)
             if slot == 'shades_e':
                 LD(T0);ANDI(3);SUBI(3);_BNE('.shade')
                 LD(R21+1);_BEQ('.shade');DEC(T0)
@@ -739,36 +732,29 @@ def scope():
             PEEKA(dst)
             label('.tint'+str(key))
         LD(R15);ST(R10)
-        # ABC- already reserves a lane turn in the player. Paint its
-        # fresh keys now instead of spilling and rereading 24 bytes.
-        LD(0x0a);XORI(10);_BEQ('.render')
-        LDWI('draw_stage');PEEK();_BNE('.render')
-        # R17 saves the signed scanline difference before COPYN.
-        # Finish fresh keys now if there is enough time for both stages.
-        LDW(R17);ADDI(46);_BLE('.render')
-        MOVQW(R10,T3);MOVIW('draw_regs',T2);COPYN(24)
-        LDWI('draw_stage');POKEQ(1);_BRA('.done')
-        label('.render')
-        LDW(R8);LSLW();ADDW(R8);LSLW(2);ADDWI('lanes');STW(T2)
+        MOVW(R17,T2)
         MOVW(R10,R17);MOVQW(R16,T3);COPYN(12)
-        # Read the live gate at render time, not when preparation started.
+        # R17 protects the current noise overlay during all key fills.
         LDW(R8);ADDWI('n_last');PEEK();_BEQ('.no_overlay')
         SUBI(1);LSLW();LDXW(vAC,'noise_xy')
         label('.no_overlay');STW(R17)
-        # Only update a dim icon. Never overwrite an E edge with the
-        # older flags saved during keyboard preparation.
-        LDW(R8);LSLW(2);ADDWI(v('live')+6);PEEK();ANDI(4);ADDW(R14+1);ST(R14+1)
+        # R19 is still current. Only the inactive lamp needs a gray icon.
+        LD(R19);ANDI(4);ADDW(R14+1);ST(R14+1)
         enter()
-        # A retained key will be fully overwritten, including shade changes.
-        for old,new in [(R11,R16),(R13,R18)]:
+        # Clear only vacated faces. A tone and the shared envelope
+        # can trade keys. The envelope is on top when the two coincide.
+        for old in [R11,R13]:
             LDW(old);_BEQ('.clear'+str(old))
-            SUBW(new);_BEQ('.clear'+str(old))
+            SUBW(R16);_BEQ('.clear'+str(old))
+            LDW(old);SUBW(R18);_BEQ('.clear'+str(old))
             MOVW(old,R15);LDWI(65535);STW(T3);CALLI('pt_paint')
             label('.clear'+str(old))
-        for key,ink in [(R16,R10+1),(R18,R10)]:
-            LD(key);_BEQ('.key'+str(key))
-            MOVW(key,R15);LD(ink);STW(T3);CALLI('pt_paint')
-            label('.key'+str(key))
+        LDW(R16);_BEQ('.envelope');SUBW(R18);_BEQ('.envelope')
+        MOVW(R16,R15);LD(R10+1);STW(T3);CALLI('pt_paint')
+        label('.envelope')
+        LD(R18);_BEQ('.keys_ready')
+        MOVW(R18,R15);LD(R10);STW(T3);CALLI('pt_paint')
+        label('.keys_ready')
         LD(R14+1);ANDI(2);_BNE('.bar')
         # Never overwrite the independently scheduled Nxx strip.
         for x,src,bit in [(33,240,1)]:
@@ -814,14 +800,14 @@ def scope():
         label('.done')
         tryhop(2);POP();RET()
 
-    code = [('IMPORT', name) for name in ('ticks','last_paint','wave_height','wave_cache','env_icons','env_offset','small_font', 'draw_regs', 'draw_stage', 'raw_seen', 'e_seen', 'n_seen', 'e_next', 'panel_dirty', 'live', 'noise_digits', 'noise_tiles', 'noise_xy', 'n_last', 'ay_note', 'env_row', 'palettes', 'shades_e', 'scan_level',
+    code = [('IMPORT', name) for name in ('ticks','lane_colors','last_paint','wave_height','wave_cache','env_icons','env_offset','small_font', 'draw_regs', 'draw_stage', 'raw_seen', 'e_seen', 'n_seen', 'e_next', 'panel_dirty', 'live', 'noise_digits', 'noise_tiles', 'noise_xy', 'n_last', 'ay_note', 'env_row', 'palettes', 'shades_e', 'scan_level',
             'meter_height', 'decimal_pair', 'chop', 'key_xy', 'key_level', 'lanes')]
     if 'pt_small_keys' not in args.opts:
         code.extend([('IMPORT','pwm_cache'), ('IMPORT','pwm_page'), ('IMPORT','native_mode'), ('IMPORT','native_flags'), ('IMPORT','native_seen'), ('IMPORT','tone_wave'), ('CODE','pt_direct_icons',direct_icons),
                      ('CODE','pt_recolor',recolor), ('PLACE','pt_recolor',0x0200,0x7fff),
                      ('IMPORT','sid_shape'), ('IMPORT','sid_voice'), ('IMPORT','tone_cache'), ('EXPORT','pt_icon'), ('IMPORT','sid_icons'),
                      ('CODE','pt_wave_icon',wave_icon), ('PLACE','pt_wave_icon',0x0200,0x7fff),
-                     ('IMPORT','pwm_step'), ('IMPORT','sid'), ('IMPORT','lane_colors'), ('EXPORT','pt_pwm'),
+                     ('IMPORT','pwm_step'), ('IMPORT','sid'), ('EXPORT','pt_pwm'),
                      ('CODE','pt_icon',icon), ('PLACE','pt_icon',0x0200,0x7fff), ('CODE','pt_pwm',pwm), ('PLACE','pt_pwm',0x0200,0x7fff)])
     for name, fn in [('pt_badge',badge),('pt_panel',panel),('paint_noise',paint_noise), ('pt_noise',noise), ('dim_noise',dim_noise), ('pt_pitch',pitch), ('pt_paint',paint), ('pt_title', title),('pt_window',window), ('pt_text4',text4), ('pt_box',box),('pt_column',column),('pt_strip',strip),('pt_spare',spare),('pt_refresh',refresh),('pt_lane',lane),('pt_scope',scope_wave),('pt_scope_pixels',scope_pixels)]:
         code.extend([('EXPORT',name), ('CODE',name,fn), ('PLACE',name,0x0200,0x7fff)])

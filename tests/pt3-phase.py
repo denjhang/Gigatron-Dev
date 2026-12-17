@@ -52,7 +52,7 @@ for i,row in enumerate(regs):
 song.append(253)
 
 
-def selection(files, reader, root, *, phases, profile=None):
+def selection(files, reader, root, *, phases, profile=None, traces=None):
     phases.append(cues)
     return set(bank['GATES'])
 

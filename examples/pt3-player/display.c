@@ -172,7 +172,7 @@ static byte incoming;
 extern byte mix_gain[], repeat_extra, loop_one;
 #ifndef PT_SMALL_KEYS
 extern byte sid[], sid_gain, tone_cache[];
-const byte option_order[] = {8,9,10,6,0,1,2,3,4,5,7};
+const byte option_order[] = {8,9,10,6,0,1,2,3,4,5,7,RATE_OPTION};
 extern unsigned last_p;
 extern void pt_pwm(void);
 
@@ -219,6 +219,7 @@ void sid_edit(byte pressed)
 #endif
 byte option_value(byte item)
 {
+    if (item == RATE_OPTION) return rate60;
 #ifndef PT_SMALL_KEYS
     if (item == SID_OPTION) return sid[0];
     if (item == SID_GAIN_OPTION) return sid_gain;
@@ -232,7 +233,7 @@ static const char gain_text[] =
     "  0% 25% 50% 75%100%125%150%175%200%225%250%275%300%325%350%375%400%";
 /* One pending bit per logical setting. Finish the current strip before
    touching the ring. A second press never restarts a full-page rebuild. */
-static unsigned changes;
+unsigned changes;
 static byte patch_end;
 void show_choice(void)
 {
@@ -324,6 +325,9 @@ static void piece(int row, int item, int n)
     if (settings) {
         int value = option_value(item);
         const char *text;
+        if (item == RATE_OPTION) {
+            text = n == 3 ? (value ? "60HZ" : "50HZ") : "PLAY RATE   " + 4*n;
+        } else
 #ifndef PT_SMALL_KEYS
         if (item >= WAVE_OPTION) {
             if (n == 3) {
@@ -344,7 +348,7 @@ static void piece(int row, int item, int n)
         else if (n == 3) text = gain_text + 4*value;
         else text = (item == 2 ? "NOISE GAIN  " : "HIHAT GAIN  ") + 4*n;
         pt_text4(AT(11 + n*16,89 + 8*row),
-                 makew(n < (item < 2 ? 1 : item < 4 || item >= 7 ? 3 : 2) ? SKY : WHITE, INK), text);
+                 makew(n < (item < 2 ? 1 : item < 4 || item >= 7 || item == RATE_OPTION ? 3 : 2) ? SKY : WHITE, INK), text);
         return;
     }
     pt_strip(AT(11 + 36*n,89 + 8*row), AT(160 + x,10*item + (n >= 2 ? 5 : 0)), 0x0524);
@@ -457,7 +461,7 @@ void list_step(void)
 #ifndef PT_SMALL_KEYS
             next = option_order[next];
 #endif
-            part = next < 2 ? 2 : next < 4 || next >= 7 ? 4 : 3;
+            part = next < 2 ? 2 : next < 4 || next >= 7 || next == RATE_OPTION ? 4 : 3;
             patch_end = next == 1 || next == 4 ? 4 : 5;
         }
         return;

@@ -149,13 +149,72 @@ def compare_duets(dest, header):
     print('Wide shared saw duets, 3:1 and 3:2 gates and OSC4 noise priority OK')
 
 
+def compare_bass(dest, header):
+    # A register fixture exercises the same mixer as PT3 without music
+    # files or a local ZXTune installation. Force both converter paths.
+    song = bytearray(header)
+    trace = bytearray()
+    for lane in range(3):
+        other = (lane+1) % 3
+        for p in (42, 54, 60, 71, 80):
+            t = 48*p - 24
+            for n, (tone, upper) in enumerate([
+                    (t,0), (t,0), (t+8,0), (12*p,0), (24*p+4,0),
+                    (16*p-4,0), (t,0), (t,t//2), (t,t//3), (t,t), (t,t)]):
+                r = bytearray(15)
+                r[7] = 63 ^ (1<<lane)
+                r[8+lane] = 16
+                struct.pack_into('<H',r,2*lane,tone)
+                if upper:
+                    r[7] ^= 1<<other
+                    r[8+other] = 16
+                    struct.pack_into('<H',r,2*other,upper)
+                r[11],r[13] = (p//2,14) if upper else (p,12)
+                trace.extend(r)
+                song.append(255)
+                for reg in range(14 if n in (0,4,7) else 13):
+                    song.extend([reg,r[reg]])
+    song.append(253)
+    bank = pack['buzz_bank']
+    original = bank['select']
+    results = []
+    try:
+        for fast in (False, True):
+            def select(*args, traces, **kwargs):
+                if fast:
+                    traces.append(trace*2)
+                return set(bank['GATES'])
+            bank['select'] = select
+            name = 'bass'+str(int(fast))
+            path, edges = dest/(name+'.json'), dest/(name+'.edges')
+            replay(dest, name, {'bass.psg':song}, '--loop', '--trace',path,'--edges',edges)
+            fragments = json.loads((dest/(name+'.gt1.map.json')).read_bytes())['fragments']
+            assert any(f['name']=='bass_locks' for f in fragments) == fast
+            rows = json.loads(path.read_bytes())
+            # The noise permutation follows the real raster, not the PT3 tick.
+            results.append(([row[:3]+[row[3][:1]+row[3][2:]] for row in rows],
+                            json.loads(edges.read_bytes())))
+    finally:
+        bank['select'] = original
+    assert results[0] == results[1], 'cached bass changed the mixer or moving gate'
+
+
 def main():
     with tempfile.TemporaryDirectory(dir=ROOT/'build') as folder:
         dest = Path(folder)
         compare_instruments(dest)
+        # Position 0 lasts two seconds, then the second position
+        # loops. The transition must keep ready, ticks and the PT3 clock.
+        replay(dest, 'one-track', {'loop.pt3': module(0x72)}, '--loop','--visual')
         replay(dest, 'transport', {'low.pt3': module(0x70), 'high.pt3': module(0x80)},
                '--settings-test', 'order')
+        for compact in (False,True):
+            replay(dest, 'rate-small' if compact else 'rate',
+                   {'slow.pt3': module(0x70), 'fast.pt3': module(0x80)},
+                   '--settings-test', 'rate', compact=compact)
+        print('50/60 Hz rate, menu pixels, pause and track changes OK')
         header = b'PSG' + bytes([26]) + bytes(12)
+        compare_bass(dest,header)
         compare_duets(dest,header)
         mix = bytes([255,0,40,1,0,2,29,3,0,4,13,5,0,6,4,7,24,8,15,9,15,10,15])
         replay(dest, 'mix', {'mix.psg': header + mix + bytes([255])*600 + bytes([253])},

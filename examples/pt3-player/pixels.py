@@ -76,7 +76,7 @@ def emit(array):
     array('key_xy', [0] + [7 + 21 * (i // 12) + pitch_x[i % 12] +
                           256 * shape[i % 12] for i in range(84)])
     # BBGGRR. Quantize offline, preserving a visible first step at low gain.
-    array('key_level', [min(3,1+(i>=3)+(i>=10)) if i else 0 for i in range(17)], 'byte')
+    array('key_level', [1+(i>8)+(i>36) if i else 0 for i in range(64)], 'byte')
     for name, ink in zip('abce', (0x03, 0x0f, 0x0c, 0x33)):
         shades = []
         for base in (63, 0):

@@ -97,50 +97,7 @@ def intro(regs, triangle, bank, array):
     array('intro_steps',packets)
 
 
-def glide_wave(period, saw):
-    """Fit the B square, the shared E=3 ramp and their sidebands in 64 bins."""
-    from cmath import exp, pi
-    envelope = 1773400 / (256 * 3)
-    square = 1773400 / (16 * period)
-    # One 15-bit GT phase step drives an integer number of cycles of
-    # both sources. Fit the two audible lines, including key rounding.
-    quantum = 7812.5 / 32768
-    choices = []
-    for m in range(2, 25):
-        n = round(m * square / envelope)
-        if not 0 < n < m:
-            continue
-        step = round((n*square + m*envelope) / ((n*n + m*m) * quantum))
-        base = step * quantum
-        choices.append(((n*base-square)**2 + (m*base-envelope)**2, m, n, base))
-    _, m, n, base = min(choices)
-
-    # Multiply the square gate by the exponential AY ramp in frequency
-    # space. Keep the difference component even when the sum is ultrasonic.
-    # Limit both the 64-bin table and the ROM's 7812.5 Hz readout.
-    ramp = [sum(x * exp(-2j*pi*h*(i+.5)/64) for i,x in enumerate(saw))/64
-            for h in range(4)]
-    coeffs = {}
-    for h in range(4):
-        for g in (0,-1,1,-3,3,-5,5):
-            k = h*m + g*n
-            if (not h and g < 0) or not 0 < abs(k) < 32 or abs(k)*base > 3850:
-                continue
-            gate = .5 if not g else 1j/(pi*g)
-            # The GT readout attenuates the 2.31 kHz ramp more than
-            # the lower square. Equalise the two lines at the output.
-            if h == 0 and g == 1:
-                gate *= .86
-            coeffs[k] = coeffs.get(k,0) + ramp[h]*gate
-    values = [2*sum((v*exp(2j*pi*k*i/64)).real for k,v in coeffs.items())
-              for i in range(64)]
-    # Keep the DAC offset constant between frames, leaving headroom for
-    # constructive interference. A small level boost compensates for the
-    # removed harmonics.
-    return base, [max(0,min(63,round(25 + 1.45*x))) for x in values]
-
-
-def glides(regs, saw, key, array):
+def glides(regs, saw, key, array, glide_wave):
     offsets = [0]*70
     tables = [0,0]
     for i in range(0,len(regs),15):

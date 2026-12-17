@@ -12,7 +12,7 @@ extern void pt_commit(unsigned *packet);
 extern void show_song(int count);
 extern void show_mode(void);
 extern void show_choice(void);
-byte repeat_extra, loop_one;
+byte repeat_extra, loop_one, rate60;
 /* The menu and mixer share the same quarter-scale gain settings. */
 byte mix_gain[2] = {6,10};
 extern byte option_value(byte item);
@@ -23,7 +23,7 @@ static byte transport_age;
 unsigned elapsed;
 static byte subsecond, time_loop;
 extern void list_step(void);
-extern byte list_dirty;
+extern byte list_dirty, last_paint;
 extern int pt_spare(int frame, int line);
 extern int pt_refresh(int frame, int line, int bar);
 /* ROM scanline dispatch entries B/C/D at $0a..$0c. */
@@ -44,7 +44,7 @@ extern void extra_tick(void);
 #define OBJECT(i) (song + (LE(song + ((i) - PT_TRIM)) - PT_TRIM))
 
 extern unsigned chop;
-unsigned int ticks, packet[8], preview[8], live[8], draw_regs[12];
+unsigned int ticks, packet[8], preview[8], live[8], draw_regs[4];
 byte draw_stage;
 #ifndef PT_SMALL_KEYS
 /* PWM lane, cached width+1, 16-bit beat phase and audible width+1.
@@ -610,16 +610,44 @@ static void align_tones(void)
 }
 #endif
 
+#ifdef PT_GLIDE
+static const unsigned *glide_next;
+static unsigned glide_epoch, glide_due;
+const unsigned *glide_active;
+#endif
+
 /* Decode ahead; commit all four voices together at the next music deadline. */
 extern void pt_frame(void);
+#ifdef PT_PHRASE
+const byte **phrase_next;
+byte phrase_tick;
+#endif
 static void advance(void)
 {
+#ifdef PT_PHRASE
+    if (phrase_tick == PHRASE_SPAN) {
+        phrase_tick = 0;
+        phrase_next += 8;
+        if (!*phrase_next) {
+            ++loops;
+            phrase_next = phrase_score;
+        }
+    }
+    pt_frame();
+    ++phrase_tick;
+    return;
+#else
 #ifdef HAS_PSG
     if (!song) { extra_tick(); return; }
 #endif
     if (!countdown) {
         if (wrapped) {
             loops++; wrapped = 0;
+#ifdef PT_GLIDE
+            glide_epoch = ticks - (loop_seconds[song_index]*50 + loop_fraction[song_index]);
+            glide_next = glide_events + glide_loop[song_index];
+            glide_due = *glide_next + glide_epoch;
+#endif
 #ifdef PT_PHASE
             /* Musical time resumes at the module loop, not tick zero. */
             phase_epoch = ticks - (loop_seconds[song_index]*50 + loop_fraction[song_index]);
@@ -630,11 +658,21 @@ static void advance(void)
         pt_cell(voices + 2);
         countdown = speed;
     }
+#ifdef PT_GLIDE
+    /* Consume cues even while another sound mode owns the oscillator. */
+    glide_active = NULL;
+    if (ticks == glide_due && *glide_next != 65535) {
+        glide_active = glide_waves + glide_next[1];
+        glide_next += 2;
+        glide_due = *glide_next + glide_epoch;
+    }
+#endif
     pt_frame();
     if (!--countdown) {
         row_tick = ticks + 1;
         next_row();
     }
+#endif
 }
 
 static void init_module(void)
@@ -689,9 +727,15 @@ static void init_module(void)
         voices[i].orn = ornaments[0];
         voices[i].volume = 15 << 4;
     }
+#ifdef PT_PHRASE
+    phrase_next = phrase_score;
+    phrase_tick = 0;
+    env_add = retrigger = 0;
+#else
     pattern();
     row_tick = wrapped = read_b = 0;
     pt_cell(voices);
+#endif
 }
 
 /* Keep the requested track separate from the one being painted. Never
@@ -714,6 +758,36 @@ int poll_song(void)
     return requested != song_index;
 }
 
+#if defined(PT_VICTORY) && !defined(PT_SMALL_KEYS)
+/* Day of Victory keeps its own Start settings. Swap only at a boundary,
+   never in the tick loop. Re-entering either group restores manual edits. */
+byte victory_track = PT_VICTORY;
+static void select_preset(void)
+{
+    extern byte sid_lane;
+    extern unsigned changes;
+    static byte active;
+    static byte other[] = {1,0,1, 2,2,1}; /* A/B/C, PWM, lane, 60 Hz */
+    byte i, old;
+    if (active == (song_index == victory_track)) return;
+    active ^= 1;
+    for (i=0; i<3; ++i) {
+        tone_reset_label(i);
+        old = tone_wave[i]; tone_wave[i] = other[i]; other[i] = old;
+    }
+    old = sid[0]; sid[0] = other[3]; other[3] = old;
+    old = sid_lane; sid_lane = other[4]; other[4] = old;
+    old = rate60; rate60 = other[5]; other[5] = old;
+    tone_select();
+    /* Auto-advance may occur while the four synthesis rows or RATE
+       are visible. Patch the same value cells as manual edits. */
+    if (settings) {
+        changes |= 15 | (1 << RATE_OPTION);
+        list_dirty = 1;
+    }
+}
+#endif
+
 static void begin(void)
 {
     chop = 0; sound_all_off();
@@ -734,6 +808,9 @@ static void begin(void)
         show_song(SONG_COUNT);
         clock_paint(0, durations[song_index]);
         if (requested != song_index) continue;
+#if defined(PT_VICTORY) && !defined(PT_SMALL_KEYS)
+        select_preset();
+#endif
         song = songs[song_index];
 #ifdef HAS_PSG
         if (!song) extra_begin();
@@ -749,6 +826,11 @@ static void begin(void)
         intro_origin = 0;
 #endif
 #endif
+#ifdef PT_GLIDE
+        glide_epoch = 0;
+        glide_next = glide_events + glide_start[song_index];
+        glide_due = *glide_next;
+#endif
         noise_epoch = 256;
         advance();
         if (!poll_song()) break;
@@ -761,6 +843,7 @@ int main(void)
     byte last, keys, pressed, frame, bar = 0;
     unsigned line;
     high = 2;
+    rate60 = 0;
 #ifndef PT_SMALL_KEYS
     sid_shape = 0;
     sid[0] = 0;
@@ -802,6 +885,7 @@ int main(void)
             if (*phase_next == ticks - phase_epoch) align_tones();
 #endif
             ticks++;
+            /* Track position and loop cues are always in 50-tick source time. */
             if (++subsecond == 50) {
                 subsecond = 0;
                 ++elapsed;
@@ -822,8 +906,12 @@ int main(void)
            in the previous frame, hence the signed wraparound test. */
         if ((signed char)(frameCount - frame) > 3) frame = frameCount - 2;
         frame++;
-        line += 104;
-        if (line >= 521) { line -= 521; frame++; }
+        /* 50 Hz adds 104 lines to each frame. At 60 Hz stay locked to
+           the current raster line (31250 / 521 Hz). Keep OSC keys intact. */
+        if (!rate60) {
+            line += 104;
+            if (line >= 521) { line -= 521; frame++; }
+        }
         keys = ~buttonState;
         if (keys != last) {
             pressed = keys & ~last;
@@ -891,6 +979,7 @@ int main(void)
 #endif
                         mix_gain[item-2] = value;
                     } else if (item == 4) repeat_extra ^= 1;
+                    else if (item == RATE_OPTION) rate60 ^= 1;
 #ifndef PT_SMALL_KEYS
                     else if (item == SID_OPTION) sid_edit(pressed);
                     else if (item >= WAVE_OPTION) {
@@ -928,20 +1017,36 @@ change_song:
         if (loops != time_loop) {
             /* The final packet has played. Native repeats retain the PT3
                loop point. Starting a new track replays its introduction. */
+            /* A one-track volume already has the first loop packet
+               queued. Calling begin() would silence it and redraw the page. */
+#if SONG_COUNT > 1
             if (!loop_one && loops > repeat_extra) {
                 navigate(buttonRight);
                 goto change_song;
             }
+#endif
             time_loop = loops;
             elapsed = loop_seconds[song_index];
             subsecond = loop_fraction[song_index];
             clock_pending = 2;
         }
+        /* With the transport and digits clean, the assembly scheduler
+           already checks the raster before each key, including late ticks. */
+        if (!list_dirty && !clock_pending && !panel_dirty &&
+            RASTER_B != 10 && !(loaded == 220 && gate_load && (ticks & 7))) {
+            panel_age = 0;
+            bar = pt_refresh(frame, gate_load ? line - 84 : line, bar);
+            continue;
+        }
         /* Reuse pt_spare's 184-line safety margin to test the actual
            deadline. Preserve pending work when audio is already due. */
         if (RASTER_B != 10 && !list_dirty && !clock_pending &&
-            (signed char)(frameCount - frame) >= 0 && !pt_spare(frame, line + 184))
+            (signed char)(frameCount - frame) >= 0 && !pt_spare(frame, line + 184)) {
+            /* Even an overloaded mixer must rotate the keyboard. */
+            if ((byte)(frameCount - last_paint) >= 5)
+                bar = pt_refresh(frame, line, bar);
             continue;
+        }
         /* Two-cycle sweeps need a live WT upload at commit. Keep the
            deadline free, but reserve a regular turn for the keyboard. */
         if (loaded == 220 && gate_load && (ticks & 7) && !list_dirty && !clock_pending) {

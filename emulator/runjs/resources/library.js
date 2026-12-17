@@ -122,7 +122,12 @@ export function attachLibrary(current, load) {
                     bach ? groups[3] : /^music/i.test(f.name) ? groups[4] : groups[5];
                 const display = yearly ? (f.tracks.length === 1 ? f.tracks[0] : '第 ' + yearly[3] + ' 卷') : group === groups[2] ? 'music_128k.gt1' :
                     group === groups[3] || group === groups[4] ? title : f.name;
-                return {...f, display, group, year: yearly?.[2] || '', volume: Number(yearly?.[3] || album?.[2] || 1),
+                // Split albums keep the original URL. The builder reserves
+                // 8000 + 5 * original volume + part (1..4) for continuations.
+                const number = Number(yearly?.[3] || album?.[2] || 1);
+                const volume = number >= 8006 && number < 9000 && number % 5
+                    ? (number - 8000) / 5 : number;
+                return {...f, display, group, year: yearly?.[2] || '', volume,
                     search: [group, display, f.name, ...f.tracks].join(' ').toLowerCase()};
             }).sort((a, b) => (Number(b.year) || 0) - (Number(a.year) || 0) || a.volume - b.volume || a.display.localeCompare(b.display, 'en', {numeric: true}));
             panel.hidden = false;

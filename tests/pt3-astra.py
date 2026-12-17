@@ -25,7 +25,8 @@ def row(tone, mixer=16, shape=12, a=15):
 periods = sorted(set(range(52, 58)) | set(range(52, 122, 3)))
 regs = b''.join(map(row, periods))*4
 regs += row(59, mixer=18) + row(60, shape=14) + row(62, a=31)
-profile['glides'](regs, saw, pack['key'], emit)
+wave = runpy.run_path(str(root / 'tools/pt3/glides.py'))['glide_wave']
+profile['glides'](regs, saw, pack['key'], emit, wave)
 bank = tables['glide_tables']
 offsets = tables['glide_offsets']
 assert len(bank) == 2+66*len(periods)

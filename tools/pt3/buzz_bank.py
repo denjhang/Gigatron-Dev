@@ -43,6 +43,61 @@ def ratio_bank():
     return tuple(rows)
 
 
+def bass_locks(traces, slopes):
+    """Select moving saw bass lines and precompute tune_buzz's signed drift."""
+    from collections import Counter
+    locks = Counter()
+    changes = 0
+    pair = False
+    for stream in traces:
+        previous = None
+        for i in range(0, len(stream), 15):
+            r = stream[i:i+15]
+            if r[12] or r[13] not in (12, 14):
+                continue
+            lanes = [j for j in range(3) if r[8+j] & 16]
+            tones = [r[2*j] + 256*(r[2*j+1] & 15) for j in lanes if not r[7] & (1 << j)]
+            p = r[11]
+            if r[13] == 14:
+                if len(tones) == len(lanes) == 2:
+                    high, low = sorted(tones)
+                    pair |= abs(2*high-low) <= 4 and abs(low-96*p) <= low//32
+                continue
+            if len(tones) != 1 or len(lanes) != 1 or not 32 <= p <= 85:
+                continue
+            t = tones[0]
+            if abs(t-48*p) <= t//32:
+                # Extended bass lock, slope at the midpoint. Integer
+                # division in tune_buzz truncates towards zero.
+                index, anchor = 4, 48*p
+                drift = int((t-anchor)*slopes[(t+anchor)//64]/4)
+            elif abs(t-24*p) <= 24 or abs(t-16*p) <= 24:
+                index = 10 if abs(t-24*p) <= 24 else 2
+                base = (24 if index == 10 else 16)*p
+                anchor = base if t >= 1024 and index == 2 else 0
+                drift = int((t-base)*slopes[t//16]/(2 if index == 10 else 1))
+                if abs(drift) > 128:
+                    continue
+            else:
+                continue
+            if previous is not None and previous != index:
+                changes += 1
+            previous = index
+            locks[t, p, index, anchor, drift] += 1
+
+    # Steady bass notes are already cached by the player. Only pay for
+    # this table on repeated ratio switches involving the triple ramp.
+    if changes < 16 or sum(locks.values()) < 128 or not any(k[2] == 4 for k in locks):
+        return None, False
+    table = [0]*256
+    for (t, p, index, anchor, drift), _ in locks.most_common():
+        # Match pt_buzz. Both tags are verified before using a slot.
+        slot = (((t+p) >> 4) & 63)*4
+        if not table[slot]:
+            table[slot:slot+4] = [t, p+256*index, anchor, drift & 65535]
+    return table, pair
+
+
 def scan(regs):
     bank = ratio_bank()
     used = 0
@@ -149,7 +204,7 @@ def phase_events(regs, loop=0):
     return sorted(events)
 
 
-def select(files, reader, root, *, phases=None, profile=None):
+def select(files, reader, root, *, phases=None, profile=None, traces=None):
     # The helper is linked against libzxtune, including its AYM device.
     # Use isolated jobs: two parallel volumes can contain the same PT3.
     exe = root/'build/ay-converter/ref.exe'
@@ -158,7 +213,7 @@ def select(files, reader, root, *, phases=None, profile=None):
     env = os.environ.copy()
     env['PATH'] = env.get('MINGW_BIN', 'D:/msys64/mingw64/bin') + os.pathsep + env['PATH']
     selected = set()
-    anchors = []
+    anchors, streams = [], []
     try:
         with tempfile.TemporaryDirectory() as folder:
             d = Path(folder)
@@ -171,23 +226,36 @@ def select(files, reader, root, *, phases=None, profile=None):
                     if pos < song.loop:
                         loop += speed
                 key = hashlib.sha256(data).hexdigest()[:20]
-                (d/(key+'.pt3')).write_bytes(data)
-                subprocess.run([exe], cwd=d, env=env, input=(key+'\n').encode(),
-                               check=True, timeout=90, stdout=subprocess.DEVNULL)
-                fields = (d/(key+'.result')).read_text().split()
-                buf = (d/(key+'.regs')).read_bytes()
+                # Opt in to a local ZXTune archive only when the source
+                # bytes match. The same frame/format checks apply below.
+                cache = os.environ.get('PT3_TRACE_CACHE')
+                source = Path(cache) if cache else d
+                if not (cache and all((source/(key+ext)).is_file()
+                                      for ext in ('.pt3', '.result', '.regs'))
+                        and (source/(key+'.pt3')).read_bytes() == data):
+                    source = d
+                    (d/(key+'.pt3')).write_bytes(data)
+                    subprocess.run([exe], cwd=d, env=env, input=(key+'\n').encode(),
+                                   check=True, timeout=90, stdout=subprocess.DEVNULL)
+                fields = (source/(key+'.result')).read_text().split()
+                buf = (source/(key+'.regs')).read_bytes()
                 if (not 0 < ticks < 180000 or len(fields) != 4 or fields[3] != 'PT3'
                         or list(map(int, fields[:2])) != [ticks,ticks]
                         or len(buf) != 15*int(fields[2]) or len(buf) < ticks*15):
                     raise ValueError(f'incomplete ZXTune trace for {f.name}')
-                selected.update(scan(buf[:ticks*15]))
+                trace = buf[:ticks*15]
+                selected.update(scan(trace))
+                if traces is not None:
+                    streams.append(trace)
                 if profile is not None and len(files)==1:
-                    profile[key] = buf[:ticks*15]
+                    profile[key] = trace
                 if phases is not None:
-                    anchors.append(phase_events(buf[:ticks*15], loop))
+                    anchors.append(phase_events(trace, loop))
     except (OSError, ValueError, subprocess.SubprocessError) as err:
         print('Using complete AY gate bank', err)
         return set(GATES)
+    if traces is not None:
+        traces.extend(streams)
     if phases is not None:
         phases.extend(anchors)
     print('ZXTune AY gates', [g for g in GATES if g in selected])

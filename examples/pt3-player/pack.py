@@ -1,4 +1,5 @@
 """Validate local single-AY tracks and emit modules, UI data and chip constants."""
+from hashlib import sha256
 import json
 import re
 from pathlib import Path
@@ -157,6 +158,9 @@ def emit(work, files, *, archive=False):
         raise ValueError('keep non-PT3 formats in separate volumes')
     if kinds.count('psg') > 1:
         raise ValueError('only one PSG stream per volume')
+    phrases = runpy.run_path(str(ROOT/'tools/pt3/phrases.py'))
+    victory = next((i for i, path in enumerate(files) if kinds[i] == 'pt3'
+                    and sha256(path.read_bytes()).hexdigest() == phrases['MODULE']), None)
     with (work / 'album.h').open('w', encoding='ascii') as out:
         # Dense albums already carry titles and credits.
         # Omit the duplicate PT3 text, retaining the table at byte 99.
@@ -202,16 +206,18 @@ def emit(work, files, *, archive=False):
         array('ay_saw', saw, 'byte')
         # One AY ramp gated by several square cycles. Integrate partial
         # bins so non-power-of-two ratios keep an even duty cycle.
-        phases = []
+        phases, traces = [], []
+        glide = runpy.run_path(str(ROOT/'tools/pt3/glides.py'))
         profile = {}
-        selected = buzz_bank['select'](files, reader, ROOT, phases=phases, profile=profile)
+        selected = buzz_bank['select'](files, reader, ROOT, phases=phases, profile=profile, traces=traces)
         if profile:
             astra = runpy.run_path(str(ROOT/'tools/pt3/astra.py'))
             if astra['TRACK'] in profile:
                 print('#define PT_SCAN 1', file=out)
                 astra['emit'](profile[astra['TRACK']],tri,key,array)
                 astra['intro'](profile[astra['TRACK']],tri,buzz_bank,array)
-                astra['glides'](profile[astra['TRACK']],saw,key,array)
+                astra['glides'](profile[astra['TRACK']],saw,key,array,glide['glide_wave'])
+                traces.clear()  # Dedicated profile already owns the table.
         for n in (*range(3, 9), 16):
             if n not in selected:
                 continue
@@ -295,11 +301,35 @@ def emit(work, files, *, archive=False):
         print('#ifdef PT_SMALL_KEYS', file=out)
         array('step_base', bases)
         print('#else', file=out)
+        if victory is not None:
+            print('#define PT_VICTORY', victory, file=out)
+            print('#define PT_WIDE_KEY 1', file=out)
+            print('#ifdef PT_WIDE_KEY', file=out)
+            # PWM only admits a carrier below keyH=54. After rounding
+            # the seven-bit fraction the largest phase index is 216.
+            array('sid_delta', [(k*k+1)//2 for k in range(217)])
+            array('packed_tail', [(k & 127) | ((k >> 7) << 8) for k in steps])
+            print('#else', file=out)
         array('step_lo', [k & 255 for k in steps[:1024]], 'byte')
+        if victory is not None:
+            print('#endif', file=out)
         print('#endif', file=out)
         # Gate displacement in 1/64 bin per tick per period of detuning.
-        array('slope', [min(255, round(16 * 4096 * CLOCK / (256 * 50 * (16*i+8)**2)))
-                        for i in range(256)], 'byte')
+        slopes = [min(255, round(16 * 4096 * CLOCK / (256 * 50 * (16*i+8)**2)))
+                  for i in range(256)]
+        array('slope', slopes, 'byte')
+        locks, paired = buzz_bank['bass_locks'](traces, slopes)
+        if locks:
+            # Only store the open bins. The closed half is written as zeros.
+            print('#define PT_BASS 1', file=out)
+            array('bass_bins', [saw[(3*i) & 63] for i in
+                                (*range(32,64), *range(16,32), *range(48,64))], 'byte')
+            if paired:
+                print('#define PT_BASS_PAIR 1', file=out)
+                array('bass_pair', [tri[(3*i) & 63] if i & bit else 0
+                                    for i in range(64) for bit in (32, 16)], 'byte')
+            array('bass_locks', locks)
+            print('/* end PT_BASS */', file=out)
         array('clamp_gain', [0]*15 + list(range(16)) + [15]*15, 'byte')
         # Direct word addressing saves a pointer lookup on every audible
         # pulse. The compact build shortens this table at period 256.
@@ -343,6 +373,11 @@ def emit(work, files, *, archive=False):
         if 'pt2' in kinds and 'pt3' in kinds:
             array('volume_alt', [gains[(17*a+(a>7))*b//256] for a in range(16) for b in range(16)], 'byte')
         pointers, labels, credits, lengths = [], [], [], []
+        # Match the original module, independent of title, packing order,
+        # trace cache and the optional single-song phrase accelerator.
+        if len(files) == len(traces) == 1 and locks and kinds == ['pt3']:
+            phrases['emit'](
+                files[0], traces[0], gains, array, out)
         durations, repeats = [], []
         for i, path in enumerate(files):
             data = path.read_bytes()
@@ -356,6 +391,21 @@ def emit(work, files, *, archive=False):
             else:
                 array(f'track{i}', data[trim:], 'byte')
                 pointers.append(f'track{i}')
+                if i == victory and len(files)>1:
+                    # Three drum instruments with a fixed 3..10 sustain.
+                    # Verify the exact invariants used by the vCPU shortcut.
+                    hits = []
+                    for sample in (1,10,13):
+                        j = 105 + sample*2
+                        base = int.from_bytes(data[j:j+2], 'little')
+                        assert data[base:base+2] == bytes((3,11))
+                        for row in range(11):
+                            first, flags, lo, hi = data[base+2+4*row:base+6+4*row]
+                            assert first == (129 if row==10 else 1)
+                            assert flags & 0x30 == 0 and not (lo or hi)
+                        hits.append(f'track{i}+{base-trim}')
+                    print('#define PT_HITS 1', file=out)
+                    print('const byte *hit_samples[] = {', ','.join(hits), '};', file=out)
                 module = reader['validate'](data, archive=archive)
                 ticks = repeat = 0
                 for pos, _, speed, _ in module.rows():
@@ -378,6 +428,18 @@ def emit(work, files, *, archive=False):
             lengths.append(f'{seconds // 60:02d}:{seconds % 60:02d}')
             durations.append(max(1, seconds))
             repeats.append(repeat)
+        if traces and set(kinds) == {'pt3'}:
+            sequences = [glide['detect'](r) for r in traces]
+            # Do not let a synthetic or very dense song overflow a
+            # 16-bit cursor or force an unbounded wave bank into GLCC.
+            slots = {event[1:] for seq in sequences for event in seq}
+            cost = 70*len(slots) + 4*sum(len(seq)+bool(seq) for seq in sequences)
+            if slots and cost <= 4096:
+                # Optional data is indivisible. A failed link can drop this
+                # section without changing the decoder or the other banks.
+                print('#define PT_GLIDE 1', file=out)
+                glide['emit'](sequences, repeats, saw, key, array)
+                print('/* end PT_GLIDE */', file=out)
         if any(phases):
             # Four bytes per correction, shared end marker for empty tracks.
             print('#define PT_PHASE 1', file=out)
