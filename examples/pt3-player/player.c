@@ -411,8 +411,10 @@ static unsigned tune_buzz(unsigned key, unsigned t, byte reverse)
             edge = 0;
             gate_load = wt_curve = p == 1 ? ay_saw : shape == 14 ? ay_triangle : ay_down;
         }
-        /* The origin table only covers ratios up to eight. */
-        restart_lane = retrigger = 0;
+        /* The folded saw still needs the R13 attack. The origin table
+           can align up to eight ramps without resetting the square. */
+        if (p != 1 || n > 8) restart_lane = 0;
+        retrigger = 0;
         cached_word = buzz_word = makew(1 ^ reverse, 64);
         if (p == 1) return cached_key = 0x8000 | t;
         return cached_key = buzz_keys[2*n];

@@ -524,6 +524,33 @@ if (values['settings-test']) {
             assert.deepEqual(Array.from({length:64},(_,i)=>ram[0x702+4*i]),square);
             assert.deepEqual([ram[0x1fb],ram[0x2fb],ram[0x3fb]],[2,2,2]);
         }
+    } else if (test === 'pair-release') {
+        menuToggle();
+        applyOption(9,1,toneWave+1);
+        const mask=address('pair_dirty');
+        const curve=address('ay_saw',64);
+        let releases=0;
+        for (let i=0; i<96; i++) {
+            const old=ram[ticks];
+            for (let n=0; n<6*frameCycles && ram[ticks]===old; n++) { cpu.tick(); vga.tick(); }
+            assert.notEqual(ram[ticks],old);
+            const phase=(tickWord()-1)%32;
+            if (phase<16) {
+                assert.equal(ram[mask],16);
+                assert.equal(ram[0x2fb]&3,2,'B must yield to the paired envelope');
+                for (let x=0; x<64; x++) {
+                    const sample=ram[curve+((2*x)&63)];
+                    assert.equal(ram[0x701+4*x],x&32 ? sample : 0,'Lower octave bin '+x);
+                    assert.equal(ram[0x703+4*x],x&16 ? sample : 0,'Upper octave bin '+x);
+                }
+            } else {
+                if (phase===16) releases++;
+                assert.equal(ram[mask],0,'Stale octave owner');
+                const slot=ram[0x2fb]&3;
+                for (let x=0; x<64; x++) assert.equal(ram[0x700+4*x+slot],x,'B saw bin '+x);
+            }
+        }
+        assert.equal(releases,3);
     } else if (test === 'overlay') {
         const square=Array.from({length:64},(_,i)=>ram[0x702+4*i]);
         const down=address('ay_down',64), edgeAddr=address('edge');

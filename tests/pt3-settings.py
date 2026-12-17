@@ -36,7 +36,11 @@ def instrument_fixture():
                  0x60, 0xd0, 0xd0, 1, 0x71, 1, 2, 0, 0xd0, 0xc0,
                  0xb0, 0x74] + [0xd0]*10 + [0])
     struct.pack_into('<H', data, 107, len(data))
+    # Transient N/E and tone deltas must leave the next row unchanged.
+    # Store a tone offset once, reuse it, then cross the signed boundary.
     lines = [(0x80, 0x8f, 0), (1, 0x0f, 0), (0xc0, 0x8e, 0),
+             (3, 0x0f, -5), (62, 0x8f, 1), (1, 0x8f, 0),
+             (1, 0xcf, 32767), (1, 0x8f, -3), (1, 0xcf, 4),
              (0, 0x0f, 0), (1, 0x9f, 0), (1, 0xcf, 3),
              (5, 0x2c, 0), (4, 0xac, 0), (1, 0x8d, 0)]
     data.extend([0, len(lines)])
@@ -89,6 +93,62 @@ def replay(dest, name, items, *args, compact=False):
                    cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
 
 
+def compare_duets(dest, header):
+    # GoAdReAM: two T+E users, with a third lane alternating between
+    # silence and noise. Vary voice order so this cannot depend on A/B/C.
+    song = bytearray(header)
+    cases = []
+    for low, high in [(0,1), (1,0), (0,2), (2,0), (1,2), (2,1)]:
+        drum = 3-low-high
+        for bass, env, cycles, shape in [(788,149,1,8), (394,37,2,8),
+                                         (331,31,2,12), (394,74,1,12)]:
+            for noisy, tone in enumerate((50,56,62)):
+                regs = {7: 56 | (1<<drum), 8+low:16, 8+high:16, 8+drum:0,
+                        6:4, 11:env, 12:0}
+                if not noisy:
+                    regs[13] = shape
+                if noisy == 1:
+                    regs[7] ^= 8<<drum
+                    regs[8+drum] = 10
+                for lane, period in [(low,bass), (high,tone)]:
+                    regs[2*lane], regs[2*lane+1] = period%256, period//256
+                song.append(255)
+                for r,v in sorted(regs.items()):
+                    song.extend([r,v])
+                cases.append((low,high,env*cycles,shape,tone,noisy==1))
+    # Away from a harmonic the two square pitches must survive. OSC4
+    # carries the common ramp only while it is free.
+    for tone,env,noise in [(50,42,False),(56,45,True),(62,48,False),(278,156,False)]:
+        song.extend([255,0,tone%256,1,tone//256,4,20,5,3,6,4,7,42 if noise else 58,
+                     8,16,9,10 if noise else 0,10,16,11,env,12,0,13,8])
+        cases.append((2,0,env,None,tone,noise))
+    song.append(253)
+    def step(div):
+        k = pack['key'](pack['CLOCK']/(16*div))
+        return [k&127,k>>8]
+    for compact in (False,True):
+        name = 'duet'+str(int(compact))
+        path = dest/(name+'.json')
+        replay(dest,name,{'duet.psg':song},'--loop','--trace',path,compact=compact)
+        rows = json.loads(path.read_bytes())
+        assert len(rows) == len(cases)
+        for j,(low,high,div,shape,tone,noise) in enumerate(cases):
+            row = rows[j]
+            if noise:
+                assert row[3][0] == 95 and not row[3][1]&3, (j,row)
+            if shape:
+                assert row[low] == [64,253 if shape==8 else 1,*step(16*div)], (j,row)
+                if not noise:
+                    assert row[3][0] == 127, (j,row)
+            elif not noise:
+                assert row[low][1] == 2 and row[low][2:] == step(788), (j,row)
+                assert row[3] == [90,255,*step(16*div)], (j,row)
+            else:
+                continue
+            assert row[high] == [107,2,*step(tone)], (j,row)
+    print('Wide shared saw duets, 3:1 and 3:2 gates and OSC4 noise priority OK')
+
+
 def main():
     with tempfile.TemporaryDirectory(dir=ROOT/'build') as folder:
         dest = Path(folder)
@@ -96,6 +156,7 @@ def main():
         replay(dest, 'transport', {'low.pt3': module(0x70), 'high.pt3': module(0x80)},
                '--settings-test', 'order')
         header = b'PSG' + bytes([26]) + bytes(12)
+        compare_duets(dest,header)
         mix = bytes([255,0,40,1,0,2,29,3,0,4,13,5,0,6,4,7,24,8,15,9,15,10,15])
         replay(dest, 'mix', {'mix.psg': header + mix + bytes([255])*600 + bytes([253])},
                '--settings-test', 'gain')
@@ -115,6 +176,18 @@ def main():
         overlay.append(253)
         replay(dest, 'overlay', {'overlay.psg': overlay}, '--settings-test', 'overlay')
         print('Three selected waves, PWM, AY reclaim and drum priority OK')
+
+        # A/C claim both envelope slots for two cycles, then release
+        # them together. B keeps requesting its saw across the boundary.
+        pair = bytearray(header)
+        for _ in range(8):
+            for level in (16, 12):
+                pair.extend([255, 0, 0, 1, 4, 2, 220, 3, 0, 4, 0, 5, 2,
+                             7, 56, 8, level, 9, 12, 10, level, 11, 32, 12, 0, 13, 12])
+                pair.extend([255]*15)
+        pair.append(253)
+        replay(dest, 'pair', {'pair.psg': pair}, '--settings-test', 'pair-release')
+        print('Saw restored on first tick after octave pair OK')
 
         # Independent A pulse, fixed B noise, C detuned triangle.
         # OSC4 must stay with B while C sweeps out of the 3:1 lock.

@@ -205,6 +205,9 @@ def emit(work, files, *, archive=False):
             gated = [round(v * sum(((i*16+j)*n) % 1024 >= 512
                                    for j in range(16)) / 16) for i,v in enumerate(saw)]
             array(f'fast_gate_{n}', gated, 'byte')
+        # Three tone cycles over two AY ramps (tone/envelope = 3/2).
+        array('duet_gate', [round(saw[2*i % 64] * sum(((i*16+j)*3) % 1024 >= 512
+                                  for j in range(16)) / 16) for i in range(64)], 'byte')
         print('const byte *fast_gate[] = {fast_gate_3,fast_gate_4,fast_gate_5,'
               'fast_gate_6,fast_gate_7,fast_gate_8};', file=out)
         array('ay_triangle', tri, 'byte')
