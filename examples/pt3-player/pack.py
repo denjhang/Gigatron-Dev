@@ -6,6 +6,7 @@ import runpy
 
 ROOT = Path(__file__).resolve().parents[2]
 reader = runpy.run_path(str(ROOT / 'tools/pt3/inspect_pt3.py'))
+buzz_bank = runpy.run_path(str(ROOT/'tools/pt3/buzz_bank.py'))
 CLOCK = 1_773_400
 
 
@@ -201,15 +202,23 @@ def emit(work, files, *, archive=False):
         array('ay_saw', saw, 'byte')
         # One AY ramp gated by several square cycles. Integrate partial
         # bins so non-power-of-two ratios keep an even duty cycle.
+        selected = buzz_bank['select'](files, reader, ROOT)
         for n in (*range(3, 9), 16):
-            gated = [round(v * sum(((i*16+j)*n) % 1024 >= 512
+            if n not in selected:
+                continue
+            # Offset the three-gate square from the ramp reset. AY tone
+            # phase runs independently and R13 resets only the envelope.
+            phase = 52*16 if n == 3 else 0
+            gated = [round(v * sum(((i*16+j)*n + phase) % 1024 >= 512
                                    for j in range(16)) / 16) for i,v in enumerate(saw)]
             array(f'fast_gate_{n}', gated, 'byte')
         # Three tone cycles over two AY ramps (tone/envelope = 3/2).
-        array('duet_gate', [round(saw[2*i % 64] * sum(((i*16+j)*3) % 1024 >= 512
-                                  for j in range(16)) / 16) for i in range(64)], 'byte')
-        print('const byte *fast_gate[] = {fast_gate_3,fast_gate_4,fast_gate_5,'
-              'fast_gate_6,fast_gate_7,fast_gate_8};', file=out)
+        if '3:2' in selected:
+            array('duet_gate', [round(saw[2*i % 64] * sum(((i*16+j)*3 + 16*16) % 1024 >= 512
+                                      for j in range(16)) / 16) for i in range(64)], 'byte')
+        slots = [('duet_gate' if n == '3:2' else f'fast_gate_{n}')
+                 if n in selected else 'ay_saw' for n in buzz_bank['GATES']]
+        print('const byte *fast_gate[] = {', ','.join(slots), '};', file=out)
         array('ay_triangle', tri, 'byte')
         array('noise_tiles', [232 + 12*(n & 1) + (5*(n//2) << 8) for n in range(32)])
         array('noise_digits', [(200 + 4*(n//10)) | ((200 + 4*(n%10)) << 8) for n in range(32)])

@@ -149,14 +149,14 @@ def scope():
         LDWI('slow_live');POKEQ(0);LDWI('buzz_word');DOKEI(0x0348)
         LDI(1);_BRA('.done')
         label('.c_active');XORI(1);_BNE('.pure')
-        LDWI(v('voices')+108);DEEKA(R22);_BRA('.single')
+        LDWI(v('voices')+108);DEEKA(R22);MOVQW(3,R8);_BRA('.solo_ratio')
         label('.ac')
         MOVIW(0x0301,R8);_BRA('.check_c')
         label('.bc')
         LDWI(v('voices')+72);PEEK();_BEQ('.only_c');XORI(1);_BNE('.pure')
         LDWI(v('voices')+70);DEEKA(R22);MOVIW(0x0302,R8)
         label('.check_c')
-        LDWI(v('voices')+110);PEEK();XORI(1);_BNE('.single')
+        LDWI(v('voices')+110);PEEK();_BEQ('.solo_ab');XORI(1);_BNE('.single')
         LDWI(v('voices')+108);DEEKA(R12)
         label('.ratio')
         LDW(R10);SUBI(3);_BLT('.single');SUBI(170);_BGT('.single')
@@ -204,23 +204,33 @@ def scope():
         LDW(R9);LSLW(4);STW(R13);LDWI('pair_anchor');DOKEA(R13)
         LDW(R15);ADDW(R16);STW(R10)
         ALLOC(-2);CALLI('pt_pair');ALLOC(2);_BRA('.done')
+        # The high byte of R8 is zero for a single T+E user.
+        # Use the same ratio, table, and restart rules in all three lanes.
+        label('.solo_ab');MOVQB(0,R8+1)
+        label('.solo_ratio')
+        LD(R22+1);_BEQ('.single')
+        LDWI('shape');PEEK();ANDI(11);XORI(8);_BNE('.single')
+        LDW(R10);SUBI(3);_BLT('.single');SUBI(170);_BGT('.single')
+        LDWI('high');PEEK();_BEQ('.single')
+        MOVW(R22,R11);_BRA('.saw_ratio')
         label('.wide')
         LD(R11+1);_BEQ('.octaves')
         LDW(R12);ADDWI(-384);_BGE('.octaves')
         LDWI('shape');PEEK();ANDI(11);XORI(8);_BNE('.octaves')
         LDWI('high');PEEK();_BEQ('.octaves')
+        label('.saw_ratio')
         # 3*T ~= 16*E or 32*E. Bound error to T/32. Neither can
         # satisfy the octave lock (T ~= n*16*E, n >= 1).
         LDW(R11);_SHRIU(5);STW(R14)
         LDW(R11);LSLW();ADDW(R11);STW(R13)
         LDW(R10);LSLW(4);STW(R15);SUBW(R13);ADDW(R14);_BLT('.double')
         SUBW(R14);SUBW(R14);_BGT('.spread')
-        MOVIW('fast_gate_3',R16);MOVQW(99,R17);_BRA('.composite')
+        LDWI('fast_gate');DEEKA(R16);MOVQW(99,R17);_BRA('.composite')
         label('.double')
         LDW(R15);LSLW();SUBW(R13);ADDW(R14);_BLT('.spread')
         SUBW(R14);SUBW(R14);_BGT('.spread')
         LDW(R10);LSLW();STW(R10)
-        MOVIW('duet_gate',R16);MOVQW(113,R17)
+        LDWI(v('fast_gate')+14);DEEKA(R16);MOVQW(113,R17)
         label('.composite')
         LDWI('loaded');PEEK();SUBW(R17);_BEQ('.duet_ready')
         LDWI('loaded');POKEA(R17);LDWI('wt_mask');POKEQ(0)
@@ -232,7 +242,9 @@ def scope():
         label('.duet_hold')
         # Transient tags 3/4 are consumed and restored by pt_output.
         # Never let a cached instrument inherit the routing next tick.
+        LD(R8+1);_BEQ('.no_treble')
         MOVQW(38,R14);LD(R8+1);MULW(R14);ADDWI(v('voices')-4);POKEQ(3)
+        label('.no_treble')
         LDWI('last_p');DOKEI(0);LDWI('slow_live');POKEQ(0)
         LDWI('shape');PEEK();XORI(8);_BEQ('.descending')
         MOVIW(0x0140,R14);_BRA('.duet_word')
@@ -241,6 +253,7 @@ def scope():
         LDWI('buzz_word');DOKEA(R14)
         LDW(R10);LSLW();LDXW(vAC,'buzz_keys');_BRA('.done')
         label('.spread')
+        LD(R8+1);_BEQ('.single')
         # Above 8.5 cycles, keep both squares and put the free ramp
         # on OSC4. Only the first user's short sweep would be lost.
         LDW(R22);SUBW(R12);_BNE('.octaves')
@@ -1166,7 +1179,7 @@ def scope():
         # Accumulate n*t once for the search and the packet divisor.
         nohop();label('pt_fast')
         LDW(R8);LSLW(4);SUBW(R9);BNE('.fg_search')
-        MOVW(R9,R11);MOVQW(112,R10);MOVIW('fast_gate_16',R12);BRA('.fg_select')
+        MOVW(R9,R11);MOVQW(112,R10);LDWI(v('fast_gate')+12);DEEKA(R12);BRA('.fg_select')
         label('.fg_search')
         LDW(R8);_SHRIU(1);STW(R12);LDW(R9);SUBW(R12);STW(R9)
         LDW(R8);LSLW();ADDW(R8);STW(R11);MOVQW(99,R10)
@@ -1759,8 +1772,7 @@ def scope():
         RET()
 
     module(name='pt3.s', code=[('IMPORT', name) for name in (
-        'fast_gate_3','duet_gate',
-        'sweep_phase','sweep_lane','clamp_gain','mix_gain','loaded','fast_gate','fast_gate_16','chop','pt_split','anchor','slope','last_p','last_t','cached_word','cached_key','drift','fraction','resolve_buzz','edge', 'wt_mask', 'wt_curve', 'wt_stride', 'live', 'preview', 'periods', 'volume_table', 'env_add', 'noise_base', 'noise_period',
+        'sweep_phase','sweep_lane','clamp_gain','mix_gain','loaded','fast_gate','chop','pt_split','anchor','slope','last_p','last_t','cached_word','cached_key','drift','fraction','resolve_buzz','edge', 'wt_mask', 'wt_curve', 'wt_stride', 'live', 'preview', 'periods', 'volume_table', 'env_add', 'noise_base', 'noise_period',
         'samples', 'ornaments', 'shape', 'fx', 'speed', 'env_base', 'env_slide', 'env_count',
         'attack', 'slow_phase', 'sync_interval', 'last_trigger', 'row_tick', 'pt_effects',
         'env_step', 'env_delay', 'high', 'buzz_keys', 'sync_keys', 'wt_origins', 'ticks', 'pt_slow',

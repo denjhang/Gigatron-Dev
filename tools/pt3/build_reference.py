@@ -1,10 +1,11 @@
 """Build a local register dumper against the existing MinGW ZXTune wrapper build."""
 from pathlib import Path
-import subprocess,shlex,os
+import subprocess,shlex,os,sys
+converter = '--converter' in sys.argv
 z=Path(os.environ['LIBZXTUNE']).resolve()
 base=z/'win32_player/build'
 obj=base/'CMakeFiles/zxtune_player.dir'
-out=Path('build/ay-lab').resolve()
+out=Path('build/ay-converter' if converter else 'build/ay-lab').resolve()
 out.mkdir(exist_ok=True)
 os.chdir(out)
 bin=Path(os.environ['MINGW_BIN']).as_posix()
@@ -55,6 +56,12 @@ int main(int argc,char** argv){
  }
 }
 '''
+if converter:
+    # Exercise the real chip as well as observing R13 writes. Drain the
+    # receiver each frame so long tracks do not accumulate PCM in memory.
+    s=s.replace('const auto& r=src.Data;', 'primary_->RenderData(src); const auto& r=src.Data;')
+    s=s.replace('if(!renderer_->RenderFrame())return j+1;',
+                '{ simpleReceiver_->samples_.clear(); if(!renderer_->RenderFrame())return j+1; }')
 Path('ref.cpp').write_text(s,encoding='utf8')
 flags=[]
 for line in (obj/'flags.make').read_text().splitlines():
