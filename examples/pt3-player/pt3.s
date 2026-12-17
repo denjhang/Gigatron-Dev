@@ -134,6 +134,33 @@ def scope():
         # division or a round trip through C. The lane is the first user
         # of the shared envelope, even if its tone gate is disabled.
         LDWI('classic');PEEK();_BNE('.retune')
+        # At the minimum saw divider all three square lanes used to
+        # replace the shared envelope. Reserve one folded ramp instead.
+        LDW(R10);SUBI(1);_BNE('.ordinary_env')
+        for off in (34,72,110):
+            LDWI(v('voices')+off);PEEK();SUBI(1);_BNE('.ordinary_env')
+        # Only share near-unison carriers. Leave a three-note chord
+        # alone even when it uses the same extreme divider.
+        LDWI(v('voices')+32);DEEKA(R11);LDW(R11);SUBI(29);_BLT('.ordinary_env')
+        LDW(R11);_SHRIU(5);STW(R12)
+        LDWI(v('voices')+70);DEEK();SUBW(R11);ADDW(R12);_BLT('.test_ac')
+        SUBW(R12);SUBW(R12);_BLE('.triple_saw')
+        label('.test_ac')
+        LDWI(v('voices')+108);DEEK();SUBW(R11);ADDW(R12);_BLT('.ordinary_env')
+        SUBW(R12);SUBW(R12);_BGT('.ordinary_env')
+        label('.triple_saw')
+        LDWI('retrigger');PEEK();_BEQ('.triple_hold')
+        LDWI('restart_lane');POKEQ(1);LDWI('retrigger');POKEQ(0)
+        label('.triple_hold')
+        LDWI('slow_live');POKEQ(0);LDWI('last_p');DOKEQ(0)
+        # Zero is unused after divider normalization. The raw register
+        # in preview is unchanged. Route the redundant lane to slot 3.
+        LDWI('buzz_period');DOKEQ(0)
+        MOVIW(0x0340,R11);LDWI('shape');PEEK();XORI(8);_BNE('.triple_up')
+        MOVQB(255,R11+1)
+        label('.triple_up');LDWI('buzz_word');DOKEA(R11)
+        LDWI(v('buzz_keys')+2);DEEK();_BRA('.done')
+        label('.ordinary_env')
         # Keep the first envelope user's period in R22 while testing
         # octave pairs. If the ratio fails, no voice scan is needed.
         # Buzz flag 2 selects a pure envelope even when later tones exist.
@@ -272,7 +299,7 @@ def scope():
         # For a high square far above a slow triangle, neither the
         # half-cycle lock nor any of the faster-ratio windows can hit.
         # A free triangle follows the current divider directly.
-        LDW(R22);SUBI(144);_BGE('.ratio_cache')
+        LDW(R22);SUBI(144);_BGE('.wide_tone')
         LDWI('high');PEEK();_BEQ('.ratio_cache')
         LDW(R10);SUBI(22);_BLT('.ratio_cache')
         LDWI('shape');PEEK();STW(R9);XORI(14);_BEQ('.free_wave')
@@ -283,6 +310,24 @@ def scope():
         LDW(R22);SUBW(R10);_BEQ('.ratio_cache')
         LDW(R22);LSLW(4);ADDW(R22);STW(R11)
         LDW(R10);LSLW(5);SUBW(R11);_BLE('.ratio_cache')
+        _BRA('.free_wave')
+        label('.wide_tone')
+        # Reject out-of-lock bass sweeps without the C ratio loop.
+        # Preserve the extended lock across slides around an anchor.
+        LDW(R22);ADDWI(-1024);_BLT('.ratio_cache')
+        LDWI('shape');PEEK();XORI(12);_BNE('.ratio_cache')
+        LDWI('anchor');DEEK();_BNE('.ratio_cache')
+        LDWI('high');PEEK();_BEQ('.ratio_cache')
+        LDW(R10);LSLW(4);STW(R11)
+        # 1:2 and 3:2 are possible below 2:1. For larger ratios,
+        # distance to the closest integer must not exceed T/32.
+        LSLW();SUBW(R22);_BGT('.ratio_cache')
+        LDW(R22);_SHRIU(5);STW(R12)
+        LDW(R11);LSLW(3);ADDW(R12);SUBW(R22);_BLT('.bass_free')
+        LDW(R11);RDIVU(R22);MOVW('sysArgs4',R13)
+        LDW(R13);SUBW(R12);_BLE('.ratio_cache')
+        LDW(R11);SUBW(R13);SUBW(R12);_BLE('.ratio_cache')
+        label('.bass_free');MOVQW(12,R9)
         label('.free_wave')
         LDWI('retrigger');PEEK();_BEQ('.no_r13')
         LDWI('retrigger');POKEQ(0)
@@ -932,6 +977,10 @@ def scope():
         # Very fast envelopes act as a gain on the changing square.
         # Keep the tone when it is inside the GT passband.
         LDWI('buzz_period');DEEK();SUBI(3);_BGE('.carrier')
+        ADDI(3);_BNE('.fast_normal')
+        LD(R11);SUBI(3);_BEQ('.normal_first')
+        MOVQB(9,R13+1);_BRA('.square_gain')
+        label('.fast_normal')
         LD(R13);SUBI(1);_BNE('.carrier')
         LDW(R15);SUBI(29);_BLT('.carrier')
         # A negative key carries the minimum saw's square divisor.
@@ -1015,7 +1064,68 @@ def scope():
         label('.independent')
         MOVQB(24,R13+1);_BRA('.pulse')
         label('.slow')
-        LD(R13);SUBI(1);_BNE('.pulse')
+        # With no audible tone carrier the envelope itself drives the
+        # DAC. Period zero is ultrasonic, not a sustained 3.82 kHz hat.
+        LD(R13);XORI(1);_BNE('.slow_free')
+        LDW(R15);_BNE('.slow_am')
+        label('.slow_free')
+        LDWI('classic');PEEK();_BNE('.slow_fallback')
+        # A noise-only DAC is already mixed into OSC4.
+        LD(R19);ANDI(128);_BNE('.slow_quiet')
+        LDWI('shape');PEEK();STW(R14);ANDI(9);XORI(8);_BEQ('.slow_period')
+        # A falling one-shot (0..3 or 9) must stop at the floor.
+        # Do not wrap a stopped counter into another attack.
+        LD(R14);XORI(9);_BEQ('.decay_once')
+        LD(R14);SUBI(4);_BGE('.slow_quiet')
+        label('.decay_once')
+        LDWI('slow_sample');PEEK();_BEQ('.slow_quiet')
+        MOVQW(8,R14)
+        label('.slow_period')
+        LDWI('preview');DEEK();STW(R16);SUBI(173);_BLE('.slow_quiet')
+        LDW(R12);_BNE('.slow_mirror')
+        # Above the WT table limit the phase increment fits in seven
+        # bits. Round 29055/p (half this for a two-slope triangle).
+        LD(R14);ANDI(2);_BNE('.slow_tri')
+        LDW(R16);ADDWI(-346);_BLE('.slow_quiet')
+        MOVIW(29055,R17);MOVIW('ay_saw',R15);MOVQW(34,R12)
+        LD(R14);XORI(8);_BEQ('.slow_down')
+        MOVIW(0x0140,R14);_BRA('.slow_curve')
+        label('.slow_down');MOVIW(0xfd40,R14);_BRA('.slow_curve')
+        label('.slow_tri')
+        MOVIW(14528,R17);MOVIW('ay_triangle',R15);MOVQW(50,R12)
+        LD(R14);XORI(10);_BNE('.slow_up')
+        MOVIW('ay_down',R15);MOVQW(98,R12)
+        label('.slow_up');MOVIW(0x0140,R14)
+        # Free-wave cache IDs match tune_buzz: 2 + 32 + direction.
+        # In particular 66 is the gated down-triangle, 98 is free.
+        label('.slow_curve')
+        LDWI('buzz_word');DOKEA(R14)
+        LDWI('last_p');DOKEQ(0)
+        LDWI('loaded');PEEK();SUBW(R12);_BEQ('.slow_resident')
+        LDWI('loaded');POKEA(R12);LDWI('edge');POKEQ(0)
+        LDWI('wt_mask');POKEQ(0);LDWI('wt_stride');POKEQ(1)
+        LDWI('wt_curve');DOKEA(R15);LDWI('gate_load');DOKEA(R15)
+        label('.slow_resident')
+        LDW(R16);_SHRIU(1);ADDW(R17);STW(R17)
+        LDW(R16);RDIVU(R17);STW(R12)
+        LDI(4);SUBW(R11);ST(R21+1)
+        LDWI('retrigger');PEEK();_BEQ('.slow_write')
+        LDWI('restart_lane');POKEA(R21+1);LDWI('retrigger');POKEQ(0)
+        _BRA('.slow_write')
+        label('.slow_mirror')
+        LD(R21);ADDW(R11);ST(R21)
+        label('.slow_write')
+        LDWI('buzz_word');DEEK();STW(R14)
+        LD(R13);XORI(1);_BNE('.slow_emit')
+        # The ultrasonic carrier averages half-on. wavA clips the
+        # exponential ramp, so use the same level as the OSC4 ramp.
+        MOVQB(90,R14)
+        label('.slow_emit');LDW(R14);DOKE(R10);LDW(R12);_BRA('.key')
+        label('.slow_quiet')
+        MOVQB(0,R13+1);_BRA('.pulse')
+        label('.slow_fallback')
+        LD(R13);XORI(1);_BNE('.pulse')
+        label('.slow_am')
         LDWI('slow_gain');PEEKA(R13+1);_BRA('.pulse')
         label('.long_key')
         if small_keys:
@@ -1067,6 +1177,9 @@ def scope():
             SUBI(128);_BLT('.low_key');ADDI(128)
             label('.low_key');ADDI(128);_BRA('.key')
         label('.fourth')
+        # R12 holds the free-running slow oscillator only on the AM path.
+        LDW(R8);_BNE('.have_key');MOVW(R12,R8)
+        label('.have_key')
         # Vary the noise read order without touching the table. Bits 0..1
         # of wavX stay zero so the oscillator always reads slot 0.
         LDW(R20);SUBI(64);_BLT('.noise_packet')
@@ -1776,7 +1889,7 @@ def scope():
         'samples', 'ornaments', 'shape', 'fx', 'speed', 'env_base', 'env_slide', 'env_count',
         'attack', 'slow_phase', 'sync_interval', 'last_trigger', 'row_tick', 'pt_effects',
         'env_step', 'env_delay', 'high', 'buzz_keys', 'sync_keys', 'wt_origins', 'ticks', 'pt_slow',
-        'pair_signature','pair_anchor','pair_key','pt_pair','mirror_lanes','pair_lanes','pair_dirty','gate_load', 'retrigger', 'buzz_word', 'buzz_period', 'classic', 'slow_live', 'slow_half', 'slow_sample', 'ay_saw', 'ay_triangle', 'slow_gain', 'env_noise', 'restart_lane', 'step_base' if small_keys else 'step_lo', 'stc_cursor', 'pure_n', 'noise_gain', 'voices', 'packet', 'slow_level', 'tone_keys', 'noise_keys')]
+        'pair_signature','pair_anchor','pair_key','pt_pair','mirror_lanes','pair_lanes','pair_dirty','gate_load', 'retrigger', 'buzz_word', 'buzz_period', 'classic', 'slow_live', 'slow_half', 'slow_sample', 'ay_saw', 'ay_triangle', 'ay_down', 'slow_gain', 'env_noise', 'restart_lane', 'step_base' if small_keys else 'step_lo', 'stc_cursor', 'pure_n', 'noise_gain', 'voices', 'packet', 'slow_level', 'tone_keys', 'noise_keys')]
         + ([] if small_keys else [('IMPORT','sid'), ('IMPORT','sid_gain'), ('IMPORT','sid_shape'), ('CODE','pt_sid',sid_pwm),
             ('IMPORT','native_flags'), ('IMPORT','native_keys'), ('IMPORT','native_mode'),
             ('CODE','pt_restore',restore), ('IMPORT','extra_kind'), ('IMPORT','noise_copy'), ('IMPORT','rom_tri'), ('IMPORT','slot3_kind'), ('IMPORT','ramp'), ('IMPORT','sid_triangle'), ('CODE','pt_direct',direct),

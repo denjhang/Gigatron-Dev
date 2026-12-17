@@ -22,6 +22,7 @@ const { values } = parseArgs({ options: {
     'settings-test': { type: 'string' }, // synthetic inputs from pt3-settings.py
     scroll: { type: 'boolean' }, rapid: { type: 'boolean' }, loop: { type: 'boolean' },
     'start-every': { type: 'string' }, 'tick-cycles': { type: 'string' },
+    'noise-sweep': { type: 'boolean' },
     visual: { type: 'boolean' }, summary: { type: 'boolean' }, mode: { type: 'string' },
 } });
 const lines = 521, lineCycles = 200, frameCycles = lines * lineCycles;
@@ -962,7 +963,7 @@ function checkLanes() {
                 assert([0,1,64].includes(ram[p+2*j+1]));
                 assert.equal(ram[((y-6)<<8)+33+[0,4,16][j]], (rawSeen && j===2 ? ram[lampBits] & (1<<i) : flags&mask) ? [60,42,51][j] : 21);
             }
-            const overlay = noiseFace && (ram[liveBase+6+4*i]&128) ? noiseKeys[ram[liveBase+2]] : null;
+            const overlay = noiseFace && (ram[liveBase+6+4*i]&128) ? noiseKeys[visualNoise()] : null;
             if (fastNoise) for (let row=0; row<10; row++) {
                 for (let x=7; x<153; x++) {
                     const dx=(x-7)%21;
@@ -1102,12 +1103,31 @@ const noiseOn = () => ram[0x2c] && (ram[0x21] & 3) === 3 && key(0x4fa) &&
     (ram[0x4fb] & 3) === 0 && ram[0x4fa] < 127;
 let frames = 0, count = 0, noiseTicks = 0, noiseFrames = 0, audioFrames = 0;
 const fastNoise = map.fragments.some(f => f.name === 'n_last');
+// Strict per-tick R6 remains the default. For budgeted sweeps check
+// the gate against live AY and the complete overlay against the last
+// accepted R6. No other stale period is valid, even for a single tick.
+const sweepSeen = values['noise-sweep'] ? address('n_seen') : 0;
+if (sweepSeen) assert(values.visual && fastNoise, '--noise-sweep requires --visual and N overlays');
+const visualNoise = () => sweepSeen ? ram[sweepSeen] : ram[liveBase+2];
+let previousNoise, previousGate = false, deferredNoise = 0, noiseLag = 0, longestNoiseLag = 0;
 const packetBase = values.live || map.fragments.some(f => f.name === 'pair_dirty') ? address('live',16) : 0;
 let checkedTick = 0, sampledTick = 0, noiseSamples = 0, noiseMiss = 0, noiseFalse = 0, noiseShort = 0, noiseShortMiss = 0;
 const pulses = [0,0,0], seen = [false,false,false];
 function sampleNoise() {
     if (sampledTick === count) return;
     sampledTick = count;
+    if (sweepSeen) {
+        const pitch=visualNoise(), livePitch=ram[liveBase+2];
+        if (pitch!==livePitch) {
+            assert(previousGate && (ram[ticks]&7), 'R6 must refresh after silence and every eighth tick');
+            assert.equal(pitch,previousNoise,'unrelated R6');
+            deferredNoise++;
+            longestNoiseLag=Math.max(longestNoiseLag,++noiseLag);
+            assert(noiseLag<=7,'R6 starvation');
+        } else noiseLag=0;
+        previousNoise=pitch;
+        previousGate=[6,10,14].some(off=>ram[liveBase+off]&128);
+    }
     if (rawSeen) {
         const raw = ram[liveBase]+256*ram[liveBase+1], shown=ram[rawSeen]+256*ram[rawSeen+1];
         rawMax=Math.max(rawMax,raw);
@@ -1152,9 +1172,9 @@ function sampleNoise() {
         const on = ram[((ram[0x100]+26+i*18)<<8)+37] === 42;
         if (fastNoise) {
             assert.equal(on, !!gate, 'stale noise gate');
-            const n = gate ? ram[liveBase+2] : 32;
+            const n = gate ? visualNoise() : 32;
             const y = ram[0x100]+26+i*18;
-            if (rawSeen) lastN[i]=ram[liveBase+2];
+            if (rawSeen) lastN[i]=visualNoise();
             if (gate) lastN[i] = n;
             else if (lastN[i]) dimN++;
             const remembered = lastN[i];
@@ -1436,6 +1456,7 @@ if (values.summary) console.log(JSON.stringify({song, mode, scheme, high: ram[hi
     ...(sid && {pulseTicks, pulseWidths: pulseWidths.size}),
     ...(sidGain && {pwmIcons: pwmIcons.size}),
     buzzTicks, tableTicks, gateTicks, gateChanges, gapMs, decodeMs, late, maxGapMs: maxGap * 1000 / cpu.hz,
+    ...(sweepSeen && {deferredNoise, longestNoiseLag}),
     ...(stageAddr && {visual: {scopeChecks,waveStats,restartCount,nonzeroOrigin,rawMissed,rawLongest,rawMax,rawTicks,rawLate,rawFullFrames,dimN, dimP, gateHits, visibleHits, noiseSamples, noiseMiss, noiseFalse, noiseShort, noiseShortMiss, changes: meter.changes, stageCalls: stageCosts.map(a => a.length),
         ...(keyStorePC>=0 && {keyCommits:{immediate:immediateKeys, deferred:deferredKeys, lagMs:timings(keyCommitLag)}}),
         visitGaps: visitGaps.map(g => ({count:g.length,...timings(g)})), renderGaps: renderGaps.map(g => ({count:g.length,...timings(g)})), stageMs: stageCosts.map(timings), paintLagMs: timings(paintLag)}}),

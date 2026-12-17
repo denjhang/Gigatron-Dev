@@ -30,7 +30,7 @@ extern int pt_refresh(int frame, int line, int bar);
 #define RASTER_B (*(volatile byte *)0x0a)
 #define RASTER_C (*(volatile byte *)0x0b)
 extern void pt_lane(int lane);
-extern void pt_noise(void);
+extern void pt_noise(unsigned frame, unsigned line);
 extern void pt_panel(void);
 unsigned panel_dirty;
 byte e_next, panel_age;
@@ -94,7 +94,7 @@ static void clear_lanes(void)
     memset(live, 0, sizeof(live));
     live[0] = p;
     live[1] = n;
-    pt_noise();
+    pt_noise(frameCount, 521);
 #ifndef PT_SMALL_KEYS
     {
         byte i;
@@ -765,10 +765,12 @@ int main(void)
             }
             scan_level = edge;
             if (classic) scan_level = (unsigned)fraction >> 6;
-            pt_noise();
+            pt_noise(frame, line);
         }
-        /* Do not let sustained overload wrap a late deadline into the future. */
-        if ((byte)(frameCount - frame) > 2) frame = frameCount - 1;
+        /* Preserve the 625-line clock across a short burst. Shed debt
+           only beyond three frames. An early WT upload may still be
+           in the previous frame, hence the signed wraparound test. */
+        if ((signed char)(frameCount - frame) > 3) frame = frameCount - 2;
         frame++;
         line += 104;
         if (line >= 521) { line -= 521; frame++; }
@@ -885,6 +887,11 @@ change_song:
             subsecond = loop_fraction[song_index];
             clock_pending = 2;
         }
+        /* Reuse pt_spare's 184-line safety margin to test the actual
+           deadline. Preserve pending work when audio is already due. */
+        if (RASTER_B != 10 && !list_dirty && !clock_pending &&
+            (signed char)(frameCount - frame) >= 0 && !pt_spare(frame, line + 184))
+            continue;
         /* Two-cycle sweeps need a live WT upload at commit. Keep the
            deadline free, but reserve a regular turn for the keyboard. */
         if (loaded == 220 && gate_load && (ticks & 7) && !list_dirty && !clock_pending) {

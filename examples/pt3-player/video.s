@@ -350,9 +350,27 @@ def scope():
         label('pt_noise')
         # No calls or bank switches on the common unchanged path.
         PUSH()
-        LDWI(v('live')+2);PEEK();ADDI(1);STW(R8)
-        LDWI('n_seen');PEEK();ADDI(1);SUBW(R8);_BEQ('.n_ready')
-        CALLI('dim_noise')
+        # No clock reads for unchanged R6. Leave both n_seen and
+        # n_last at the displayed pitch when a sweep outruns the raster.
+        LDWI(v('live')+2);PEEKA(R11)
+        LDWI('n_seen');PEEK();STW(R10);SUBW(R11);ANDI(255);_BEQ('.reuse_n')
+        LD('frameCount');SUBW(R8);ST(T0);LDSB(T0);_BLT('.on_time')
+        BEQ('.scan');SUBI(1);BGT('.behind');LDW(R9);ADDWI(-521);STW(R9)
+        label('.scan')
+        LD('videoY');ST(T0);ANDI(1);BNE('.vblank')
+        LD(T0);LSLW();ADDI(40);BRA('.elapsed')
+        label('.vblank');LD(T0);SUBI(179);ANDI(255);_SHRIU(1)
+        label('.elapsed');SUBW(R9);SUBI(91);_BLT('.on_time')
+        label('.behind')
+        # Only coalesce during an existing burst. A fresh hit gets
+        # its new pitch. The live mixer always supplies all gate edges.
+        # Bound deferral even under sustained overload.
+        LDWI('ticks');PEEK();ANDI(7);_BEQ('.on_time')
+        LDWI('n_last');DEEK();_BNE('.reuse_n')
+        LDWI(v('n_last')+2);PEEK();_BNE('.reuse_n')
+        label('.on_time')
+        LD(R11);ADDI(1);STW(R8);CALLI('dim_noise');_BRA('.n_ready')
+        label('.reuse_n');LDW(R10);ADDI(1);STW(R8)
         label('.n_ready')
         LDWI(0x100);PEEKA(R10)
         MOVQW(0,R12)
@@ -796,7 +814,7 @@ def scope():
         label('.done')
         tryhop(2);POP();RET()
 
-    code = [('IMPORT', name) for name in ('last_paint','wave_height','wave_cache','env_icons','env_offset','small_font', 'draw_regs', 'draw_stage', 'raw_seen', 'e_seen', 'n_seen', 'e_next', 'panel_dirty', 'live', 'noise_digits', 'noise_tiles', 'noise_xy', 'n_last', 'ay_note', 'env_row', 'palettes', 'shades_e', 'scan_level',
+    code = [('IMPORT', name) for name in ('ticks','last_paint','wave_height','wave_cache','env_icons','env_offset','small_font', 'draw_regs', 'draw_stage', 'raw_seen', 'e_seen', 'n_seen', 'e_next', 'panel_dirty', 'live', 'noise_digits', 'noise_tiles', 'noise_xy', 'n_last', 'ay_note', 'env_row', 'palettes', 'shades_e', 'scan_level',
             'meter_height', 'decimal_pair', 'chop', 'key_xy', 'key_level', 'lanes')]
     if 'pt_small_keys' not in args.opts:
         code.extend([('IMPORT','pwm_cache'), ('IMPORT','pwm_page'), ('IMPORT','native_mode'), ('IMPORT','native_flags'), ('IMPORT','native_seen'), ('IMPORT','tone_wave'), ('CODE','pt_direct_icons',direct_icons),

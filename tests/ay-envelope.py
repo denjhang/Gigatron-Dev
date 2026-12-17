@@ -168,6 +168,21 @@ def main():
              (0,279,8,279,253,32), (1,352,12,352,1,32)]
     for env,tone,shape,*_ in short:
         psg.extend([255,2,tone&255,3,tone>>8,7,61,9,16,11,env,12,0,13,shape,255,255])
+    # A slow DAC with neither gate, with an ultrasonic square, and with
+    # a real tone. Exercise both WT directions and the shared phase path.
+    slow = [(14,350,63,0), (10,350,61,0), (12,600,61,0),
+            (8,600,63,0), (1,1488,61,0), (14,350,61,418)]
+    for shape,period,mixer,tone in slow:
+        psg.extend([255,2,tone&255,3,tone>>8,7,mixer,8,0,9,16,10,0,
+                    11,period&255,12,period>>8,13,shape])
+    psg.extend([255,7,63,8,16,9,16,10,16,11,94,12,1,13,14])
+    # Elysium State and a chord with three independent carriers.
+    for tones in [(2505,2507,2507), (480,640,960)]:
+        psg.append(255)
+        for lane,tone in enumerate(tones):
+            psg.extend([2*lane,tone&255,2*lane+1,tone>>8])
+        psg.extend([7,56,11,1,12,0,13,12])
+    psg.extend([255]*3)
     psg.append(253)
     with tempfile.TemporaryDirectory(dir=ROOT/'build') as folder:
         work = Path(folder)
@@ -286,6 +301,21 @@ def main():
                 pulse = actual[j][1]
                 assert pulse == [64,slot,key&127,key>>8], (i,j,pulse,key)
                 assert any(k==j and m==mask for k,m,_ in edges), (i,j,mask)
+        start += 3*len(short)
+        for i,(shape,period,mixer,tone) in enumerate(slow):
+            pulse = actual[start+i][1]
+            if tone:
+                assert pulse[1]==2, pulse
+                continue
+            key = pack['key'](pack['CLOCK'] / (256*period*(2 if shape in (10,14) else 1)))
+            assert pulse == [64 if mixer==63 else 90, 253 if shape in (1,8) else 1,
+                             key&127, key>>8], (shape,pulse)
+        start += len(slow)
+        assert actual[start][:3] == [[64,1,42,0]]*3, actual[start]
+        k = pack['key'](pack['CLOCK']/256)
+        assert actual[start+1][0]==[64,3,k&127,k>>8], actual[start+1]
+        assert all(p[1]==2 for p in actual[start+2][:3]), actual[start+2]
+        print('Pure slow envelopes, period-zero T+E and minimum saw unison OK')
         print('Short 3:1, 3:2, 16x and minimum saw gates OK')
         print('High square sweep, noise priority and deep tone keys OK')
         print('Free triangle sweep and 2:1 lock OK')
