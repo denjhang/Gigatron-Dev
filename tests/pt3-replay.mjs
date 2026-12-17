@@ -1,4 +1,4 @@
-// Node 24: node tests/pt3-replay.mjs [--gt1 build/pt3-02.gt1] [--song 2] [--high | --low] [--classic | --buzz wt|saw|wa|wx|ax] [--trace FILE] [--edges FILE] [--gate-times FILE]
+// Node 24: node tests/pt3-replay.mjs [--gt1 build/pt3-02.gt1] [--song 2] [--high | --low] [--classic | --buzz wt|saw|wa|wx|ax] [--trace FILE] [--osc FILE] [--edges FILE] [--gate-times FILE]
 //   [--frames N] [--mode 0..3] [--loop] [--dump DIR] [--controls] [--scroll] [--rapid] [--visual]
 //   [--matrix FIRST_TICK,INTERVALS [--cases 0000,1211,2223] [--max-span MS]]
 //   [--sid A|B|C] [--all-saw | --all-tri] [--sid-gain 0..400] [--start-every N] [--tick-cycles FILE]   N in frames, first press after N frames.
@@ -18,7 +18,7 @@ const { values } = parseArgs({ options: {
     matrix: { type: 'string' }, cases: { type: 'string' }, 'max-span': { type: 'string' },
     'all-saw': { type: 'boolean' }, 'all-tri': { type: 'boolean' },
     gt1: { type: 'string' }, sid: { type: 'string' }, 'sid-gain': { type: 'string' }, frames: { type: 'string' }, song: { type: 'string' },
-    'gate-times': { type: 'string' }, edges: { type: 'string' }, buzz: { type: 'string' }, trace: { type: 'string' }, live: { type: 'string' }, profile: { type: 'string' }, classic: { type: 'boolean' }, high: { type: 'boolean' }, low: { type: 'boolean' }, dump: { type: 'string' }, controls: { type: 'boolean' },
+    'gate-times': { type: 'string' }, edges: { type: 'string' }, buzz: { type: 'string' }, trace: { type: 'string' }, osc: { type: 'string' }, live: { type: 'string' }, profile: { type: 'string' }, classic: { type: 'boolean' }, high: { type: 'boolean' }, low: { type: 'boolean' }, dump: { type: 'string' }, controls: { type: 'boolean' },
     'settings-test': { type: 'string' }, // synthetic inputs from pt3-settings.py
     scroll: { type: 'boolean' }, rapid: { type: 'boolean' }, loop: { type: 'boolean' },
     'start-every': { type: 'string' }, 'tick-cycles': { type: 'string' },
@@ -1220,9 +1220,16 @@ const left = hasTables && map.fragments.some(f => f.name === 'wt_left') ? addres
 const loadAddr = hasTables && map.fragments.some(f => f.name === 'gate_load') ? address('gate_load') : 0;
 const pairDirty = hasTables && map.fragments.some(f => f.name === 'pair_dirty')
     ? address('pair_dirty') : 0;
+const scanBank = map.fragments.find(f=>f.name==='scan_tables');
 function checkWave() {
     const base = ram[table] + 256 * ram[table+1];
     const offset = base >= 32768 ? 32768 : 0;
+    if (scanBank && base>=scanBank.start && base<scanBank.end) {
+        assert.equal(ram[pairDirty],32);
+        for(let x=0;x<128;x++)
+            assert.equal(ram[0x701+2*x],ram[offset+base+x],'Composite pair at '+count+' bin '+x);
+        return;
+    }
     const e = ram[edge], m = ram[mask];
     if (m) gateTicks++;
     if (edges) edges.push([count-1,m,e]);
@@ -1236,10 +1243,14 @@ function checkWave() {
 }
 const edges = values.edges ? [] : null;
 const trace = values.trace ? [] : null;
+const oscillators = values.osc ? [] : null;
 const livePackets = values.live ? [] : null;
 const tickCycles = values['tick-cycles'] ? [] : null;
 function recordTick(cycle) {
     tickCycles?.push(cycle);
+    // OSC has a seven-bit low byte and an eight-bit high byte.
+    if (oscillators) oscillators.push([0x1fe,0x2fe,0x3fe,0x4fe].map(
+        b => (ram[b] & 127) + (ram[b+1] << 7)));
     if (livePackets) livePackets.push(Buffer.from(ram.subarray(packetBase, packetBase+16)));
     if (trace) trace.push([0x1fa,0x2fa,0x3fa,0x4fa].map(b => Array.from(ram.slice(b,b+4))));
     if (nativeWaves && ram[slot3Kind]===3) {
@@ -1451,6 +1462,7 @@ if (edges) writeFileSync(values.edges, JSON.stringify(edges));
 if (profile) writeFileSync(values.profile, JSON.stringify(profile));
 if (livePackets) writeFileSync(values.live, Buffer.concat(livePackets));
 if (trace) writeFileSync(values.trace, JSON.stringify(trace));
+if (oscillators) writeFileSync(values.osc, JSON.stringify(oscillators));
 if (values.summary) console.log(JSON.stringify({song, mode, scheme, high: ram[high], initialTicks, count, frames, audioFrames,
     cadence,
     ...(sid && {pulseTicks, pulseWidths: pulseWidths.size}),

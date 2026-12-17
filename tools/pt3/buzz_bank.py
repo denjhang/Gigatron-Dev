@@ -58,7 +58,98 @@ def scan(regs):
     return {gate for i, gate in enumerate(GATES) if used & (1 << i)}
 
 
-def select(files, reader, root):
+# Match libzxtune's 48 kHz ClockSource for 50 Hz PT3. Each frame
+# finishes one sample at the microsecond boundary, then allocates 959
+# ordinary samples. Both divisions truncate to 16.16 *before* adding.
+_FP = 65536
+_PSG = 1773400 // 8
+_FRAME = (959 * (_PSG * _FP // 48000)
+          + (1000000 * _FP // 48000) * (_PSG * _FP // 1000000) // _FP)
+
+
+def tone_states(regs):
+    """AY tone counters at each register write, including muted oscillators."""
+    counters = [0, 0, 0]
+    periods = [1, 1, 1]
+    carry = 0
+    for i in range(0, len(regs), 15):
+        row = regs[i:i+15]
+        for ch in range(3):
+            p = max(1, row[ch*2] | ((row[ch*2+1] & 15) << 8))
+            old = periods[ch]
+            # SetPeriod keeps both the flip-flop and ticks since the edge.
+            # Neither R7 nor an R13 write resets a tone counter.
+            counters[ch] = (counters[ch] % old + (counters[ch] >= old)*p) % (2*p)
+            periods[ch] = p
+        yield row, tuple(periods), tuple(counters)
+        clocks, carry = divmod(carry + _FRAME, _FP)
+        for ch in range(3):
+            counters[ch] = (counters[ch] + clocks) % (2*periods[ch])
+
+
+def _tone_step(period):
+    # Same bins as pack.py's tone_keys and step_lo.
+    if period >= 1024:
+        period = (period & ~3) + 2
+    return round(1773400 * 32768 / (16 * 7812.5 * period))
+
+
+def phase_events(regs, loop=0):
+    """Sparse relative phase for sustained detuned squares sharing slow E."""
+    # Tick indices occupy one word. Never let long tracks alias a prior cue.
+    if len(regs) // 15 >= 65535:
+        return []
+    # Skip counter simulation entirely for ordinary single-envelope tunes.
+    if not any((regs[i] & 16) + (regs[i+1] & 16) + (regs[i+2] & 16) >= 32
+               and (regs[i+3] | regs[i+4] << 8) > 173
+               for i in range(8, len(regs), 15)):
+        return []
+    events = []
+    runs = {}
+    for tick, (row, tones, counts) in enumerate(tone_states(regs)):
+        p = row[11] | (row[12] << 8)
+        shape = row[13]
+        if tick == loop:
+            runs.clear()
+        if shape not in (8, 10, 12, 14) or p <= (173 if shape in (10,14) else 346):
+            runs.clear()
+            continue
+        active = [ch for ch in range(3) if row[8+ch] & 16 and not row[7] & (1 << ch)]
+        pairs = {}
+        for j, dst in enumerate(active):
+            for src in active[:j]:
+                a, b = tones[src], tones[dst]
+                if not 0 < abs(a-b)*32 <= min(a,b):
+                    continue
+                beat = 1773400/16 * (1/b - 1/a)
+                if abs(beat) > 3:
+                    continue
+                # Avoid retuning the follower every frame. Re-anchor only if
+                # GT key rounding has accumulated 1/16 of a relative cycle.
+                # A pitch slide has no sustained beat. Do not impose a
+                # phase reset on each new period or on brief SFX.
+                pair = src, dst, a, b
+                if pair not in runs:
+                    start = tick
+                    delta = round(128*(counts[dst]/b - counts[src]/a)) & 255
+                    first = (tick, (src+1) | ((dst+1)<<4) | (delta<<8))
+                    error = (beat - (_tone_step(b)-_tone_step(a))*7812.5/32768)/50
+                    last = start
+                else:
+                    start, first, error, last = runs[pair]
+                if tick-start == 7:
+                    events.append(first)
+                if tick-start >= 7 and abs((tick-last)*error) >= 1/16:
+                    delta = round(128*(counts[dst]/b - counts[src]/a)) & 255
+                    events.append((tick, (first[1] & 255) | (delta<<8)))
+                    last = tick
+                pairs[pair] = start, first, error, last
+                break  # one phase reference per follower
+        runs = pairs
+    return sorted(events)
+
+
+def select(files, reader, root, *, phases=None, profile=None):
     # The helper is linked against libzxtune, including its AYM device.
     # Use isolated jobs: two parallel volumes can contain the same PT3.
     exe = root/'build/ay-converter/ref.exe'
@@ -67,13 +158,18 @@ def select(files, reader, root):
     env = os.environ.copy()
     env['PATH'] = env.get('MINGW_BIN', 'D:/msys64/mingw64/bin') + os.pathsep + env['PATH']
     selected = set()
+    anchors = []
     try:
         with tempfile.TemporaryDirectory() as folder:
             d = Path(folder)
             for f in files:
                 data = f.read_bytes()
                 song = reader['validate'](data, archive=True)
-                ticks = sum(speed for _, _, speed, _ in song.rows())
+                ticks = loop = 0
+                for pos, _, speed, _ in song.rows():
+                    ticks += speed
+                    if pos < song.loop:
+                        loop += speed
                 key = hashlib.sha256(data).hexdigest()[:20]
                 (d/(key+'.pt3')).write_bytes(data)
                 subprocess.run([exe], cwd=d, env=env, input=(key+'\n').encode(),
@@ -85,8 +181,14 @@ def select(files, reader, root):
                         or len(buf) != 15*int(fields[2]) or len(buf) < ticks*15):
                     raise ValueError(f'incomplete ZXTune trace for {f.name}')
                 selected.update(scan(buf[:ticks*15]))
+                if profile is not None and len(files)==1:
+                    profile[key] = buf[:ticks*15]
+                if phases is not None:
+                    anchors.append(phase_events(buf[:ticks*15], loop))
     except (OSError, ValueError, subprocess.SubprocessError) as err:
         print('Using complete AY gate bank', err)
         return set(GATES)
+    if phases is not None:
+        phases.extend(anchors)
     print('ZXTune AY gates', [g for g in GATES if g in selected])
     return selected

@@ -234,6 +234,11 @@ def compile_gt1(cc, work, name, overlay, sources, music=False, tracks=None):
     if ('pt3.s' in sources and header.is_file()
             and '#define STC_CURSOR' not in header.read_text(encoding='ascii')):
         command.append('--option=pt_no_stc')
+    if ('pt3.s' in sources and header.is_file()
+            and '#define PT_PHASE' in header.read_text(encoding='ascii')):
+        command.append('--option=pt_phase')
+    if 'pt3.s' in sources and header.is_file() and '#define PT_SCAN' in header.read_text(encoding='ascii'):
+        command.append('--option=pt_scan')
     if 'pt3.s' in sources and 'ay_extra.c' not in sources:
         command.append('--option=pt_no_psg')
     # glink 2.6.37 oscillates instead of reporting a fit error for these

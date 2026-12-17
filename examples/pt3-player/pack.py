@@ -202,7 +202,16 @@ def emit(work, files, *, archive=False):
         array('ay_saw', saw, 'byte')
         # One AY ramp gated by several square cycles. Integrate partial
         # bins so non-power-of-two ratios keep an even duty cycle.
-        selected = buzz_bank['select'](files, reader, ROOT)
+        phases = []
+        profile = {}
+        selected = buzz_bank['select'](files, reader, ROOT, phases=phases, profile=profile)
+        if profile:
+            astra = runpy.run_path(str(ROOT/'tools/pt3/astra.py'))
+            if astra['TRACK'] in profile:
+                print('#define PT_SCAN 1', file=out)
+                astra['emit'](profile[astra['TRACK']],tri,key,array)
+                astra['intro'](profile[astra['TRACK']],tri,buzz_bank,array)
+                astra['glides'](profile[astra['TRACK']],saw,key,array)
         for n in (*range(3, 9), 16):
             if n not in selected:
                 continue
@@ -369,6 +378,22 @@ def emit(work, files, *, archive=False):
             lengths.append(f'{seconds // 60:02d}:{seconds % 60:02d}')
             durations.append(max(1, seconds))
             repeats.append(repeat)
+        if any(phases):
+            # Four bytes per correction, shared end marker for empty tracks.
+            print('#define PT_PHASE 1', file=out)
+            words = [65535, 0]
+            starts = []
+            loops = []
+            for seq, repeat in zip(phases, repeats):
+                starts.append(len(words) if seq else 0)
+                loops.append(len(words) + 2*sum(t < repeat for t, _ in seq) if seq else 0)
+                if seq:
+                    for tick, code in seq:
+                        words.extend((tick, code))
+                    words.extend((65535, 0))
+            array('phase_data', words)
+            array('phase_start', starts)
+            array('phase_loop', loops)
         array('durations', durations)
         array('loop_seconds', [v // 50 for v in repeats])
         array('loop_fraction', [v % 50 for v in repeats], 'byte')

@@ -186,6 +186,32 @@ def scope():
         LDWI(v('voices')+110);PEEK();_BEQ('.solo_ab');XORI(1);_BNE('.single')
         LDWI(v('voices')+108);DEEKA(R12)
         label('.ratio')
+        if 'pt_scan' in args.opts:
+            LDWI('shape');PEEK();XORI(14);_BNE('.stock')
+            LDWI('high');PEEK();XORI(2);_BNE('.stock')
+            LDW(R12);ADDW(R12);ADDW(R22);ADDW(R10);ANDI(255);LSLW()
+            LDXW(vAC,'scan_offsets');_BEQ('.stock');ADDWI('scan_tables');STW(R16)
+            DEEKV(R16);SUBW(R22);_BNE('.stock')
+            LDXW(R16,2);SUBW(R12);_BNE('.stock')
+            LDXW(R16,4);SUBW(R10);_BNE('.stock')
+            LDWI('pair_lanes');DOKEA(R8)
+            LDWI('retrigger');PEEK();_BEQ('.scan_live')
+            LDWI('restart_lane');POKEA(R8);LDWI('retrigger');POKEQ(0)
+            label('.scan_live')
+            # A retrigger resets the oscillator, not the resident bins.
+            LDW(R16);ADDI(8);STW(R15)
+            LDWI('pair_dirty');PEEK();XORI(32);_BNE('.scan_load')
+            LDWI('wt_curve');DEEK();SUBW(R15);_BEQ('.scan_ready')
+            label('.scan_load')
+            LDWI('pair_signature');DOKEI(0);LDWI('last_p');DOKEI(0)
+            LDWI('slow_live');POKEQ(0);LDWI('loaded');POKEQ(0)
+            LDWI('wt_stride');POKEQ(1);LDWI('pair_dirty');POKEQ(32)
+            LDWI('buzz_word');DOKEI(0x0140)
+            LDWI('gate_load');DOKEA(R15)
+            LDWI('wt_curve');DOKEA(R15);LDWI('wt_mask');POKEQ(0)
+            label('.scan_ready')
+            LDXW(R16,6);_BRA('.done')
+            label('.stock')
         LDW(R10);SUBI(3);_BLT('.single');SUBI(170);_BGT('.single')
         MOVW(R22,R11)
         LDW(R11);SUBW(R12);_BGE('.order')
@@ -235,6 +261,45 @@ def scope():
         # Use the same ratio, table, and restart rules in all three lanes.
         label('.solo_ab');MOVQB(0,R8+1)
         label('.solo_ratio')
+        if 'pt_scan' in args.opts:
+            LD(R8);XORI(2);_BNE('.no_intro')
+            # A static E=3 ramp masks the descending square. Both
+            # frequencies and their sidebands share B's own WT slot.
+            LDW(R10);XORI(3);_BNE('.intro_check')
+            LDWI('shape');PEEK();XORI(12);_BNE('.no_intro')
+            LDWI('high');PEEK();XORI(2);_BNE('.no_intro')
+            LDW(R22);SUBI(52);_BLT('.no_intro');SUBI(70);_BGE('.no_intro')
+            ADDI(70);LSLW();LDXW(vAC,'glide_offsets');_BEQ('.no_intro')
+            ADDWI('glide_tables');STW(R16);ADDI(2);STW(R15)
+            LDWI('retrigger');PEEK();_BEQ('.glide_live')
+            LDWI('restart_lane');POKEQ(2);LDWI('retrigger');POKEQ(0)
+            label('.glide_live')
+            LDWI('loaded');POKEQ(223);LDWI('last_p');DOKEI(0)
+            LDWI('slow_live');POKEQ(0);LDWI('edge');POKEQ(0)
+            LDWI('wt_curve');DOKEA(R15);LDWI('gate_load');DOKEA(R15)
+            LDWI('wt_mask');POKEQ(0);LDWI('wt_stride');POKEQ(1)
+            LDWI('buzz_word');DOKEI(0x0140)
+            DEEKV(R16);_BRA('.done')
+            label('.intro_check')
+            LDWI('phase_epoch');DEEKA(R15);LDWI('ticks');DEEK();SUBW(R15)
+            STW(R15);_BLT('.no_intro');ADDWI(-576);_BGE('.no_intro')
+            LDWI('high');PEEK();XORI(2);_BNE('.no_intro')
+            LDW(R15);LSLW();ADDW(R15);LSLW();ADDWI('intro_steps');STW(R16)
+            LDXW(R16,2);_BEQ('.no_intro')
+            LDXW(R16,4);STW(R14);LDWI('intro_origin');DOKEA(R14)
+            LDWI('retrigger');POKEQ(0)
+            DEEKV(R16);ADDWI('intro_bins');STW(R15)
+            LDWI('loaded');PEEK();XORI(222);_BNE('.intro_load')
+            LDWI('wt_curve');DEEK();SUBW(R15);_BEQ('.intro_ready')
+            label('.intro_load')
+            LDWI('loaded');POKEQ(222);LDWI('last_p');DOKEI(0)
+            LDWI('slow_live');POKEQ(0);LDWI('edge');POKEQ(0)
+            LDWI('wt_curve');DOKEA(R15);LDWI('gate_load');DOKEA(R15)
+            LDWI('wt_mask');POKEQ(32);LDWI('wt_stride');POKEQ(1)
+            LDWI('buzz_word');DOKEI(0x0140)
+            label('.intro_ready')
+            LDXW(R16,2);_BRA('.done')
+            label('.no_intro')
         LD(R22+1);_BEQ('.single')
         LDWI('shape');PEEK();ANDI(11);XORI(8);_BNE('.single')
         LDW(R10);SUBI(3);_BLT('.single');SUBI(170);_BGT('.single')
@@ -1126,7 +1191,13 @@ def scope():
         label('.slow_fallback')
         LD(R13);XORI(1);_BNE('.pulse')
         label('.slow_am')
-        LDWI('slow_gain');PEEKA(R13+1);_BRA('.pulse')
+        if 'pt_phase' in args.opts:
+            # T+E: AY tone keeps counting through an envelope minimum.
+            # A zero gain silences the DAC without freezing the oscillator.
+            LDWI('slow_gain');PEEK();XORI(127);ADDWI(512);DOKE(R10)
+            _BRA('.divisor')
+        else:
+            LDWI('slow_gain');PEEKA(R13+1);_BRA('.pulse')
         label('.long_key')
         if small_keys:
             SUBI(1);_BGE('.wide_bucket')
@@ -1405,6 +1476,18 @@ def scope():
 
     def duofill():
         label('pt_duofill');PUSH()
+        if 'pt_scan' in args.opts:
+            LDWI('pair_dirty');PEEK();XORI(32);_BNE('.ordinary_duo')
+            # Batch 16 interleaved A/B or A/C bins via the ROM copy
+            # primitive. The even bytes (noise and square) stay untouched.
+            MOVW(R10,T3);MOVQB(8,R10)
+            tryhop(112);label('.scan_copy')
+            MOVQW(R12,T2);COPYN(16);LDW(R11)
+            for j in range(16):
+                POKEA(R12+j);ADDI(2)
+            STW(R11);DBNE(R10,'.scan_copy')
+            LDWI('gate_load');DOKEI(0);POP();RET()
+            label('.ordinary_duo')
         # For two cycles and an octave pair, quadrants 0/2 and 1/3
         # share samples A/B. Write only slots 1 and 3, in address order.
         if not small_keys:
@@ -1890,6 +1973,7 @@ def scope():
         'attack', 'slow_phase', 'sync_interval', 'last_trigger', 'row_tick', 'pt_effects',
         'env_step', 'env_delay', 'high', 'buzz_keys', 'sync_keys', 'wt_origins', 'ticks', 'pt_slow',
         'pair_signature','pair_anchor','pair_key','pt_pair','mirror_lanes','pair_lanes','pair_dirty','gate_load', 'retrigger', 'buzz_word', 'buzz_period', 'classic', 'slow_live', 'slow_half', 'slow_sample', 'ay_saw', 'ay_triangle', 'ay_down', 'slow_gain', 'env_noise', 'restart_lane', 'step_base' if small_keys else 'step_lo', 'stc_cursor', 'pure_n', 'noise_gain', 'voices', 'packet', 'slow_level', 'tone_keys', 'noise_keys')]
+        + ([('IMPORT','glide_offsets'),('IMPORT','glide_tables'),('IMPORT','scan_offsets'),('IMPORT','scan_tables'),('IMPORT','intro_bins'),('IMPORT','intro_steps'),('IMPORT','intro_origin'),('IMPORT','phase_epoch')] if 'pt_scan' in args.opts else [])
         + ([] if small_keys else [('IMPORT','sid'), ('IMPORT','sid_gain'), ('IMPORT','sid_shape'), ('CODE','pt_sid',sid_pwm),
             ('IMPORT','native_flags'), ('IMPORT','native_keys'), ('IMPORT','native_mode'),
             ('CODE','pt_restore',restore), ('IMPORT','extra_kind'), ('IMPORT','noise_copy'), ('IMPORT','rom_tri'), ('IMPORT','slot3_kind'), ('IMPORT','ramp'), ('IMPORT','sid_triangle'), ('CODE','pt_direct',direct),

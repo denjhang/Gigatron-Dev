@@ -584,6 +584,32 @@ plain:
     return key;
 }
 
+#ifdef PT_PHASE
+/* Relative OSC high bytes only. Keep the leader running, including when
+   the AY envelope restarts. No waveform upload or pitch change. */
+static const unsigned *phase_next;
+unsigned phase_epoch;
+#ifdef PT_SCAN
+unsigned intro_origin;
+#endif
+
+static void align_tones(void)
+{
+    do {
+        unsigned code = phase_next[1];
+        if (!code) return;
+        if (!classic && high == 2) {
+            /* Low nibbles are source/destination pages 1..3, high
+               byte is the phase difference in 1/256 of a cycle. */
+            volatile byte *src = (volatile byte *)((code << 8 & 0x300) | 255);
+            volatile byte *dst = (volatile byte *)((code << 4 & 0x300) | 255);
+            *dst = *src + (code >> 8);
+        }
+        phase_next += 2;
+    } while (*phase_next == ticks - phase_epoch);
+}
+#endif
+
 /* Decode ahead; commit all four voices together at the next music deadline. */
 extern void pt_frame(void);
 static void advance(void)
@@ -592,7 +618,14 @@ static void advance(void)
     if (!song) { extra_tick(); return; }
 #endif
     if (!countdown) {
-        if (wrapped) { loops++; wrapped = 0; }
+        if (wrapped) {
+            loops++; wrapped = 0;
+#ifdef PT_PHASE
+            /* Musical time resumes at the module loop, not tick zero. */
+            phase_epoch = ticks - (loop_seconds[song_index]*50 + loop_fraction[song_index]);
+            phase_next = phase_data + phase_loop[song_index];
+#endif
+        }
         if (!read_b) pt_cell(voices + 1);
         pt_cell(voices + 2);
         countdown = speed;
@@ -709,6 +742,13 @@ static void begin(void)
             init_module();
         if (poll_song()) continue;
         /* Latch the epoch at the first noise packet, after decoding. */
+#ifdef PT_PHASE
+        phase_next = phase_data + phase_start[song_index];
+        phase_epoch = 0;
+#ifdef PT_SCAN
+        intro_origin = 0;
+#endif
+#endif
         noise_epoch = 256;
         advance();
         if (!poll_song()) break;
@@ -751,6 +791,16 @@ int main(void)
         pt_wait(frame, line * 2);
         if (!paused) {
             pt_commit(packet);
+#ifdef PT_SCAN
+            if (intro_origin) {
+                *(volatile byte *)0x2ff = intro_origin - 1;
+                intro_origin = 0;
+            }
+#endif
+#ifdef PT_PHASE
+            /* Write only after both oscillators switched to their new keys. */
+            if (*phase_next == ticks - phase_epoch) align_tones();
+#endif
             ticks++;
             if (++subsecond == 50) {
                 subsecond = 0;
@@ -903,6 +953,14 @@ change_song:
            for a free scanline. */
         if (RASTER_B == 10 && (signed char)(frameCount-frame) >= 0 &&
             (frameCount != frame || !pt_spare(frame, line))) {
+#ifdef PT_SCAN
+            /* A full frame behind: prioritize audio. Keep the transport
+               responsive and guarantee a keyboard turn every four ticks. */
+            if (frameCount != frame && (ticks & 3) != 1 && !clock_pending && !list_dirty) {
+                if (panel_dirty && !(ticks & 7)) pt_panel();
+                continue;
+            }
+#endif
             /* A key turn now paints immediately. Reserve the two following
                ticks for sampling and plotting its envelope. Clock and list
                updates retain priority on even ticks. */
