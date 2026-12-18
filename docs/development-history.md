@@ -476,3 +476,9 @@ PLAY 右侧按 50 Hz 乐曲拍数显示当前时间、总时间和进度，循�
 ## 2026-12-18　PT3 播放器提交前复核
 
 - 复跑 tests/verify.py 和 tests/pt3-glides.py，通过基础构建检查、3072 种门控组合、频谱、循环与跨曲隔离测试。合辑在 60 档的性能差距仍见上节。
+
+## 2026-12-18 English project README and release links
+
+- Rewrote the root README with download options, GLCC setup, single-track and catalog builds, the controls and all twelve settings, display and sound behavior, emulator setup, tests and other programs. Distinguished the pinned pt3-2026.12.15-scope binaries from the current player branch. Left the separate manual unchanged.
+- Checked the five release assets against GitHub metadata and all four local ZIPs against SHA256SUMS.txt. Verified Markdown links against tracked paths and all eleven section anchors. In an isolated source tree without the optional ZXTune helper, both documented builders produced the same 49,905-byte GT1 from Spleen.pt3. Verified the local server index and GT1 response and ran a 600-frame mode 2 replay.
+- Passed tests/verify.py, all 20 Node tests, tests/pt3-settings.py and git diff --check. The Windows release UI was not retested. No player binaries or release assets were changed.
