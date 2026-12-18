@@ -1,0 +1,229 @@
+"""Compile the local US source archive and its half-scale pixel data for GT."""
+import argparse
+from hashlib import sha256
+from io import BytesIO
+import json
+from pathlib import Path
+import re
+import runpy
+import shutil
+import tempfile
+from zipfile import ZipFile
+
+from PIL import Image
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+helpers = runpy.run_path(str(HERE/'build.py'))
+sample, array, read_table = [helpers[k] for k in ('sample','array','read_table')]
+
+
+graphics=runpy.run_path(str(HERE/'graphics.py'))
+cartridge=runpy.run_path(str(HERE/'extract.py'))['cartridge']
+
+
+def scenery(parts,bank):
+    atlas,layout,floors,updates,bridges,collision=graphics['jungle'](parts,bank)
+    # Share identical 8x8 quadrants between supertiles to fit the direct bank.
+    cells=[]
+    shapes=[]
+    for t in atlas:
+        for y in (0,8):
+            for x in (0,8):
+                cell=tuple(row[x:x+8] for row in t[y:y+8])
+                if cell not in cells:cells.append(cell)
+                i=cells.index(cell)
+                shapes.append(0xc800+(i//26)*2048+i%26*8)
+    print('Cells',len(cells))
+    if len(cells)>156:raise ValueError("Tile pages overflow")
+    pages=[bytearray(208) for _ in range(48)]
+    for n,cell in enumerate(cells):
+        x=n%26*8
+        for j,row in enumerate(cell):pages[n//26*8+j][x:x+8]=row
+    return pages,shapes,layout,floors,updates,bridges,collision
+
+
+def mask(im, flip, upside):
+    # Each run carries a 16-bit position relative to the sprite origin and
+    # its length. A zero length ends the list. No background color key.
+    im=im.convert('RGBA')
+    w,h=(im.width+1)//2,(im.height+1)//2
+    data=[]
+    for j in range(h):
+        y=h-1-j if upside else j
+        row=[sample(im,2*x,2*y,2) for x in range(w)]
+        if flip: row.reverse()
+        start=0
+        while start<w:
+            if row[start]==16:
+                start+=1
+                continue
+            end=start+1
+            while end<w and row[end]!=16:end+=1
+            data.extend([start,j,end-start,*row[start:end]])
+            start=end
+    return w,h,data+[0,0,0]
+
+
+def make(archive,prefix,parts):
+    def bank(i):return archive.read(prefix+f'src/bank{i}.asm').decode('utf-8-sig')
+    b=bank(2)
+    pages,shapes,terrain,floors,updates,bridges,collision=scenery(parts,bank)
+    title,font,_=graphics['intro'](parts,bank)
+    packed=bytearray(b"".join(title))
+    groups=[read_table(b,'player_frame_sprite_tbl_0'+str(n),6) for n in range(4)]
+    still=read_table(b,'player_small_seq_sprite_tbl',3)
+    curl=read_table(b,'player_curled_sprite_code_tbl',4)
+    curl[2:]=[n+16 for n in curl[2:]]
+    out=['static const byte font[]='+array(font)+';',
+         'static const byte runPose[]='+array([pose for pose in groups[1] for _ in range(8)])+';',
+         'static const byte walkseq[]='+array(sum(groups,[]))+';',
+         'static const byte stand[]='+array(still)+';',
+         'static const byte spinseq[]='+array(curl)+';',
+         'byte rooms[]='+array(terrain)+';',
+         'static byte land[]='+array(floors)+';',
+         'static const byte decks[]='+array(list(floors[48:56])+list(floors[66:74]))+';',
+         'static const unsigned bridges[]='+array(bridges)+';',
+         'static const byte changes[]='+array(updates)+';',
+         'static const byte bridge_tiles[]='+array(graphics['block'](bank(0),'exploding_bridge_destroyed_supertile_tbl')+bytes([0x1d]))+';',
+         'static const byte tunnel[]='+array(graphics['block'](bank(0),'wall_plated_door_supertile_tbl'))+';']
+    # First enemy screen starts loading once camera scrolls. The high two
+    # bits of the type byte encode additional Y/attribute records.
+    events=[]
+    for screen in range(13):
+        src=iter(graphics['block'](b,f'level_1_enemy_screen_{screen:02x}'))
+        for pos in src:
+            if pos==255:break
+            kind=next(src)
+            for _ in range(1+(kind>>6)):
+                param=next(src)
+                if kind&63 in (3,4,5,6,7):
+                    events.append((screen*128+pos//2,kind&63,param))
+    out+=['static const unsigned at_scroll[]='+array([e[0] for e in events]+[65535])+';',
+          'static const byte kinds[]='+array([e[1] for e in events])+';',
+          'static const byte params[]='+array([e[2] for e in events])+';']
+    # Restore only changeable cells on restart.
+    sites=[(x//16+n)*7+3 for x in bridges for n in range(4)]
+    sites.extend([100*7+3,101*7+3])
+    sites.extend(x*7+y for x in range(100,104) for y in (4,5))
+    boxes=[]
+    for i in range(12):
+        seq=iter(graphics['block'](b,f'level_1_enemy_screen_{i:02x}'))
+        for pos in seq:
+            if pos==255:break
+            kind=next(seq)
+            for _ in range(1+(kind>>6)):
+                attr=next(seq)
+                if (kind&63)==2:boxes.append(attr&7)
+    for i,t in enumerate(terrain):
+        if t==updates[0]:sites.append(i)
+    out+=['static const unsigned sites[]='+array(sites)+';',
+          'static const byte original[]='+array([terrain[i] for i in sites])+';',
+          'static const byte boxType[]='+array(boxes)+';']
+    out+=['static const unsigned boxWorld[]='+array([i//7*16+8 for i in sites[-3:]])+';',
+          'static const byte boxY[]='+array([16+(i%7)*16 for i in sites[-3:]])+';']
+    print('Dynamic tiles',sites,'contents',boxes)
+    sprites=['0']*146
+    widths=[0]*146
+    heights=[0]*146
+    def add(index,code,p2=False,flip=False,upside=False):
+        filename=code if isinstance(code,str) else f'sprite_{code:02x}'+('_p2' if p2 else '')+'.png'
+        im=Image.open(BytesIO(archive.read(prefix+helpers['SPRITES']+filename)))
+        w,h,data=mask(im,flip,upside)
+        # DEEKV wraps the second byte at x=255. Keep every run's
+        # 16-bit offset together, including on flipped animations.
+        starts=set()
+        k=0
+        while k<len(data):
+            starts.add(k&255)
+            k+=3+data[k+2]
+        while ((255-len(packed))&255) in starts:packed.append(0)
+        sprites[index]=str(0x8000+len(packed))
+        widths[index],heights[index]=w,h
+        packed.extend(data)
+    for p2 in range(2):
+        for left in range(2):
+            for n in sorted(set(sum(groups,[])+still+curl)):
+                if p2 and n not in groups[1]:continue
+                inv=n>=24
+                add(p2*52+left*26+n,n-16 if inv else n,p2,left^inv,inv)
+    for i,n in enumerate([0x27,0x28,0x43,0x36,0x37,0x4d,0x3b,0x3c]):
+        add(104+i,n)
+    add(112,0xaa)
+    add(113,"player_1_lives_medal.png")
+    add(114,"player_2_lives_medal.png")
+    for i,n in enumerate((0xa,0xb,0xa,0xb,0xc)):
+        add(115+i,n,False,i in (2,3),i in (2,3))
+    for i,n in enumerate((0x35,0x38,0x39,0x3a,0x2f,0x30,0x31,0x32,0x33,0x34,0x2c,0x26,0x18)):
+        add(120+i,n)
+    for i,n in enumerate((0x19,0x1d,0x1b,0x1c)):
+        add(133+i,n)
+        add(137+i,n,False,True)
+    if len(packed)>0x7800:raise ValueError('Sprite bank overflow')
+    print('Title and masks',len(packed))
+    packed.extend(bytes(0x7800-len(packed)))
+    out+=['static const unsigned pics[]='+array(sprites)+';',
+          'static const byte widths[]='+array(widths)+';',
+          'static const byte heights[]='+array(heights)+';']
+    out.append('const unsigned shapes[]='+array(shapes)+';')
+    return '\n'.join(out)+'\n',pages,packed
+
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--project',type=Path,default=ROOT)
+    parser.add_argument('--modes',nargs='+',type=int,choices=(1,2,3),default=[2])
+    args=parser.parse_args()
+    project=args.project.resolve()
+    out=project/'build'
+    out.mkdir(exist_ok=True)
+    compile_gt1=runpy.run_path(str(ROOT/'scripts/build.py'))['compile_gt1']
+    cc=project/'toolchain/glcc-20251127-2.6.37/lib/gigatron-lcc/glcc'
+    if not cc.exists():cc=compile_gt1.__globals__['GLCC']/'lib/gigatron-lcc/glcc'
+    with ZipFile(project/'games/nes-contra-us-main.zip') as z:
+        prefix,=[n[:-len('src/bank2.asm')] for n in z.namelist() if n.endswith('src/bank2.asm')]
+        rom,parts=cartridge(project)
+        header,pages,packed=make(z,prefix,parts)
+        header+=runpy.run_path(str(HERE/'music.py'))['compile_music'](rom,array)
+    for mode in args.modes:
+        name='contra' if mode==2 else f'contra-m{mode}'
+        print(f'Mode {mode}')
+        build(out,header,pages,packed,cc,compile_gt1,mode,name)
+
+
+def build(out,header,pages,packed,cc,compile_gt1,mode,name):
+    header=f'#define VIDEO_MODE {mode}\n'+header
+    with tempfile.TemporaryDirectory(dir=out) as tmp:
+        work=Path(tmp)
+        (work/'opening.h').write_text(header,encoding='ascii')
+        for f in ['opening.c','stage.h','mask.s','rect.s','score.s']:shutil.copyfile(HERE/f,work/f)
+        (work/'fast.s').write_text(f'VIDEO_MODE={mode}\n'+(HERE/'fast.s').read_text(encoding='utf8'),encoding='utf8')
+        overlay=(ROOT/'games/block-shooter/game.ovl').read_text(encoding='utf8')
+        overlay+='\nsegments[-1:] = [(0x45c0,0x8240,None,None,0),(0x3000,0xc800,None,None,7),(0x7fc,0xf800,None,None,0)]\n'
+        (work/'game.ovl').write_text(overlay,encoding='ascii')
+        compile_gt1.__globals__['BUILD']=work
+        compile_gt1(cc,work,'contra','game.ovl',['opening.c','mask.s','rect.s','score.s','fast.s'])
+        binary=work/'contra.gt1'
+        gt=binary.read_bytes()
+        off=0
+        while not off or gt[off]:
+            start=int.from_bytes(gt[off:off+2],'big')
+            size=gt[off+2] or 256
+            if start<0x8000 and start+size>0x800:raise ValueError('video page overlap')
+            if start<0xf800 and start+size>0xc800:raise ValueError('tile page overlap')
+            off+=size+3
+        if len(gt)!=off+3:raise ValueError('GT1 entry missing')
+        gt=gt[:off]+b''.join(bytes((0xc8+y,0,208))+row for y,row in enumerate(pages))+gt[off:]
+        # Video RAM is temporary staging space until boot copies it to bank 2.
+        gt=gt[:-3]+b''.join(bytes((8+y,0,0))+packed[256*y:256*y+256] for y in range(120))+gt[-3:]
+        binary.write_bytes(gt)
+        side=work/'contra.gt1.map.json'
+        info=json.loads(side.read_text())
+        info['sha256']=sha256(gt).hexdigest()
+        side.write_text(json.dumps(info,indent=2),encoding='utf8')
+        side.replace(out/(name+'.gt1.map.json'))
+        binary.replace(out/(name+'.gt1'))
+        print('Final',len(gt),info['sha256'])
+
+
+if __name__=='__main__':main()

@@ -482,3 +482,66 @@ PLAY 右侧按 50 Hz 乐曲拍数显示当前时间、总时间和进度，循�
 - Rewrote the root README with download options, GLCC setup, single-track and catalog builds, the controls and all twelve settings, display and sound behavior, emulator setup, tests and other programs. Distinguished the pinned pt3-2026.12.15-scope binaries from the current player branch. Left the separate manual unchanged.
 - Checked the five release assets against GitHub metadata and all four local ZIPs against SHA256SUMS.txt. Verified Markdown links against tracked paths and all eleven section anchors. In an isolated source tree without the optional ZXTune helper, both documented builders produced the same 49,905-byte GT1 from Spleen.pt3. Verified the local server index and GT1 response and ran a 600-frame mode 2 replay.
 - Passed tests/verify.py, all 20 Node tests, tests/pt3-settings.py and git diff --check. The Windows release UI was not retested. No player binaries or release assets were changed.
+
+## 2026-12-18　初代《魂斗罗》美术资料核查
+
+- 在独立研究工作树记录[不同版本的美术资料范围和 GT 画幅限制](contra-art-audit.md)。核对 GitHub 公开目录、精灵库说明、场景和地图索引。未下载游戏资源，未做移植或原创游戏。完整逐像素一致性尚未验证。
+
+## 2026-12-18　美版角色动作与等比缩放
+
+- 后续使用用户放入 games 的 ZIP 构建[角色动作测试](../games/contra/README.md)。原图索引 233 个文件，两种配色各有 128×120 视区和原尺寸对照版。未收录清单中的 30 个图形及 321 个音频数据块。关卡和战斗未完成。
+- 128k7s8 模式 2，各 382 拍，20 个姿势，逐像素核对显存。两版动作、方向和相对水平位置一致，平均擦除重画从 4.663 降至 1.765 ms。四份 GT1 通过端口 8765 读回比对。tests/verify.py 四项基准通过。
+
+## 2026-12-18　确定《魂斗罗》移植取舍和验收标准
+
+- [完整移植方案](../games/contra/PORTING.md)以 Mode 2 为运行与验收标准，Mode 3 仅手动诊断。允许简化画面、减少普通敌人以降低难度，白噪声与 DMC 共用 OSC4。保留角色实测、八关取舍、内存与时间预算和四阶段验收清单。
+- 对照用户 ZIP 的声音文档、采样表和 ROM 分布，复核两份 DPCM 采样合计 674 字节、GT 预算 128 KiB、单轮粗估 12.77～23.77 ms。只更新文档，未实现减敌、音频或关卡，完整帧率待测。
+
+## 2026-12-18　开场与单手柄输入设计
+
+- [开场流程和 CPU 陪玩](../games/contra/INPUT-AND-OPENING.md)记录标题到丛林首屏的顺序、单手柄模式、队友分工和键盘与手柄并用的测试矩阵。已同步总方案和角色说明。
+- 对照 GLCC 2.6.37 的 kbget.h 与 sys.h 核查同码示例及输入变量。未测试 Pluggy Reloaded 实机同时输入，当前不能确认真人分控。
+
+## 2026-12-18　标题、任务简报、CPU 队友与丛林分屏试走
+
+- [运行和构建](../games/contra/README.md)。由美版 ZIP 的精灵、动作表、第一关 13 份压缩布局生成 28,732 B 的 contra.gt1。标题字样、任务简报及景物为 GT 简化改编。新增透明图像行绘制、逆序背景恢复、单手柄队友、射击、受击与暂停。
+- Mode 2 模拟器回放通过单人自动播放与 CPU 手动跳过两条路径，检查长按确认、移动、跳跃、射击、暂停、换屏、试走结束和返回标题。两次均到达第 13 屏。检查了标题、简报、关名和首屏显存截图，并通过端口 8765 比对 GT1 与映射。tests/verify.py 四项基准通过。
+- 未实现连续滚动、完整地形与敌人配置、断桥、涉水、道具、实际关底 Boss 和声音。末屏用加强敌兵测试流程。未在 Pluggy Reloaded 实机上确认输入和画面。
+
+## 2026-12-18　美版 ROM 资源核验、标题与连续卷轴
+
+- [本地构建及试走](../games/contra/README.md)。仅在本地读取用户提供的美版 ROM、NES 反汇编和 X16 工程。规范化文件头后 SHA-512 匹配。按两个工程共有的清单提取并回读 351 块，共 57,513 B。另核对全部 8 个 PRG 库、声音查找表和 DMC 触发参数，导出 3 个 WAV 试听。
+- 删除程序绘制的标题、海岛、景物及自编简报，改用原版图案、字模、属性、标题覆盖精灵和 13 段丛林布局。画幅 128×120，固定 Mode 2。利用行偏移连续滚动，屏幕外合成角色，不再主动隐藏受击玩家。
+- contra.gt1 为 26,997 B。单人及 CPU 陪玩长回放均经过 6 次横向地址回绕，到达第 13 段并返回标题。开局分别监测 107 和 163 个 VGA 帧，未发现 P1 蓝色完全消失。首段滚动逻辑约 39.8 和 20.2 Hz。检查标题、关名、首段与关底截图，端口 8765 的 GT1 和映射与文件一致。tests/verify.py 四项基准通过。
+- 尚未验证实机。开场时序与调色板、动态地形、敌兵配置、完整 Boss 和声音回放仍有差距。ROM 和提取数据不纳入版本库。
+
+## 2026-12-18　GT 标题署名
+
+- 保留 KONAMI 和 1988 年的原有两行，删除任天堂授权文字。底部用原版大写字母和数字居中显示 `DENJHANG & CODEX 2026`，单独补充 & 字形。仅调整 GT 构建输出，未修改源 ROM。
+- 重新构建 contra.gt1（26,876 B）。Mode 2 陪玩回放通过开场和首段滚动，核对了逻辑显存截图与浏览器实际显示。未做实机检查。
+
+## 2026-12-18　GT 丛林流程、实时乐谱和汇编对拍
+
+- 在 codex/contra-research 为 Mode 2 接入四首曲子与十组音效数据。构建器直接读取用户提供的美版乐谱，压缩重复乐句，合并音量包络，生成音高表和 OSC4 打击乐宏。四曲从 2,004 B 减到 1,610 B（含乐句指针），静态音频数据共 2,866 B。六条轨及返回地址占 104 B。score.s 用帧中断计时，运行时逐拍解码，直接写四声道。修正跨页参数读取及衰减暂停。
+- fast.s、mask.s 利用 COPYN、BLIT、FILL、LDXW 和 STXW 处理图形、滚动、弹道和背景恢复。按姿态修正出弹位置，锁存快速按键，增加敌人击破和玩家倒地。接入道具、涉水、两座四段爆破桥、关底炮台、大门与八次隧道替换。
+- 本地构建 contra.gt1 共 59,621 B。128k7s8 单人和 CPU 陪玩均通过 13 屏至过关并返回标题。首段滚动约 23.9 / 16.4 Hz，低于早期无声单弹版。开局 150 / 204 个 VGA 帧均有玩家蓝色。四次短按射出四颗子弹，两条音效轨均活动，OUTX 高四位测到 11 个电平。tests/verify.py 四项原有基准通过。
+- tests/contra-compare.py 运行原版 6502 子程序，对照 GT1 的 4,048 个音乐时钟、11,364 个有效发声音高、脉冲音量和两座桥各 55 步状态。补测音色参数和循环地址跨页。对拍不覆盖完整混音和所有关卡函数。音效扫频、采样音色、多层地形、敌兵、武器和关底攻击仍简化，未测实机。源 ROM 与派生资源留在本地。
+
+## 2026-12-18　GT 双脉冲、三角波、采样鼓与移动稳定性
+
+- 对照项目 PT3 汇编的 pt_copywave、波表缓存和 wavA 增益换算。修正原先两路固定 50% 和低电平调制失效。OSC1/2 使用独立物理表，读取原配置高两位。按原定时器表处理 $E8 微降，OSC3 使用 32 阶三角波和近似的线性计数器。OSC4 复用噪声与由两段原版 DPCM 转换的 11 个采样块，鼓声前两块优先。音频静态数据 3,762 B，追踪状态与缓存 171 B。
+- 用 tests/contra-compare.py 对比四首曲子的 4,048 拍，包含发声时占空比、脉冲音量和 11,364 个 GT 频率字。检查真实 GT 波表和 11 个鼓声块。通过 --listen 分别录制八秒混音及四路 OUTX，四路 RMS 依次为 0.400、0.477、0.555、0.494，单位为四位 DAC 电平。分轨录音留在本地 build。音效扫频、模拟滤波、DMC 原始采样带宽和独立噪声混音仍有差异。
+- 将主角写回和卷轴偏移合并到同一轮扫描。--motion 监测 158 帧和 27 次移动，未发现相同蓝色轮廓后退一像素。两座桥每段三处爆点各有坐标和动画计时，恢复 $37、$35、$36、$37 顺序。两桥各 55 步和爆点横坐标通过对拍。触发仍按逻辑拍，墙钟时长慢于 NES。
+- 最终本地 contra.gt1 为 61,002 B。Mode 2 单人及 CPU 陪玩均可过关返回标题，首段逻辑更新约 19.0 / 13.7 Hz，较上次下降。快速点射、四项原有基准、端口 8765 文件校验通过。未做实机试听与全关 VGA 扫描。详情见[丛林技术记录](../games/contra/README.md#实时乐谱)。
+
+## 2026-12-18　丛林三种显示模式与扫描输出回归
+
+- 固定原版 128k7s8 ROM，默认 Mode 2。为三个模式分别构建 62,812 B 的 GT1，逐一校验端口 8765 返回的文件。OSC4 暂停 DMC，采用原噪声表及短鼓包络。四条音乐轨放进零页，缓存音高音量，静态数据 3,058 B，六轨状态、返回地址及缓存 114 B。
+- 用 vCPU7 处理弹道、局部背景恢复、单像素移动和扫描时序。修正黑边、水面、子弹消失、陪玩跑姿交替、掩码跨页、爆炸盖住主角及落水和上岸时的姿态闪动。对照模拟器连续扫描画面定位问题，补入 --raster、--river、--patches。Mode 2 重建 104 块、16,881 个像素与图块一致。
+- RunJS 核心单人和 CPU 陪玩六次均从标题通过简化第一关并返回。自首段卷轴到结关，Mode 1 平均更新 15.87 / 11.26 Hz，Mode 2 为 33.55 / 24.13 Hz，Mode 3 为 49.78 / 33.92 Hz。Mode 2 单人最长间隔 7 个显示帧。首段与两桥共 14775 帧扫描样本通过，四次点射均命中输入计数。见[分段测量及限制](../games/contra/README.md#显示与性能)。
+- tests/contra-compare.py 对拍四首曲子 4,048 拍、11,364 个发声音高和两座桥各 55 步。重新录制混音与四路 OUTX，分轨 RMS 为 0.401、0.473、0.546、0.512。tests/verify.py 原有四项基准通过。Mode 1 和 Mode 2 陪玩未达平均 30 次更新，未验证实机或全关每帧无闪。
+
+## 2026-12-18　魂斗罗研究分支第一关源码预览
+
+- 在 codex/contra-research 保存三模式回放基线，版本 contra-2026.12.18-preview.1。发布源码、测试和文档，原版 ROM、第三方资源包、含游戏素材的 GT1 与试听文件留在本地。原有四项构建基准和三模式第一关回放已通过。
+- 待按美版汇编核对 NTSC 运行速度、击落道具、上桥与桥面爆破的时序、水陆交界、标题曲尾爆炸音效。当前回放验证能到达结关，不能证明上述细节符合原版。
