@@ -7,6 +7,11 @@ def scope():
     def restore():
         LDW(R23);SYS(40)
 
+    # Keep five rows of clearance between the outgoing strip and
+    # the beam. The lower strip is retired separately near vblank.
+    top=52 if VIDEO_MODE==2 else 64
+    lower=2*top+8 if VIDEO_MODE==2 else 144
+
     def edge():
         nohop();label('edge')
         MOVW(R8,R16);MOVW(R9,R13);MOVW(R10,R17)
@@ -30,13 +35,13 @@ def scope():
         label('.tail');ST(R14);LDWI('wideScratch');POKEA(R14)
         LDWI(0x5801);BRA('.erase')
         label('.short');LDWI(0x2001)
-        label('.erase');STW(R14);FILL()
-        LD('scrolled');XORI(2);BNE('.beam')
-        INC(T2);MOVQB(16,T2+1);LDW(R14);FILL()
+        label('.erase');STW(R14);LD('scrolled');ST(R21)
+        label('.eraseNext');MOVQB(16,T2+1);LDW(R14);FILL()
+        INC(T2);DBNE(R21,'.eraseNext')
         # The beam has already passed the top of the field. Publish the
         # offset and stream both borders behind it, before the next scan.
         label('.beam')
-        start,end=((152,176),(162,236),(188,226))[VIDEO_MODE-1]
+        start,end=((152,176),(2*top+26,236),(188,226))[VIDEO_MODE-1]
         LD('videoY');SUBI(start);BLT('.beam');SUBI(end-start);BGE('.beam')
         LD('camera');ST(R15);LDWI(0x111);POKEA(R15)
         # High capsules must be visible before the beam reaches the
@@ -51,14 +56,12 @@ def scope():
         nohop();label('stream');enter()
         MOVQB(7,R12)
         LD(R10);XORI(128);ST(T2);MOVQB(16,T2+1);MOVQW(0,T3)
-        # In Mode 2 the commit cannot begin before row 81. Clear
-        # through row 75 now, before a second actor delays the tail.
-        top=68 if VIDEO_MODE==2 else 64
+        # The first strip must end behind the beam at the earliest
+        # allowed commit. Mode 2 starts at row 65, with rows 8..59 safe.
         # ROMv7 FILL runs a four-row vertical loop only at width one.
-        # Two such passes are cheaper than one width-two rectangle.
-        LDWI(top*256+1);FILL()
-        LD('scrolled');XORI(2);BNE('.column')
-        INC(T2);MOVQB(16,T2+1);LDWI(top*256+1);FILL()
+        LD('scrolled');ST(R21)
+        label('.clearTop');MOVQB(16,T2+1);LDWI(top*256+1);FILL()
+        INC(T2);DBNE(R21,'.clearTop')
         label('.column')
         PEEKV(R8);INCV(R8)
         # The incoming black margin already contains the sky colour.
@@ -67,7 +70,7 @@ def scope():
         LDXW(R14,4);ADDW(R11);STW(T3);LDW(R10);ADDHI(8);STW(T2)
         LD('scrolled');ADDHI(8);BLIT()
         label('.sky');LDW(R10);ADDHI(16);STW(R10)
-        LD(R12);XORI(5);BNE('.bottom')
+        LD(R12);XORI(5);BNE('.continue' if VIDEO_MODE==2 else '.bottom')
         LDWI('pickupDest');DEEK();BEQ('.publishMate')
         STW(T2);LDW(R13);ADDHI(64);STW(T3);LDWI('pickupSize');DEEK();BLIT()
         LDWI('pickupDest');DOKEQ(0)
@@ -75,19 +78,82 @@ def scope():
         STW(T2);LDW(R13);ADDHI(32);STW(T3);LDWI('mateSize');DEEK();BLIT()
         LDWI('mateDest');DOKEQ(0)
         label('.one');MOVW(R16,T2);MOVW(R13,T3);LDW(R17);BLIT()
-        BRA('.continue')
-        label('.bottom');LD(R12);XORI(4 if VIDEO_MODE==2 else 3);BNE('.continue')
+        # With a second player, streaming another strip before the
+        # lower clear can miss its deadline on a two-column advance.
+        if VIDEO_MODE!=2:
+            BRA('.continue')
+            label('.bottom');LD(R12);XORI(3);BNE('.continue')
         # Retire the bottom of the outgoing column only once the beam
         # has passed it. Clearing all rows together cuts off the water.
         # Skipping sky can bring us here while the bottom is scanning.
         # Odd videoY values denote vertical blank.
         label('.water');LD('videoY');ANDI(1);BNE('.retire')
-        LD('videoY');SUBI(144);BLT('.retire');SUBI(94);BLT('.water')
+        LD('videoY');SUBI(lower);BLT('.retire');SUBI(238-lower);BLT('.water')
         label('.retire');LD(R10);XORI(128);ST(T2);MOVQB(16+top,T2+1);MOVQW(0,T3)
-        LDWI((112-top)*256+1);FILL()
-        LD('scrolled');XORI(2);BNE('.continue')
-        INC(T2);MOVQB(16+top,T2+1);LDWI((112-top)*256+1);FILL()
+        LD('scrolled');ST(R21)
+        label('.clearFoot');MOVQB(16+top,T2+1);LDWI((112-top)*256+1);FILL()
+        INC(T2);DBNE(R21,'.clearFoot')
         label('.continue');DBNE(R12,'.column');restore();RET()
+
+    # Keep the two player underlays in the invisible right end of the
+    # eight stationary HUD rows. BLIT wraps at the video ring seam.
+    def store_round():
+        nohop();label('store_round')
+        LD(R15);BNE('.special');MOVIW(0x0202,T3);BRA('.placed')
+        label('.special');LSLW();LSLW();ADDWI('boltDims');STW(T2)
+        DEEKV(T2);STW(T3);LDXW(T2,2);ADDW(R14);STW(R14)
+        for j,(lo,hi) in enumerate(((16,144),(16,128))):
+            a=R14+j
+            LD(a);SUBI(lo);BGE('.low%d'%j);MOVQB(lo,a);BRA('.ok%d'%j)
+            label('.low%d'%j);SUBI(hi-8-lo);BLE('.ok%d'%j)
+            LD(T3+j);STW(T2);LDI(hi);SUBW(T2);ST(T2)
+            LD(a);SUBW(T2);BLE('.ok%d'%j);LD(T2);ST(a)
+            label('.ok%d'%j)
+        label('.placed');LD(R14);ADDW(R18);ST(R14)
+        LDW(R17);DOKEA(R14)
+        LD(R17);SUBI(v('shotAddr'));ADDWI(0x08b0);DOKEA(T3)
+        MOVW(T3,R17)
+        MOVW(R16,T2);MOVW(R14,T3);LDW(R17);BLIT()
+        LD(R15);BNE('.mask')
+        LDW(R10);DOKE(R14);INC(R14+1);LDW(R10);DOKE(R14);RET()
+        # Sprite $1f is shared by M and the first spread frame.
+        label('.mask')
+        for i in (1,3,4,8,7,2,5,6,9):
+            LD(R15);XORI(i);JEQ('round%d'%(1 if i==3 else i))
+        RET()
+
+    def dims():
+        label('boltDims')
+        for w,h,_ in [(2,2,[])]+list(BOLTS.values()):
+            words(w+h*256,(-((w-1)//2)-256*((h-1)//2))&65535)
+
+    def pixels(i):
+        # Adjust only the low address byte in X. An eight-pixel
+        # horizontal laser can straddle column 255 of the display.
+        def body():
+            nohop();label('round%d'%i)
+            x=y=0
+            for dx,dy,row in BOLTS[i][2]:
+                for _ in range(dy-y):INC(R14+1)
+                y=dy
+                for j in range(0,len(row),2):
+                    change=dx+j-x
+                    if change==1:INC(R14)
+                    elif change==2:INC(R14);INC(R14)
+                    elif change:LD(R14);ADDI(change&255);ST(R14)
+                    x=dx+j
+                    if j+1<len(row):LDWI(row[j]+256*row[j+1]);DOKE(R14)
+                    else:LDI(row[j]);POKE(R14)
+            RET()
+        return body
+
+    def clean(i):
+        if i<2:
+            MOVW(R14,T2);MOVIW(0x08a0+i*8,T3)
+            LDWI(0x08b0+i*2);DEEK();BLIT()
+        else:
+            LDWI(v('shotSave')+4*i);DEEK();DOKE(R14);INC(R14+1)
+            LDWI(v('shotSave')+4*i+2);DEEK();DOKE(R14)
 
     def bullets():
         # DEEK/DOKE wrap at X=255, exactly like the video ring. Track
@@ -100,7 +166,17 @@ def scope():
             if i==3:MOVIW(0x0707,R10)
             skip='.skip'+str(i)
             LDW(v('shots')+2*i);BEQ(skip)
-            ADDHI(8);STW(R14);LD(R14);ADDW(R18);ST(R14)
+            ADDHI(8);STW(R14)
+            if i<2:
+                LDWI(v('bolt')+i);PEEK();STW(R15);XORI(3);BNE('.put'+str(i))
+                LDWI(v('born')+i);PEEK();STW(R16)
+                LD('logicFrame');SUBW(R16);ANDI(255);SUBI(16);BLT('.put'+str(i))
+                INC(R15);SUBI(16);BLT('.put'+str(i));INC(R15)
+                label('.put'+str(i))
+                MOVIW(0x08a0+i*8,R16);MOVIW(v('shotAddr')+2*i,R17)
+                CALLI('store_round');label(skip)
+                continue
+            LD(R14);ADDW(R18);ST(R14)
             LDW(R14);STW(v('shotAddr')+2*i)
             DEEKV(R14);STW(R15);LDW(R10);DOKE(R14)
             INC(R14+1);DEEKV(R14);STW(R16);LDW(R10);DOKE(R14)
@@ -109,15 +185,17 @@ def scope():
         POP();RET()
         tryhop(66);label('bullet_restore');PUSH()
         # Keep the last volley visible if the beam is about to scan it.
-        LD('heroY');LSLW();SUBI(53);STW(R12)
+        p=v('shotAddr')
+        LDW(p);ORW(p+2);ORW(p+4);ORW(p+6);BNE('.visible')
+        POP();RET()
+        label('.visible');LD('heroY');LSLW();SUBI(53);STW(R12)
         label('.waitshot');LD('videoY');SUBW(R12);ANDI(255);SUBI(39);BLT('.waitshot')
         for i in reversed(range(4)):
             tryhop(49)
             skip='.clean'+str(i)
             LDW(v('shotAddr')+2*i);BEQ(skip);STW(R14)
             MOVQW(0,v('shotAddr')+2*i)
-            LDWI(v('shotSave')+4*i);DEEK();DOKE(R14);INC(R14+1)
-            LDWI(v('shotSave')+4*i+2);DEEK();DOKE(R14)
+            clean(i)
             label(skip)
         POP();RET()
 
@@ -127,15 +205,93 @@ def scope():
         tryhop(64);label('clip_shots');PUSH()
         LD(R8);SUBI(1);STW(R17);INCV(R9)
         for i in reversed(range(4)):
-            tryhop(56)
+            tryhop(68)
+            if i==1:
+                LDW(R17);SUBI(6);STW(R17);LDW(R9);ADDI(6);STW(R9)
             p=v('shotAddr')+2*i
             skip='.miss'+str(i)
+            LDW(p);BEQ(skip)
             LD(p);SUBW(R17);ANDI(255);SUBW(R9);BGE(skip)
-            LDW(p);BEQ(skip);STW(R14);MOVQW(0,p)
-            LDWI(v('shotSave')+4*i);DEEK();DOKE(R14);INC(R14+1)
-            LDWI(v('shotSave')+4*i+2);DEEK();DOKE(R14)
+            MOVW(p,R14);MOVQW(0,p)
+            clean(i)
             label(skip)
         POP();RET()
+
+    def arc():
+        # Original vertical acceleration is 35/256 NES pixels per tick.
+        # Compare integer Y before and after to detect upward wrap.
+        nohop();label('arc')
+        LDWI('speed');DEEK();ADDI(35);STW(R8)
+        LDWI('bodyY');DEEK();STW(R9);ADDW(R8);STW(R10)
+        LDW(R8);BGE('.arc_store')
+        LD(R9+1);STW(R9);LD(R10+1);SUBW(R9);BLE('.arc_store')
+        MOVQW(0,R8);MOVQW(0,R10)
+        label('.arc_store')
+        LDWI('speed');DOKEA(R8);LDWI('bodyY');DOKEA(R10)
+        LD(R10+1);LSLW(7);STW(R9)
+        LD(R9+1);ADDI(6);ST('heroY');SUBI(20);BGE('.arc_upper')
+        MOVQB(20,'heroY');BRA('.arc_pose')
+        label('.arc_upper');SUBI(99);BLE('.arc_pose');MOVQB(119,'heroY')
+        label('.arc_pose');LDWI('inAir');PEEK();BEQ('.arc_end')
+        LDWI('roll');PEEK();STW(R9);ADDWI('spinseq');PEEK();ST('heroPose')
+        LDWI('jumpLeft');PEEK();BEQ('.arc_right')
+        LD('heroPose');ADDI(26);ST('heroPose')
+        label('.arc_right');INC(R9);LD(R9);SUBI(20);BNE('.arc_save');MOVQB(0,R9)
+        label('.arc_save');LDWI('roll');POKEA(R9)
+        label('.arc_end');RET()
+
+    def glide():
+        # Copy only px, py, vx, vy, x and y. Anchor and the fly flag
+        # remain in memory. Fractional X and Y pass through on a hit.
+        nohop();label('glide')
+        MOVW(R8,T3);MOVQW(R10,T2);COPYN(10)
+        LDW(R8);ADDI(12);PEEK();STW(R15)
+        LD(R11+1);STW(R16);LDW(R15);SUBW(R16);LSLW();ADDW(R13);STW(R13)
+        ADDW(R11);STW(R11)
+        LD(R11+1);LSLW(7);STW(R16);LD(R16+1);ST(R14+1)
+        LDW(R10);ADDWI(384);STW(R10)
+        LD(R10+1);SUBW(R9);ST(R10+1);ANDI(255);LSLW(7);STW(R16)
+        LD(R16+1);ADDI(16);ST(R14);SUBI(140);BLT('.flying')
+        MOVQB(0,R14)
+        label('.flying');MOVW(R8,T2);MOVQW(R10,T3);COPYN(10);RET()
+
+    def fall():
+        # Project both 8.8 accumulators in one register pass. COPYN
+        # preserves the final byte used for the render pass.
+        nohop();label('fall')
+        MOVW(R8,T3);MOVQW(R10,T2);COPYN(16)
+        # R10 px, R11 py, R12 vx, R13 vy, R14 x:y,
+        # R15 type:fly, R16 anchor:above, R17 rest:late.
+        LDW(R10);ADDW(R12);STW(R10)
+        LD(R10+1);SUBW(R9);ST(R10+1)
+        ANDI(255);LSLW(7);STW(R18)
+        LD(R18+1);ADDI(16);ST(R14);SUBI(20);BLT('.gone');SUBI(120);BGE('.gone')
+        LD(R11+1);STW(R19);LDW(R11);ADDW(R13);STW(R11)
+        LDW(R13);BLT('.rise')
+        LD(R11+1);SUBW(R19);BGE('.project')
+        LD(R16+1);BEQ('.gone');MOVQB(0,R16+1);BRA('.project')
+        label('.rise');LD(R11+1);SUBW(R19);BLE('.project')
+        MOVQB(1,R16+1)
+        label('.project');LDI(0);ST(R14+1);STW(R20)
+        LD(R16+1);BNE('.bounce')
+        LD(R11+1);LSLW(7);STW(R18);LD(R18+1);ST(R14+1)
+        LDW(R13);BLT('.bounce')
+        LD(R11+1);SUBI(32);BLT('.bounce');SUBI(192);BGE('.bounce')
+        MOVQB(1,R20)
+        label('.bounce');LDW(R12);BLT('.west')
+        LD(R14);SUBI(132);BLT('.gravity');BRA('.turn')
+        label('.west');LD(R14);SUBI(28);BGE('.gravity')
+        label('.turn');LDI(0);SUBW(R12);STW(R12)
+        label('.gravity');LDW(R13);ADDI(16);STW(R13);BRA('.out')
+        label('.gone');MOVQB(0,R14);MOVQW(0,R20)
+        label('.out');MOVW(R8,T2);MOVQW(R10,T3);COPYN(16)
+        # Negative means no terrain probe or pickup can be needed.
+        LD(R20);BNE('.probe')
+        LD(R16+1);BNE('.away');LD(R14);BEQ('.away')
+        LD(R17);BNE('.probe')
+        LD('heroX');STW(R19);LD(R14);SUBW(R19);ADDI(14);ANDI(255);SUBI(29);BGE('.away')
+        label('.probe');LD(R20);RET()
+        label('.away');LDWI(65535);RET()
 
     def isolated():
         # R8..R11 hold the half-open patch, R12 the slot being updated.
@@ -163,7 +319,7 @@ def scope():
         # Skip all three object windows when firing over empty terrain.
         LDW(R9);ORW(R10);ORW(R11);STW(R12)
         MOVQW(0,R15);LDWI('weapon');PEEK();XORI(2);BNE('.plain')
-        LDWI('logicFrame');PEEK();ANDI(8);BEQ('.up');MOVQB(255,R15+1);BRA('.plain')
+        LD('logicFrame');ANDI(8);BEQ('.up');MOVQB(255,R15+1);BRA('.plain')
         label('.up');MOVQB(1,R15+1)
         label('.plain')
         LD('enemyX');SUBI(4);STW(R16)
@@ -193,13 +349,8 @@ def scope():
                 LD(p);SUBW(R19);ANDI(255);SUBI(13);BGE(step)
             label(hit);LDI(i);POKE(R13);INCV(R13);BRA(step)
             label(discard);MOVQW(0,p)
-            # If a shot exits on the left during a pan, its old
-            # underlay must not put two pixels back in the black bar.
-            saved=v('shotAddr')+2*i
-            LD(R8);BEQ(step);LDW(saved);BEQ(step);STW(R18)
-            LD(R18);SUBW('camera');ANDI(255);XORI(15);BNE(step)
-            LDWI(v('shotSave')+4*i);POKEQ(0)
-            LDWI(v('shotSave')+4*i+2);POKEQ(0)
+            # step() clips all four saved patches at the left margin
+            # before the framebuffer scroll, even for discarded shots.
             label(step)
         LDW(R13);ADDWI(65536-v('candidates'));POP();RET()
 
@@ -228,8 +379,7 @@ def scope():
             # the previous muzzle pixels. Publish a lone round as soon
             # as it clears both the old and the new runner patches.
             p=v('shots');a=v('shotAddr')
-            if VIDEO_MODE==2:
-                LD('partner');BEQ('.ready')
+            LDWI('bolt');DEEK();BNE('.ready')
             LDW(a);ORW(a+2);ORW(a+6);BNE('.ready')
             # A saved companion round can stay behind the new one.
             LDW(a+4);BEQ('.clear')
@@ -269,7 +419,11 @@ def scope():
         # Cache three 32x8 bands in the unused top eight art pages.
         # A deck write or a new burst origin invalidates the snapshot.
         MOVW(R9,R15);LDWI('bridgeCache');DEEK();XORW(R8);BNE('.miss')
+        # For a partial refresh R10 is the number of top rows
+        # skipped. Both cached strips and video pages advance together.
         MOVIW(0xf800,R16);MOVQB(3,R17)
+        LD(R10);BEQ('.fetch')
+        ADDSV(32,R16);LDW(R15);ADDHI(8);STW(R15);DEC(R17)
         label('.fetch');MOVW(R15,T2);MOVW(R16,T3);LDWI(0x0820);BLIT()
         LDW(R15);ADDHI(8);STW(R15);ADDSV(32,R16);DBNE(R17,'.fetch')
         restore();RET()
@@ -325,6 +479,36 @@ def scope():
         LD(R12+1);ADDW(R18);ST(R12+1)
         LDW(R11);SUBW(R18);STW(R11);BGT('.strip');restore();RET()
 
+    def move_badge():
+        # Only isolated, fixed-size badges in a stationary
+        # viewport. Keep all three copies away from the scanning beam.
+        nohop();label('move_badge');PUSH()
+        LD(R8+1);LSLW();SUBI(41);STW(R12)
+        label('.wait');LD('videoY');SUBW(R12);ANDI(255);SUBI(65);BLT('.wait')
+        MOVW(R9,R13);MOVW(R11,R14)
+        MOVW(R10,R9);MOVIW(0x080c,R10);CALLI('rect_copy')
+        MOVW(R9,R8);MOVW(R13,R9);CALLI('rect_copy')
+        MOVW(R13,R8);MOVW(R14,R9);CALLI('stamp_badge');POP();RET()
+
+    def stamp_badge():
+        # Copy the four opaque bands of BADGE_FRAME. Only the low byte
+        # may wrap when the destination crosses the video ring seam.
+        nohop();label('stamp_badge')
+        left=0
+        for y,inset,h in ((1,0,4),(5,2,1),(6,3,2),(0,4,1)):
+            for _ in range(inset-left):INC(R8)
+            left=inset
+            LDW(R8)
+            if y:ADDHI(y)
+            STW(T2);LDW(R9);ADDWI(256*y+inset);STW(T3)
+            LDWI(256*h+12-2*inset);BLIT()
+        RET()
+
+    def vram_copy():
+        # Both ends are in unbanked video RAM. Leave the expander alone.
+        nohop();label('vram_copy')
+        MOVW(R8,T2);MOVW(R9,T3);LDW(R10);BLIT();RET()
+
     def present():
         # A non-scrolling pose change can cross the beam as well. Do
         # not split the player's head and legs between different poses.
@@ -361,23 +545,33 @@ def scope():
             label(name);space(size)
         return [('BSS',name,loc,size,size),('PLACE',name,0,255),('EXPORT',name)]
     hot=[]
-    for key in ('camera','heroX','heroY','heroPose','scrolled','halfX','partner',
+    for key in ('logicFrame','dirtyActors','camera','heroX','heroY','heroPose','scrolled','halfX','partner',
                 'room','ticks','enemyX','enemyY','enemyHP','mateX','mateY','matePose','footing','lastMusic'):
         hot.extend(hotvar(key))
 
+    for i in (1,2,4,5,6,7,8,9):
+        hot.append(('CODE','round%d'%i,pixels(i)))
     module(name='fast.s',code=hot+[
+        ('CODE','store_round',store_round),('DATA','boltDims',dims,40,2),
         ('BSS','shots',positions,8,2),('PLACE','shots',0,255),('EXPORT','shots'),
         ('BSS','velocity',speeds,8,2),('PLACE','velocity',0,255),('EXPORT','velocity'),
         ('BSS','shotAddr',addresses,8,2),('PLACE','shotAddr',0,255),('EXPORT','shotAddr'),
         ('BSS','mateDest',mate,10,2),('EXPORT','bridgeCache'),('EXPORT','mateDest'),('EXPORT','mateSize'),
         ('IMPORT','under'),('IMPORT','rect_copy'),('IMPORT','wideScratch'),('IMPORT','shotSave'),('EXPORT','pickupDest'),('EXPORT','pickupSize'),
-        ('IMPORT','logicFrame'),('IMPORT','candidates'),('IMPORT','weapon'),
+        ('IMPORT','candidates'),('IMPORT','weapon'),
         ('EXPORT','clip_shots'),('CODE','clip_shots',clip),
         ('IMPORT','oldX'),('IMPORT','oldY'),('IMPORT','oldW'),('IMPORT','oldH'),
+        ('IMPORT','speed'),('IMPORT','bodyY'),('IMPORT','roll'),('IMPORT','jumpLeft'),
+        ('IMPORT','inAir'),('IMPORT','spinseq'),('EXPORT','arc'),('CODE','arc',arc),
+        ('EXPORT','glide'),('CODE','glide',glide),
+        ('EXPORT','fall'),('CODE','fall',fall),
         ('EXPORT','isolated'),('CODE','isolated',isolated),
         ('EXPORT','advance'),('CODE','advance',advance),
-        ('IMPORT','rooms'),('IMPORT','shapes'),('IMPORT','paint'),
+        ('IMPORT','bolt'),('IMPORT','born'),('IMPORT','paint'),
         ('EXPORT','rebuild'),('CODE','rebuild',rebuild),
+        ('EXPORT','stamp_badge'),('CODE','stamp_badge',stamp_badge),
+        ('EXPORT','move_badge'),('CODE','move_badge',move_badge),
+        ('EXPORT','vram_copy'),('CODE','vram_copy',vram_copy),
         ('EXPORT','present'),('CODE','present',present),
         ('EXPORT','slide'),('CODE','slide',slide),('CODE','slide_bg',slide_bg),
         ('CODE','stream',stream),

@@ -45,7 +45,46 @@ def scenery(parts,bank):
     return pages,shapes,layout,floors,updates,bridges,collision,water
 
 
-def mask(im, flip, upside):
+# Half-size redraw of the US $2f..$34 pickup family. At 12x8 the
+# 2x2 vote drops the diamond, the feather cuts and the letter counters.
+# Keep the silhouette shared, but hint the letters individually. M needs
+# six columns for the notch, with a shadow where it meets either wing.
+BADGE_FRAME = (
+    '....#pr#....',
+    '############',
+    'wpr######rpw',
+    'r#d######d#r',
+    '#ps######sp#',
+    '..r######r..',
+    '...######...',
+    '...######...',
+)
+BADGE_FACE = {
+    'S': ('dpss', 'sd##', 'dssd', '##ds', 'sssd'),
+    'L': ('p###', 'sr##', 'sr##', 'sr##', 'sssr'),
+    'F': ('psss', 'sr##', 'sss#', 'sr##', 'sr##'),
+    'B': ('pssd', 'sd#s', 'sssd', 'sd#s', 'sssd'),
+    'R': ('pssd', 'sd#s', 'sssd', 's#s#', 's##s'),
+    'M': ('dp####pd', 'dss##ssd', 'dsdssdsd', '#s####s#', 's####s'),
+}
+# Red enamel, dark red edges and pale highlights. The GT's dim scan
+# modes need the face one level brighter than the feather shadows.
+BADGE_INK = {'.':16, '#':0, 'd':2, 'r':3, 's':23, 'p':47, 'w':63}
+
+
+def badge_row(badge,y):
+    row=list(BADGE_FRAME[y])
+    if 2<=y<=6:
+        face=BADGE_FACE[badge][y-2]
+        x=(12-len(face))//2
+        row[x:x+len(face)]=face
+    # stamp_badge copies a fixed silhouette, even at the ring seam.
+    inset=(4,0,0,0,0,2,3,3)[y]
+    assert len(row)==12 and all((c!='.')==(inset<=x<12-inset) for x,c in enumerate(row))
+    return [BADGE_INK[c] for c in row]
+
+
+def mask(im, flip, upside, badge=None):
     # Each run carries a 16-bit position relative to the sprite origin and
     # its length. A zero length ends the list. No background color key.
     im=im.convert('RGBA')
@@ -53,7 +92,11 @@ def mask(im, flip, upside):
     data=[]
     for j in range(h):
         y=h-1-j if upside else j
-        row=[sample(im,2*x,2*y,2) for x in range(w)]
+        if badge:
+            assert (w,h)==(12,8)
+            row=badge_row(badge,y)
+        else:
+            row=[sample(im,2*x,2*y,2) for x in range(w)]
         if flip: row.reverse()
         start=0
         while start<w:
@@ -101,8 +144,7 @@ def make(archive,prefix,parts):
          'static const byte runPose[]='+array([pose for pose in groups[1] for _ in range(8)])+';',
          'static const byte walkseq[]='+array(sum(groups,[]))+';',
          'static const byte stand[]='+array(still)+';',
-         'static const byte spinseq[]='+array([pose for pose in curl for _ in range(5)])+';',
-         'byte rooms[]='+array(terrain)+';',
+         'const byte spinseq[]='+array([pose for pose in curl for _ in range(5)])+';',
          'static const unsigned levels[]='+array(collision[:200:2]+collision[200:])+';',
          'static const byte lake[]='+array(water[::2])+';',
          'static byte land[]='+array(floors)+';',
@@ -157,7 +199,7 @@ def make(archive,prefix,parts):
     def add(index,code,p2=False,flip=False,upside=False):
         filename=code if isinstance(code,str) else f'sprite_{code:02x}'+('_p2' if p2 else '')+'.png'
         im=Image.open(BytesIO(archive.read(prefix+helpers['SPRITES']+filename)))
-        w,h,data=mask(im,flip,upside)
+        w,h,data=mask(im,flip,upside,'SLFBRM'[index-124] if 124<=index<130 else None)
         # The three firing strides share a screen envelope. Preserve
         # every pixel and the original foot/centre anchors so a stride
         # change can reuse the sliding underlay.
@@ -211,6 +253,13 @@ def make(archive,prefix,parts):
             dy=cy-(heights[id]+1)//2
             assert 0<=dx<=32-widths[id] and 0<=dy<=24-heights[id]
             offsets.append(dy*256+dx)
+    # One byte holds all four 2-bit explosion poses. Phase 1, 2, 3
+    # and the final deck burst start at ticks 0, 4, 8 and 14.
+    def plume(t):
+        return (1,2,3,1)[t//10] if 0<t<40 else 0
+    smoke=[sum(plume(t-start)<<(2*i) for i,start in enumerate((0,4,8,14)))
+           for t in range(60)]
+    out.append('static const byte plume[]='+array(smoke)+';')
     out.append('static const unsigned cloudOffset[]='+array(offsets)+';')
     if len(packed)>0x3a00:raise ValueError(f'Sprite bank overflow {len(packed)}')
     print('Title and masks',len(packed))
@@ -229,8 +278,33 @@ def make(archive,prefix,parts):
     out+=['static const unsigned pics[]='+array(sprites)+';',
           'static const byte widths[]='+array(widths)+';',
           'static const byte heights[]='+array(heights)+';']
-    out.append('const unsigned shapes[]='+array(shapes)+';')
     return '\n'.join(out)+'\n',pages,packed
+
+
+def bullet_shapes(archive,prefix):
+    # Bank 6 uses $1f for M, $22 for F, $1f..$21 for S and
+    # $23..$25 for the laser. Keep the same 2:1 scale as the player.
+    bolts={}
+    for n,code in enumerate([0x1f,0x22,0x1f,0x20,0x21,0x23,0x24,0x25,0x25],1):
+        name=prefix+helpers['SPRITES']+f'sprite_{code:02x}.png'
+        im=Image.open(BytesIO(archive.read(name))).convert('RGBA')
+        w,h,data=mask(im,n==9,False)
+        # Preserve small, bright cores that majority sampling drops.
+        runs=[]
+        k=0
+        while data[k+2]:
+            x,y,count=data[k:k+3]
+            row=data[k+3:k+3+count]
+            for j in range(count):
+                sx=w-1-x-j if n==9 else x+j
+                tile=im.crop((2*sx,2*y,2*sx+2,2*y+2))
+                if any(a and min(r,g,b)>240 for r,g,b,a in (tile.getpixel((u,v)) for u in range(2) for v in range(2))):
+                    row[j]=63
+            runs.append((x,y,row))
+            k+=3+count
+        assert w<=8 and h<=8
+        bolts[n]=(w,h,runs)
+    return bolts
 
 
 def main():
@@ -248,14 +322,15 @@ def main():
         prefix,=[n[:-len('src/bank2.asm')] for n in z.namelist() if n.endswith('src/bank2.asm')]
         rom,parts=cartridge(project)
         header,pages,packed=make(z,prefix,parts)
+        bolts=bullet_shapes(z,prefix)
         header+=runpy.run_path(str(HERE/'music.py'))['compile_music'](rom,array)
     for mode in args.modes:
         name='contra' if mode==2 else f'contra-m{mode}'
         print(f'Mode {mode}')
-        build(out,header,pages,packed,cc,compile_gt1,mode,name)
+        build(out,header,pages,packed,bolts,cc,compile_gt1,mode,name)
 
 
-def build(out,header,pages,packed,cc,compile_gt1,mode,name):
+def build(out,header,pages,packed,bolts,cc,compile_gt1,mode,name):
     header=f'#define VIDEO_MODE {mode}\n'+header
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         work=Path(tmp)
@@ -277,7 +352,7 @@ def build(out,header,pages,packed,cc,compile_gt1,mode,name):
                 k+=3+length
             hot[address]=runs
         (work/'mask.s').write_text(f'HOT={hot!r}\n'+(HERE/'mask.s').read_text(encoding='utf8'),encoding='utf8')
-        (work/'fast.s').write_text(f'VIDEO_MODE={mode}\n'+(HERE/'fast.s').read_text(encoding='utf8'),encoding='utf8')
+        (work/'fast.s').write_text(f'VIDEO_MODE={mode}\nBOLTS={bolts}\n'+(HERE/'fast.s').read_text(encoding='utf8'),encoding='utf8')
         overlay=(ROOT/'games/block-shooter/game.ovl').read_text(encoding='utf8')
         (work/'game.ovl').write_text(overlay,encoding='ascii')
         compile_gt1.__globals__['BUILD']=work

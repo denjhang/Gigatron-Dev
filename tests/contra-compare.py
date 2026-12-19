@@ -60,6 +60,31 @@ def songs():
         print(f'Bank 1 ${code:02x}, {len(rows)} ticks, {checks} voiced pitch checks',flush=True)
 
 
+def balance():
+    """Compare isolated RMS ratios, independent of each DAC's absolute scale."""
+    data={}
+    for i,(code,count) in enumerate(((0x26,284),(0x2a,480)),1):
+        cpu=Reference(rom,1)
+        cpu.m[0xc16b:0xc16e]=bytes.fromhex('4c9b87')
+        cpu.run(0x8712)
+        cpu.run(0x879b,code)
+        rows=data[str(i)]=[]
+        for _ in range(count):
+            cpu.run(0x80d5)
+            rows.append(cpu.writes.copy())
+    nes=json.loads(subprocess.check_output(
+        ['node',str(root/'tests/contra-webnes.mjs'),str(project),'--balance'],
+        input=json.dumps(data),text=True))
+    gt=json.loads(replay('--balance'))
+    def ratio(p1,p2,tri):
+        return tri/math.sqrt((p1*p1+p2*p2)/2)
+    for key in data:
+        a,b=ratio(*nes[key]),ratio(*gt[key])
+        delta=20*math.log10(b/a)
+        print(f'Song {key} triangle/pulse RMS: WebNES {a:.3f}, GT {b:.3f}, {delta:+.2f} dB')
+        assert abs(delta)<3
+
+
 def bridges():
     output=replay('--solo','--long','--trace-bridges')
     lines=output.splitlines()
@@ -102,5 +127,8 @@ def bridges():
 
 
 if __name__=='__main__':
-    songs()
-    bridges()
+    if '--balance' in sys.argv:
+        balance()
+    else:
+        songs()
+        bridges()

@@ -52,7 +52,7 @@ for(const {start,end,name} of map.fragments)names.fill(name,start,end);
 const cycles={};
 let profiling=false;
 const logic=ptr('logicFrame');
-let simFrames=0,onUpdate=null,onDraw=null;
+let simFrames=0,onUpdate=null,onDraw=null,onScan=null;
 function tick(n,key=0) {
     cpu.inReg=key^255;
     simFrames+=n;
@@ -77,6 +77,7 @@ function tick(n,key=0) {
     }
     else if(monitor)for(let i=0;i<n*104200;i++){cpu.tick();scan();}
     else for(let i=0;i<n*104200;i++)cpu.tick();
+    if(onScan)onScan(n);
 }
 function wait(fn,max=200,key=0) {
     for(let i=0;i<max;i++){
@@ -92,7 +93,7 @@ function scene(id,key=0){
     assert.deepEqual([...r.slice(10,13)],[null,[10,10,246],[246,10,246],[246,246,246]][mode]);
     console.log('state',id,'frames',frames,'mode',mode,'partner',v('partner'),'lives',v('lives'));
 }
-function capture(name) {
+function capture(name,width=160,height=120,scale=4) {
     if(!process.argv.includes('--capture'))return;
     const word=x=>{const s=Buffer.alloc(4);s.writeUInt32BE(x);return s;};
     const chunk=(type,data)=>{
@@ -100,17 +101,17 @@ function capture(name) {
         return Buffer.concat([word(data.length),bytes,word(crc32(bytes))]);
     };
     const rows=[];
-    for(let y=0;y<120;y++){
+    for(let y=0;y<height;y++){
         const row=[0];
-        for(let x=0;x<160;x++){
+        for(let x=0;x<width;x++){
             const c=r[256*(8+y)+((x+(y>=8?r[273]:0))&255)];
-            for(let j=0;j<4;j++)row.push(85*(c&3),85*((c>>2)&3),85*((c>>4)&3));
+            for(let j=0;j<scale;j++)row.push(85*(c&3),85*((c>>2)&3),85*((c>>4)&3));
         }
-        for(let j=0;j<4;j++)rows.push(Buffer.from(row));
+        for(let j=0;j<scale;j++)rows.push(Buffer.from(row));
     }
     writeFileSync(join(base,'contra-'+name+'.png'),Buffer.concat([
         Buffer.from('89504e470d0a1a0a','hex'),
-        chunk('IHDR',Buffer.concat([word(640),word(480),Buffer.from([8,2,0,0,0])])),
+        chunk('IHDR',Buffer.concat([word(width*scale),word(height*scale),Buffer.from([8,2,0,0,0])])),
         chunk('IDAT',deflateSync(Buffer.concat(rows))),chunk('IEND',Buffer.alloc(0))]));
 }
 if(process.argv.includes('--boot')){
@@ -294,10 +295,73 @@ if(process.argv.includes('--noise-test')){
 if(process.argv.includes('--options')||process.argv.includes('--demo')||process.argv.includes('--idle')){
     const read=n=>r[ptr(n)],word=n=>read(n)+256*r[ptr(n)+1];
     function tap(key){tick(4,key);tick(5);}
+    // Count from field entry to destruction of the core. Include the
+    // approach to the first scroll and overlapping drops only once.
+    if(profile&&process.argv.includes('--demo')){
+        const item=ptr('drop'),stride=map.fragments.find(f=>f.name==='drop').end-item;
+        const starts=[null,null],sections={};
+        const measure=(name,dt,dd)=>{
+            const s=sections[name]??={frames:0,draws:0,ticks:0,stall:0,gap:0};
+            s.frames++;s.draws+=dd;s.ticks+=dt;
+            s.gap=dd?0:s.gap+1;
+            s.stall=Math.max(s.stall,s.gap);
+        };
+        let started=false,prev=0,last=0,draws=0,ticks=0,frames=0,air=0;
+        onScan=n=>{
+            if(v('state')!==4||v('busy'))return;
+            if(!started){started=true;prev=v('ticks');last=r[logic];return;}
+            assert.equal(n,1);
+            const dt=(r[logic]-last)&255,dd=(v('ticks')-prev)&255;
+            ticks+=dt;last=r[logic];
+            draws+=dd;prev=v('ticks');
+            frames++;
+            let falling=false;
+            for(let i=0;i<2;i++){
+                const p=item+i*(stride/2);
+                if(r[p+8]&&!r[p+11]&&r[p+14]!==1){
+                    if(!starts[i])starts[i]=[ticks,frames,r[p+10]];
+                    falling=true;
+                }else if(starts[i]){
+                    const [t,f,type]=starts[i];
+                    console.log('reward','RMFSL'[type],ticks-t,'logic',frames-f,'VGA');
+                    starts[i]=null;
+                }
+            }
+            const cam=word('camera');
+            if(falling){air++;measure('air',dt,dd);}
+            if(read('clouds'))measure('blast',dt,dd);
+            if(cam>=320&&cam<576)measure('bridges',dt,dd);
+            if(cam>=1161&&cam<1175)measure('crossing',dt,dd);
+            if(r[item+8]&&r[item+stride/2+8])measure('two',dt,dd);
+            if(word('finish')){
+                for(const [name,s] of Object.entries(sections)){
+                    const hz=cpu.hz/104200/s.frames;
+                    console.log('section',name,s.frames,'scans',s.draws,'draws',
+                        (s.ticks*hz).toFixed(2),'logic Hz',(s.draws*hz).toFixed(2),'draw Hz',s.stall,'max gap');
+                }
+                const rate=cpu.hz/104200/frames;
+                console.log('showcase performance',frames,'scans',ticks,'ticks',draws,'draws',
+                    (ticks*rate).toFixed(2),'logic Hz',(draws*rate).toFixed(2),'draw Hz',air,'reward scans');
+                onScan=null;
+            }
+        };
+    }
     scene(1);capture('title');
     if(process.argv.includes('--idle')){
         // Cold boot through actual field play, no input or RAM injection.
-        const start=simFrames;
+        const arm=()=>{
+            // Observe the actual noise voice, independently of the title counter.
+            const blast=ptr('fxTracks')+16;
+            const playing=()=>r[blast]||r[blast+1];
+            wait(playing,180);
+            const start=simFrames;
+            wait(()=>!playing(),170);
+            // Mode 1 can process two mixer ticks between consecutive VGA samples.
+            assert(Math.abs(simFrames-start-140)<=1);
+            assert.equal(word('idle'),0);
+            return simFrames;
+        };
+        const menuReady=simFrames,start=arm();
         tick(296);
         assert.equal(v('state'),1);
         assert.equal(read('demo'),0);
@@ -308,13 +372,13 @@ if(process.argv.includes('--options')||process.argv.includes('--demo')||process.
         assert.equal(read('demoEnabled'),0);
         scene(4);
         assert.equal(v('partner'),0);
-        console.log('idle trigger',elapsed,'field',simFrames-start);
+        console.log('title blast end',start-menuReady,'idle trigger',elapsed,'field',simFrames-start);
         wait(()=>word('camera')>0 && read('fired')>0 && v('heroX')===80,400);
         console.log('AI running and shooting',word('camera'),read('fired'));
         capture('attract');
         if(!process.argv.includes('--demo')){
             scene(1,128);tick(5);assert.equal(read('demo'),0);
-            tick(240);tap(2);tick(280);
+            arm();tick(240);tap(2);tick(280);
             assert.equal(v('state'),1);assert.equal(read('demo'),0);
             assert(word('idle')>=280 && word('idle')<300);
             wait(()=>read('demo')===1,24);
@@ -364,19 +428,72 @@ if(process.argv.includes('--options')||process.argv.includes('--demo')||process.
             process.exit(0);
         }
     }
-    const seen=new Set(),loot=[],cleared=[];
+    const seen=new Set(),loot=[],released=[],cleared=[];
+    const drop=ptr('drop'),lastDrop=[false,false];
+    const stride=(map.fragments.find(f=>f.name==='drop').end-drop)/2;
+    const lastY=[0,0];
+    // oldY describes the last rendered pose. Sampling it with the
+    // live physics flags on a VGA boundary can mix two updates, e.g.
+    // the item is already at rest but its landing has not been drawn.
+    let moves=0,airMoves=0,largest=0;
+    onUpdate=()=>{};
+    onDraw=()=>{
+        for(let j=0;j<2;j++){
+            const p=drop+j*stride;
+            const slot=j?6:1;
+            const id=r[ptr('oldPose')+slot];
+            const y=r[ptr('oldW')+slot]&&id>=124&&id<=129?r[ptr('oldY')+slot]:0;
+            if(y&&lastY[j]&&y!==lastY[j]){
+                moves++;
+                if(r[p+8]&&!r[p+11]&&!r[p+14])airMoves++;
+                largest=Math.max(largest,Math.abs(y-lastY[j]));
+            }
+            lastY[j]=y;
+        }
+    };
+    const equipped=new Set(),visible=new Set();
+    let pairs=0;
+    const legible=slot=>{
+        const id=r[ptr('oldPose')+slot];
+        if(!r[ptr('oldW')+slot]||id<124||id>129)return false;
+        const src=0x08b8+12*(id-124);
+        const x=16+r[ptr('oldX')+2*slot],y=8+r[ptr('oldY')+slot];
+        const screenX=(x-word('camera'))&255;
+        if(screenX<16||screenX>132)return false;
+        for(let row=1;row<=6;row++)for(let col=3;col<=8;col++)
+            if(r[src+row*256+col]!==r[(y+row)*256+((x+col)&255)])return false;
+        visible.add('SLFBRM'[id-124]);
+        return true;
+    };
+    const iconMatches=(x,id)=>{
+        const src=0x08b8+12*(id-124);
+        for(let y=0;y<8;y++)for(let col=0;col<12;col++)
+            if(r[src+y*256+col]!==r[0x800+x+y*256+col])return false;
+        return true;
+    };
     let lives=v("lives"),previousKills=0;
     let photo='',delay=0;
-    const highlights=new Map([[10,'air-catch'],[34,'vault'],[68,'double'],[89,'plunge'],[110,'wall']]);
+    const highlights=new Map([[7,'machine'],[10,'air-catch'],[34,'vault'],[43,'flame'],[72,'double'],[93,'plunge'],[110,'wall']]);
     // Before the fort, kills and pickups are the only scoring events.
     // A kill increments kills before adding points, so sample increases only.
     // Sample every scan, including the ones used for turret screenshots.
     for(let i=0;i<24000&&v('state')===4;i++){
         tick(1);
+        for(let j=0;j<2;j++){
+            const p=drop+j*stride;
+            const falling=r[p+8]&&!r[p+11];
+            if(falling&&!lastDrop[j])released.push('RMFSL'[r[p+10]]);
+            lastDrop[j]=falling;
+        }
+        const first=legible(1),second=legible(6);
+        if(first&&second&&++pairs===4)capture('demo-pair');
         if(v('room')<12 && word('points')>10*(v('kills')+loot.length)){
             loot.push(read('rapid')?'R':' MFSL'[read('weapon')]);
             console.log('pickup',loot.length,loot.at(-1),word('camera'));
         }
+        if(read('weapon')===1&&iconMatches(44,129))equipped.add('M');
+        if(read('weapon')===3&&iconMatches(44,124))equipped.add('S');
+        if(read('rapid')&&iconMatches(58,128))equipped.add('R');
         if(v('kills')!==previousKills){
             previousKills=v('kills');
             const kind=read('enemyKind');
@@ -402,19 +519,54 @@ if(process.argv.includes('--options')||process.argv.includes('--demo')||process.
     console.log('demo end',status(),word('camera'),read('goal'),seen.size);
     assert.equal(v('state'),7);
     console.log('showcase',loot.join(''),cleared.join(','),'points',word('points'),'cannons',word('cannon'));
+    console.log('released',released.join(''),'badge moves',moves,'airborne',airMoves,'max step',largest);
+    console.log('visible', [...visible].sort().join(''),pairs,'paired scans');
+    assert.deepEqual([...visible].sort(),['F','L','M','R','S']);
+    assert(pairs>0);
+    assert.deepEqual([...equipped].sort(),['M','R','S']);
+    assert.equal(released.join(''),'MRSFSLR');
+    assert(moves>=179&&airMoves>=175&&largest<=4,'sparse badge motion');
     assert.equal(seen.size,8);
     assert.equal(v('lives'),3);
-    assert.equal(loot.join(''),'MRSFSLR');
+    assert.equal(loot.join(''),'MRSSR');
+    assert.equal(read('weapon'),3);
+    assert.equal(read('rapid'),1);
     assert.equal(read('opened'),3);
     assert.equal(read('wave'),22);
     assert.deepEqual(cleared,[5,5,5,6,5,6,21,6,6,6,22,23,24,25,6,26,27,28,6,6]);
     assert.equal(v('kills'),20);
     assert.equal(word('cannon'),0);
     assert.equal(read('gateHP'),0);
-    assert.equal(word('points'),970);
+    assert.equal(word('points'),950);
     if(v('partner'))assert(v('mateShots')>0);
     scene(1);
     process.exit(0);
+}
+
+// Measure actual OUTX with one oscillator audible at a time. Use
+// identical first-order DC rejection for the WebNES and GT captures.
+if(process.argv.includes('--balance')){
+    audioLab();
+    const ram=r.slice(),saved={...cpu},out={};
+    for(const [song,count] of [[1,284],[2,480]]){
+        out[song]=[];
+        for(let channel=1;channel<=3;channel++){
+            Object.assign(cpu,saved);r.set(ram);r[ptr('songReq')]=song;
+            let bias=15,prev=0,energy=0,samples=0;
+            for(let i=0;i<count*104200;i++){
+                for(let n=1;n<=4;n++)if(n!==channel)r[n*256+250]=127;
+                cpu.tick();
+                if(cpu.out&64&&!(prev&64)){
+                    const x=cpu.outx>>4;
+                    bias+=(x-bias)*0.01;
+                    energy+=(x-bias)**2;samples++;
+                }
+                prev=cpu.out;
+            }
+            out[song].push(Math.sqrt(energy/samples));
+        }
+    }
+    console.log(JSON.stringify(out));process.exit(0);
 }
 
 // Test-only entry into the same music command queue used by the game.
@@ -429,7 +581,10 @@ if(process.argv.includes('--score-test')){
     assert.equal(noise.filter(x=>x===63).length,32);
     assert.equal(noise.filter(x=>x===0).length,32);
     const periods=new Set(),duties=[new Set(),new Set()];
-    const tri=Array.from({length:64},(_,i)=>2*((i<32?31-i:i-32)>>1));
+    const tri=Array.from({length:64},(_,i)=>{
+        const step=(i<32?31-i:i-32)>>1;
+        return step*4+(step>>2);
+    });
     function output(){
         const row=[0,1,2,3].flatMap(n=>[r[head+16*n+2],r[head+16*n+10],r[head+16*n+11]]);
         for(let n=0;n<4;n++){
@@ -438,7 +593,7 @@ if(process.argv.includes('--score-test')){
             else assert.equal(r[reg+1],[2,3,1][n]);
             const fx=ptr('fxTracks')+26;
             const level=n===3&&r[fx]?r[fx+1]:row[3*n+2];
-            assert.equal(r[reg],r[gains+level]);
+            assert.equal(r[reg],r[(n<2?ptr('pulseGain'):gains)+level]);
         }
         for(let n=0;n<2;n++){
             const shape=wave(n+2);
@@ -554,7 +709,7 @@ if(process.argv.includes('--turrets')){
         const p=ptr('shots');
         r[p]=read('enemyX');r[p+1]=read('enemyY')-8;
         r[ptr('velocity')]=r[ptr('velocity')+1]=0;
-        wait(()=>!v('enemyHP')&&r[ptr('rooms')+n]===target&&r[0x14200+n]===target,80);
+        wait(()=>!v('enemyHP')&&r[0x14200+n]===target,80);
         assert.equal(read('gunWait'),0);
         console.log('Destroyed',site,'backing',code);
         // Resume the exact unmodified AI path for the next site.
@@ -569,7 +724,7 @@ if(process.argv.includes('--underlay')){
     if(!solo){tick(10,4);tick(10);}
     scene(3,16);tick(5);scene(4);
     const word=p=>r[p]+256*r[p+1],camera=ptr('camera');
-    const tiles=ptr('rooms'),shape=ptr('shapes'),under=ptr('under');
+    const tiles=0x14200,shape=0x14500,under=ptr('under');
     const px=ptr('oldX'),py=ptr('oldY'),width=ptr('oldW'),height=ptr('oldH');
     const offsets=[new Set(),new Set()];
     let pixels=0,checks=0,rolls=0;
@@ -638,16 +793,27 @@ if(process.argv.includes('--patches')){
     // paint() adds the sprite. GLCC passes the five words in R8..R12.
     scene(1);scene(3,16);tick(5);scene(4);
     wait(()=>v('room')===2&&r[273]===44,5500,65);
-    const tiles=ptr('rooms'),shape=ptr('shapes'),start=ptr('rebuild');
+    const tiles=0x14200,shape=0x14500,start=ptr('rebuild');
     const word=p=>r[p]+256*r[p+1];
     const bridgeStart=ptr('bridge_base');
-    let job=null,hits=0,pixels=0,bridges=0;
+    // fast.s groups these low-memory descriptors under mateDest.
+    // The cache tag occupies the first word of that BSS fragment.
+    const cache=ptr('mateDest');
+    let job=null,hits=0,pixels=0,bridges=0,shortened=0;
     cpu.inReg=190;
     for(let i=0;i<104200*510;i++){
         cpu.tick();
         const pc=word(22);
-        if(!job&&pc===start)job=[word(160),word(162),word(164),word(166),word(168)];
-        if(!job&&pc===bridgeStart&&names[word(26)]==='draw_clouds')job=[word(160),40,32,24,word(162),true];
+        if(!job&&pc===start&&names[word(26)]==='actor')job=[word(160),word(162),word(164),word(166),word(168)];
+        if(!job&&pc===bridgeStart&&names[word(26)]==='draw_clouds'){
+            const skip=word(164);
+            assert(skip===0||skip===8);
+            if(skip){
+                assert.equal(word(cache),word(160),'partial restore on a cold bridge cache');
+                shortened++;
+            }
+            job=[word(160),40+skip,32,24-skip,word(162)+skip*256,true];
+        }
         if(job&&names[pc]===(job[5]?'draw_clouds':'actor')){
             if(job[5])bridges++;
             const [sx,sy,w,h,d]=job;
@@ -663,19 +829,29 @@ if(process.argv.includes('--patches')){
             hits++;job=null;
         }
     }
-    console.log('Rebuilt',hits,'patches',pixels,'pixels',bridges,'bridge backgrounds');
-    assert(bridges>0);assert(hits>20);process.exit(0);
+    console.log('Rebuilt',hits,'patches',pixels,'pixels',bridges,'bridge backgrounds',shortened,'partial');
+    assert(shortened>0&&shortened<bridges);assert(hits>20);process.exit(0);
 }
-if(process.argv.includes('--raster')||process.argv.includes('--river')){
+if(process.argv.includes('--raster')||process.argv.includes('--river')||process.argv.includes('--bridge-vga')){
     // Sample OUT during scanout. Reading VRAM only after a logical update
     // would miss a partially cleared edge or a vanished volley.
-    const river=process.argv.includes('--river');
+    const vault=process.argv.includes('--bridge-vga');
+    const river=vault||process.argv.includes('--river');
     scene(1);
+    if(vault){
+        // Drive the actual demo through both decks, including the
+        // airborne poses the held-right water route never visits.
+        const tap=key=>{tick(4,key);tick(5);};
+        tap(4);tap(4);scene(2,128);tick(5);
+        tap(4);tap(4);tap(128);
+        assert.equal(r[ptr('demoEnabled')],1);
+        scene(1,64);tick(5);
+    }
     if(!process.argv.includes('--solo')){tick(10,4);tick(10);}
     scene(3,16);tick(5);scene(4);
     let cam=river?44:8;
     wait(()=>v('room')===(river?2:0)&&r[273]===cam,7600,65);
-    const tiles=ptr('rooms'),shape=ptr('shapes'),foe=ptr('shotAddr')+6;
+    const tiles=0x14200,shape=0x14500,foe=ptr('shotAddr')+6;
     function pixel(x,y){
         const ty=y-8,id=r[tiles+(x>>4)*7+(ty>>4)];
         const q=shape+id*8+((ty&8)>>1)+((x&8)>>2);
@@ -700,7 +876,9 @@ if(process.argv.includes('--raster')||process.argv.includes('--river')){
         if(fall&64){line++;col=0;}
         if(line===66&&cam!==r[273]){
             const advance=(r[273]-cam)&255;
-            assert(advance===1||(advance===2&&!(cam&1)));
+            // Catch-up strips stop at the quadrant boundary. Check each
+            // intervening margin pixel as well as the outside edge.
+            assert(advance>=1&&advance<=4&&(cam&7)+advance<=8);
             steps+=advance;cam=r[273];
             if(steps===(river?316:98))break;
         }
@@ -717,7 +895,7 @@ if(process.argv.includes('--raster')||process.argv.includes('--river')){
                 if(c===47&&col>=111&&col<=121&&y>=94&&y<=108)seen++;
             }else if(col>=111&&col<180&&c===47&&y>31&&y<65)seen++;
             const edge=col===52||col===179;
-            if((edge&&!river)||col===51||col===180||col===195){
+            if((edge&&!river)||(col>=48&&col<=51)||(col>=180&&col<=183)||col===195){
                 const expected=edge?pixel(cam+col-52,y):0;
                 const shot=(c===7&&col===52&&((r[foe]-cam)&255)===16)||
                            (c===47&&col===179&&y>30&&y<65);
@@ -730,7 +908,8 @@ if(process.argv.includes('--raster')||process.argv.includes('--river')){
         }
         last=val;col++;
     }
-    console.log('VGA',river?'river':'opening',frames-1,'scans',steps,'steps',checks,'edge samples',bad,'errors',empty,'empty',JSON.stringify(examples));
+    if(vault){assert.equal(r[ptr('demo')],1);assert.equal(v('lives'),3);}
+    console.log('VGA',vault?'vault':river?'river':'opening',frames-1,'scans',steps,'steps',checks,'edge samples',bad,'errors',empty,'empty',JSON.stringify(examples));
     console.log('VGA',changes,'changed images', (changes*cpu.hz/104200/(frames-2)).toFixed(2),'per second');
     assert.equal(steps,river?316:98);
     assert.equal(bad,0);assert.equal(empty,0);
@@ -821,6 +1000,72 @@ if(process.argv.includes('--motion')){
     assert(steps>6);assert.equal(backward,0);
     process.exit(0);
 }
+if(process.argv.includes('--weapons')){
+    scene(1);scene(3,16);tick(4);scene(4);
+    const word=p=>r[p]+256*r[p+1],shot=ptr('shotAddr'),kind=ptr('bolt');
+    wait(()=>v('heroY')===56&&!r[ptr('inAir')],240);tick(10);
+    const saved={...cpu},ram=r.slice();
+    // First real press and first visible draw for each weapon and laser axis.
+    for(const [weapon,keys,style] of [[1,64,1],[2,64,2],[3,65,3],[4,64,7],[4,72,6],[4,73,8],[4,69,9]]){
+        Object.assign(cpu,saved);r.set(ram);r[ptr('weapon')]=weapon;
+        wait(()=>word(shot)!==0,60,keys);
+        assert.equal(r[kind],style);
+        tick(1,keys);
+        if(weapon===3)assert.equal(r[kind+1],3);
+        tick(6,keys);
+        capture('weapon-'+style);
+    }
+    Object.assign(cpu,saved);r.set(ram);
+    // Both shots must separate after a real trigger, even when a held
+    // burst follows a hit by only one pellet. Check the actual screen
+    // addresses, not just the selected weapon or its velocity table.
+    for(const keys of [64,72,73,69]){
+        Object.assign(cpu,saved);r.set(ram);r[ptr('weapon')]=3;
+        r[addr.enemyHP]=0;
+        const axes=new Set();
+        for(let n=0;n<350&&axes.size<2;n++){
+            tick(1,keys);
+            if(!word(shot)||!word(shot+2))continue;
+            const axis=keys===72?0:1;
+            const offset=r[shot+2+axis]-r[shot+axis];
+            if(Math.abs(offset)<5||Math.abs(offset)>32)continue;
+            axes.add(Math.sign(offset));
+            if(keys===64&&axes.size===1&&Math.abs(offset)===10)capture('spread');
+        }
+        assert.equal(axes.size,2,'no alternating spread for '+keys);
+    }
+    Object.assign(cpu,saved);r.set(ram);
+    const put=ptr('bullet_put'),pc=()=>word(22);
+    function until(fn){
+        let clocks=12*104200;
+        while(!fn()&&--clocks)cpu.tick();
+        assert(clocks,'projectile renderer timeout');
+    }
+    until(()=>pc()===put);
+    const base={...cpu},screen=r.slice(),p=ptr('shots');
+    // Force each drawing through the 255 -> 0 ring seam, then let the
+    // regular restore run. Sentinel bytes also expose any write to a hole.
+    const cases=[[0,0,2,2,4],[1,0,3,3,6],[2,0,4,4,12],[3,0,3,3,6],
+        [3,16,3,3,9],[3,32,4,4,12],[6,0,3,8,16],[7,0,8,3,18],[8,0,4,7,10],[9,0,4,7,10]];
+    for(const [style,age,w,h,count] of cases){
+        Object.assign(cpu,base);r.set(screen);
+        r[ptr('camera')]=165;
+        r[p]=90;r[p+1]=16;r[kind]=style;r[ptr('born')]=r[logic]-age;
+        const cells=[];
+        for(let y=19;y<30;y++)for(let x=248;x<263;x++){
+            const q=y*256+(x&255);cells.push(q);r[q]=64+(q&63);
+        }
+        until(()=>names[pc()]==='draw');
+        assert.equal(word(0x08b0),256*h+w,'size '+style+' age '+age);
+        const ink=cells.filter(q=>r[q]<64);
+        assert.equal(ink.length,count,'mask '+style+' age '+age);
+        if(style)assert(ink.some(q=>r[q]===63));
+        until(()=>pc()===put);
+        for(const q of cells)assert.equal(r[q],64+(q&63),'trail '+style+' at '+q);
+    }
+    console.log('Verified weapon selection, spread growth, laser axes and',cases.length,'wrapped masks');
+    process.exit(0);
+}
 if(process.argv.includes('--muzzle')){
     scene(1);scene(3,16);tick(4);scene(4);
     const word=p=>r[p]+256*r[p+1];
@@ -875,6 +1120,57 @@ if(process.argv.includes('--reward')){
     const p=ptr('drop'),x=34,y=53;
     r[addr.enemyHP]=0;
     r.set([0,2*(x-16),0,104,0,0,0,1,x,52,1,0,0,0,0],p);
+    // The badge uses black outlines, two shades of red and a coral
+    // face. Read the bright letter strokes, excluding the feather tips.
+    const glyphs=[[14,16,12,2,28],[16,24,24,24,30],[30,24,28,24,24],
+        [28,18,28,18,28],[28,18,28,20,18],[33,51,45,33,33]];
+    const badgeMask=[];
+    for(let i=0;i<6;i++){
+        const mask=new Int16Array(96).fill(-1);
+        for(let q=32768+w(ptr('pics')+2*(124+i));r[q+2];q+=3+r[q+2])
+            mask.set(r.subarray(q+3,q+3+r[q+2]),r[q]+12*r[q+1]);
+        const rows=Array(5).fill(0);
+        for(let y=0;y<8;y++)for(let x=0;x<12;x++){
+            const ink=mask[y*12+x];
+            const inset=[4,0,0,0,0,2,3,3][y];
+            assert.equal(ink<0,x<inset||x>=12-inset);
+            assert.equal(r[0x08b8+12*i+256*y+x],Math.max(0,ink));
+            if(y>=2&&y<=6&&x>=3&&x<=8&&[3,23,47].includes(ink))rows[y-2]|=1<<(8-x);
+        }
+        assert.deepEqual(rows,glyphs[i],'badge '+'SLFBRM'[i]);
+        assert.deepEqual([...mask.slice(4,8)],[0,47,3,0]);
+        for(let y=1;y<5;y++)for(let x=0;x<3;x++)
+            assert.equal(mask[y*12+x],mask[y*12+11-x]);
+        badgeMask.push(mask);
+    }
+
+    // Replay a real vCPU call across the ring seam. Sentinel pixels
+    // outside the wing outline must survive every one of the six poses.
+    const stamp=ptr('stamp_badge');
+    let budget=104200*80;
+    while(--budget && !(w(22)===stamp && names[w(26)]==='actor'))cpu.tick();
+    assert(budget,'no first pickup draw');
+    const save={...cpu},original=r.slice(),ram=r.slice();
+    const replay=(i,dst)=>{
+        Object.assign(cpu,save);r.set(ram);
+        r[160]=dst&255;r[161]=dst>>8;r[162]=184+i*12;r[163]=8;
+        let left=104200;
+        while(--left && names[w(22)]!=='actor')cpu.tick();
+        assert(left);
+    };
+    for(let i=0;i<6;i++){
+        for(const x of [244,251,253,255]){
+            const dst=0x2800+x;
+            for(let j=0;j<10*256;j++)ram[0x2700+j]=64+(j&63);
+            replay(i,dst);
+            for(let j=0;j<10*256;j++){
+                const dx=(j-x)&255,dy=(j>>8)-1;
+                const ink=dx<12&&dy>=0&&dy<8?badgeMask[i][dy*12+dx]:-1;
+                assert.equal(r[0x2700+j],ink<0?ram[0x2700+j]:ink);
+            }
+        }
+    }
+    Object.assign(cpu,save);r.set(original);
     const cells=[];
     for(let q=32768+w(ptr('pics')+2*129);r[q+2];q+=3+r[q+2])
         for(let j=0;j<r[q+2];j++)cells.push([r[q]+j-6,r[q+1]-4,r[q+3+j]]);
@@ -883,9 +1179,23 @@ if(process.argv.includes('--reward')){
     tick(14);
     assert.equal(r[p+9],y);
     assert.equal(read('weapon'),0);
+    assert.equal(shown(),cells.length,'M lost pixels inside the runner rectangle');
+    capture('reward-overlap');
     wait(()=>v('heroX')>=55,150,1);tick(15);
     assert.equal(r[p+8],x);
-    assert.equal(cells.length,60);
+    assert.equal(cells.length,72);
+    if(process.argv.includes('--capture')){
+        // Use the actual blitter and HUD palette for a six-badge proof.
+        const state={...cpu},before=r.slice();
+        ram.set(original);
+        for(let y=8;y<22;y++)ram.fill(0,y*256,y*256+108);
+        for(let i=0;i<6;i++){
+            replay(i,0x0b00+3+i*18);
+            ram.set(r.subarray(0x0b00,0x1300),0x0b00);
+        }
+        capture('badge-lineup',108,14,8);
+        Object.assign(cpu,state);r.set(before);
+    }
     assert.equal(shown(),cells.length);
     capture('reward-behind');
     wait(()=>read('weapon')===1,180,2);

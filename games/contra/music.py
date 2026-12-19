@@ -176,7 +176,11 @@ def compile_music(rom,array):
     # 4-bit output sees 4*63 = 252 at rest. The first audible step is
     # 239, so map nonzero NES pulse levels to 13..63 on the DAC curve.
     def pulse(v):return v/(8128+100*v)
-    emit('volume',[127]+[114-round(50*(pulse(v)-pulse(1))/(pulse(15)-pulse(1))) for v in range(1,16)])
+    gain=[13+round(50*(pulse(v)-pulse(1))/(pulse(15)-pulse(1))) for v in range(1,16)]
+    # Reserve headroom for bass in the two music pulses only. Keep
+    # non-zero envelopes above the first audible isolated DAC step.
+    emit('volume',[127]+[127-g for g in gain])
+    emit('pulseGain',[127]+[127-max(13,round(g*0.82)) for g in gain])
 
     # Translate low commands into duration/instrument + note tokens. Identical
     # notes share their pitch/volume pair. Preserve repeats as backreferences.

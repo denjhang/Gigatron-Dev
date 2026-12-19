@@ -166,7 +166,15 @@ def scope():
             if i==0:
                 LDW(R19);BNE('.audible');MOVQB(0,R18+1)
                 label('.audible')
-            LD(R18+1);ANDI(15);ADDWI('volume');PEEK();ST(R19)
+            if i==0:
+                # Pulse 1 is shared with effects. Bit 4 tags a takeover.
+                LD(R18+1);ANDI(16);BNE('.fxgain')
+                LD(R18+1);ANDI(15);ADDWI('pulseGain');BRA('.gain')
+                label('.fxgain');LD(R18+1);ANDI(15);ADDWI('volume')
+                label('.gain')
+            else:
+                LD(R18+1);ANDI(15);ADDWI('pulseGain' if i==1 else 'volume')
+            PEEK();ST(R19)
             LDWI(0x1fa+i*256);POKEA(R19)
             label('.next'+suffix)
         POP();RET()
@@ -303,7 +311,7 @@ def scope():
                  ('EXPORT','muted'),('EXPORT','waveCache')])
     for name in ('gameFrame','fireSerial','jumpSerial','okSerial','pad'):code.append(('EXPORT',name))
     for name in ('songReq','fxReq','fxTracks',
-                 'song_heads','intro_noise','fx_heads','effects','envdata','envindex','tonekeys','volume',
+                 'song_heads','intro_noise','fx_heads','effects','envdata','envindex','tonekeys','volume','pulseGain',
                  'fxnotes','fxkeys','fxenv','drumkit','kitdata','score','resume','phrases','duties'):
         code.append(('IMPORT',name))
     for name,fn in [('audio_start',install),('music_irq',irq),('play_tick',play),
