@@ -25,6 +25,8 @@ cartridge=runpy.run_path(str(HERE/'extract.py'))['cartridge']
 def scenery(parts,bank):
     atlas,layout,floors,updates,bridges,collision,water=graphics['jungle'](parts,bank)
     # Share identical 8x8 quadrants between supertiles to fit the direct bank.
+    # stream() leaves black columns intact in the incoming border.
+    if any(any(row) for row in atlas[19]):raise ValueError("Sky tile changed")
     cells=[]
     shapes=[]
     for t in atlas:
@@ -33,13 +35,13 @@ def scenery(parts,bank):
                 cell=tuple(row[x:x+8] for row in t[y:y+8])
                 if cell not in cells:cells.append(cell)
                 i=cells.index(cell)
-                shapes.append(0xc800+(i//26)*2048+i%26*8)
+                shapes.append(0xc800+(i//26)*2048+i%26*8 if i<156 else 0xba18+(i-156)*8)
     print('Cells',len(cells))
-    if len(cells)>156:raise ValueError("Tile pages overflow")
-    pages=[bytearray(208) for _ in range(48)]
+    if len(cells)>185:raise ValueError("Tile pages overflow")
+    pages=[bytearray(208) for _ in range(48)]+[bytearray(232) for _ in range(8)]
     for n,cell in enumerate(cells):
-        x=n%26*8
-        for j,row in enumerate(cell):pages[n//26*8+j][x:x+8]=row
+        x=n%26*8 if n<156 else (n-156)*8
+        for j,row in enumerate(cell):pages[min(6,n//26)*8+j][x:x+8]=row
     return pages,shapes,layout,floors,updates,bridges,collision,water
 
 
@@ -70,33 +72,39 @@ def make(archive,prefix,parts):
     b=bank(2)
     pages,shapes,terrain,floors,updates,bridges,collision,water=scenery(parts,bank)
     title,font,_=graphics['intro'](parts,bank)
-    # Literal runs and repeated colors share a one-byte count. Each
-    # row ends at x=144, so no transfer can cross a video page.
+    # Only 96 pixels fit outside a 160-pixel viewport on a 256-byte
+    # row. Decode the last 32 separately once the left edge has entered.
     packed=bytearray()
-    for line in title:
-        x=0
-        while x<128:
-            y=x+1
-            while y<128 and line[x]==line[y]:y+=1
-            if y-x>=3:
-                packed.extend([y-x-1+128,line[x]])
-            else:
-                while y<128 and not (y+2<128 and line[y]==line[y+1]==line[y+2]):y+=1
-                packed.append(y-x-1)
-                packed.extend(line[x:y])
-            x=y
+    for start,end in [(0,96),(96,128)]:
+        tail=0x8000+len(packed)
+        for row in title:
+            line=row[start:end]
+            x=0
+            while x<len(line):
+                y=x+1
+                while y<len(line) and line[x]==line[y]:y+=1
+                if y-x>=3:
+                    packed.extend([y-x-1+128,line[x]])
+                else:
+                    while y<len(line) and not (y+2<len(line) and line[y]==line[y+1]==line[y+2]):y+=1
+                    packed.append(y-x-1)
+                    packed.extend(line[x:y])
+                x=y
     groups=[read_table(b,'player_frame_sprite_tbl_0'+str(n),6) for n in range(4)]
     still=read_table(b,'player_small_seq_sprite_tbl',3)
     curl=read_table(b,'player_curled_sprite_code_tbl',4)
     curl[2:]=[n+16 for n in curl[2:]]
-    out=['static const byte font[]='+array(font)+';',
+    # Adjacent jungle columns have identical collision layers until the gate.
+    assert collision[:200:2]==collision[1:200:2] and water[::2]==water[1::2]
+    out=[f'#define TITLE_TAIL {tail}u',
+         'static const byte font[]='+array(font)+';',
          'static const byte runPose[]='+array([pose for pose in groups[1] for _ in range(8)])+';',
          'static const byte walkseq[]='+array(sum(groups,[]))+';',
          'static const byte stand[]='+array(still)+';',
-         'static const byte spinseq[]='+array(curl)+';',
+         'static const byte spinseq[]='+array([pose for pose in curl for _ in range(5)])+';',
          'byte rooms[]='+array(terrain)+';',
-         'static const unsigned levels[]='+array(collision)+';',
-         'static const byte lake[]='+array(water)+';',
+         'static const unsigned levels[]='+array(collision[:200:2]+collision[200:])+';',
+         'static const byte lake[]='+array(water[::2])+';',
          'static byte land[]='+array(floors)+';',
          'static const byte decks[]='+array(list(floors[48:56])+list(floors[66:74]))+';',
          'static const unsigned bridges[]='+array(bridges)+';',
@@ -133,11 +141,15 @@ def make(archive,prefix,parts):
                 if (kind&63)==2:boxes.append(attr&7)
     for i,t in enumerate(terrain):
         if t==updates[0]:sites.append(i)
+    guns=[(pos+120,(p&240)//2) for pos,k,p in events if k in (4,7)]
+    assert len(sites)==21 and all(x%16==8 and y%16==0 for x,y in guns)
+    sites.extend(x//16*7+y//16-1 for x,y in guns)
+    out.append('static const unsigned gunWorld[]='+array([x for x,y in guns])+';')
     out+=['static const unsigned sites[]='+array(sites)+';',
           'static const byte original[]='+array([terrain[i] for i in sites])+';',
           'static const byte boxType[]='+array(boxes)+';']
-    out+=['static const unsigned boxWorld[]='+array([i//7*16+8 for i in sites[-3:]])+';',
-          'static const byte boxY[]='+array([16+(i%7)*16 for i in sites[-3:]])+';']
+    out+=['static const unsigned boxWorld[]='+array([i//7*16+8 for i in sites[18:21]])+';',
+          'static const byte boxY[]='+array([16+(i%7)*16 for i in sites[18:21]])+';']
     print('Dynamic tiles',sites,'contents',boxes)
     sprites=['0']*146
     widths=[0]*146
@@ -146,6 +158,16 @@ def make(archive,prefix,parts):
         filename=code if isinstance(code,str) else f'sprite_{code:02x}'+('_p2' if p2 else '')+'.png'
         im=Image.open(BytesIO(archive.read(prefix+helpers['SPRITES']+filename)))
         w,h,data=mask(im,flip,upside)
+        # The three firing strides share a screen envelope. Preserve
+        # every pixel and the original foot/centre anchors so a stride
+        # change can reuse the sliding underlay.
+        if index%26 in (13,14,15) and index<104:
+            assert w//2==6 and h in (16,17)
+            k=0
+            while data[k+2]:
+                data[k+1]+=17-h
+                k+=3+data[k+2]
+            w,h=13,17
         # DEEKV wraps the second byte at x=255. Keep every run's
         # 16-bit offset together, including on flipped animations.
         starts=set()
@@ -171,7 +193,7 @@ def make(archive,prefix,parts):
     for i,n in enumerate((0xa,0xb,0xa,0xb,0xc)):
         add(115+i,n,False,i in (2,3),i in (2,3))
     for i,n in enumerate((0x35,0x38,0x39,0x3a,0x2f,0x30,0x31,0x32,0x33,0x34,0x2c,0x26,0x18)):
-        add(120+i,n)
+        if n!=0x26:add(120+i,n)
     for i,n in enumerate((0x19,0x1d,0x1b,0x1c)):
         add(133+i,n)
         add(137+i,n,False,True)
@@ -179,15 +201,30 @@ def make(archive,prefix,parts):
     add(142,0x73,False,True)
     add(143,0x1a)
     add(144,0x1a,False,True)
+    # Relative positions within the combined bridge patch. Index 0
+    # denotes an inactive burst. Resolve the half-pixel rounding here.
+    offsets=[]
+    for cx,cy in ((8,16),(16,8),(24,16),(16,16)):
+        offsets.append(0)
+        for id in (108,120,107):
+            dx=cx-widths[id]//2
+            dy=cy-(heights[id]+1)//2
+            assert 0<=dx<=32-widths[id] and 0<=dy<=24-heights[id]
+            offsets.append(dy*256+dx)
+    out.append('static const unsigned cloudOffset[]='+array(offsets)+';')
     if len(packed)>0x3a00:raise ValueError(f'Sprite bank overflow {len(packed)}')
     print('Title and masks',len(packed))
-    packed.extend(bytes(0x4200-len(packed)))
+    # Two 12x8 item underlays occupy the first 24 bytes of these pages.
+    assert max(widths[124:130]+[widths[109]])<=12 and max(heights[124:130]+[heights[109]])<=8
+    packed.extend(bytes(0x3a00-len(packed)))
+    for row in pages[48:]:packed.extend(bytes(24)+row)
+    assert len(packed)==0x4200
     packed.extend(terrain)
     packed.extend(bytes(0x4500-len(packed)))
     for p in shapes:packed.extend(p.to_bytes(2,'little'))
     if len(packed)>0x4800:raise ValueError('Shape bank overflow')
     packed.extend(bytes(0x4800-len(packed)))
-    for row in pages:packed.extend(row+bytes(48))
+    for row in pages[:48]:packed.extend(row+bytes(48))
     assert len(packed)==0x7800
     out+=['static const unsigned pics[]='+array(sprites)+';',
           'static const byte widths[]='+array(widths)+';',
@@ -223,12 +260,28 @@ def build(out,header,pages,packed,cc,compile_gt1,mode,name):
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         work=Path(tmp)
         (work/'opening.h').write_text(header,encoding='ascii')
-        for f in ['opening.c','stage.h','mask.s','rect.s','score.s']:shutil.copyfile(HERE/f,work/f)
+        for f in ['opening.c','stage.h','rect.s','score.s']:shutil.copyfile(HERE/f,work/f)
+        # Keep the original masked stream available for pixel comparisons.
+        # Specialize the high-frequency poses without embedding any artwork
+        # in the checked-in assembler.
+        pics=re.search(r'pics\[\]=\{([^}]+)',header).group(1).split(',')
+        hot={}
+        for i in (13,14,15,108,120,107,109,8,9,24,25):
+            address=int(pics[i])
+            k=address-0x8000
+            runs=[]
+            while packed[k+2]:
+                length=packed[k+2]
+                offset=int.from_bytes(packed[k:k+2],'little')
+                runs.append((offset,list(packed[k+3:k+3+length])))
+                k+=3+length
+            hot[address]=runs
+        (work/'mask.s').write_text(f'HOT={hot!r}\n'+(HERE/'mask.s').read_text(encoding='utf8'),encoding='utf8')
         (work/'fast.s').write_text(f'VIDEO_MODE={mode}\n'+(HERE/'fast.s').read_text(encoding='utf8'),encoding='utf8')
         overlay=(ROOT/'games/block-shooter/game.ovl').read_text(encoding='utf8')
         (work/'game.ovl').write_text(overlay,encoding='ascii')
         compile_gt1.__globals__['BUILD']=work
-        compile_gt1(cc,work,'contra','game.ovl',['opening.c','mask.s','rect.s','score.s','fast.s'])
+        compile_gt1(cc,work,'contra','game.ovl',['opening.c','score.s','fast.s','mask.s','rect.s'])
         binary=work/'contra.gt1'
         gt=binary.read_bytes()
         off=0
@@ -239,7 +292,11 @@ def build(out,header,pages,packed,cc,compile_gt1,mode,name):
             off+=size+3
         if len(gt)!=off+3:raise ValueError('GT1 entry missing')
         # Video RAM is temporary staging space until boot copies it to bank 2.
-        gt=gt[:-3]+b''.join(bytes((8+y,0,0))+packed[256*y:256*y+256] for y in range(120))+gt[-3:]
+        # Redirect all rows before the first payload page arrives. The
+        # padding at $4100 remains black until the startup clear.
+        if any(packed[0x3900:0x3a00]):raise ValueError('Boot blank page occupied')
+        blackout=bytes([0x41,0,0])+bytes(256)+bytes([1,0,240])+bytes([0x41,0])*120
+        gt=gt[:-3]+blackout+b''.join(bytes((8+y,0,0))+packed[256*y:256*y+256] for y in range(120) if 8+y!=0x41)+gt[-3:]
         binary.write_bytes(gt)
         side=work/'contra.gt1.map.json'
         info=json.loads(side.read_text())

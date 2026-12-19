@@ -16,7 +16,7 @@ def scope():
 
     def show():
         nohop();label('show_art');enter()
-        MOVIW(0x8000,T3);MOVIW(0x0810,T2);MOVQB(120,R12)
+        MOVW(R8,T3);MOVW(R9,T2);MOVQB(120,R12)
         label('.show')
         PEEKV(T3);INCV(T3);STW(R13);ANDI(127);ADDI(1);STW(R14)
         LD(R13);ANDI(128);BEQ('.literal')
@@ -25,8 +25,8 @@ def scope():
         LDW(R16);ADDW(R14);STW(T2);MOVW(R15,T3);INCV(T3);BRA('.end')
         label('.literal');LDW(R14)
         label('.copy');COPY();BNE('.copy')
-        label('.end');LD(T2);XORI(144);BNE('.show')
-        ADDSV(64,T2);ADDSV(64,T2);DBNE(R12,'.show')
+        label('.end');LD(T2);XORW(R10);BNE('.show')
+        LDW(T2);ADDW(R11);STW(T2);DBNE(R12,'.show')
         leave()
 
     def tile():
@@ -35,7 +35,32 @@ def scope():
         leave()
 
     def paint():
-        nohop();label('paint');enter()
+        # The normal bank contains unrolled vCPU7 blitters for the most
+        # common poses. COPYN advances T3 across page boundaries. R8 always
+        # points into a non-wrapping composition patch on this path.
+        nohop();label('paint')
+        for address in HOT:
+            LDWI(address);XORW(R9);JEQ('mask%d'%address)
+        PUSH();CALLI('masked');POP();RET()
+
+    def compile_mask(address,runs):
+        name='mask%d'%address
+        data=name+'_pixels'
+        pixels=[c for _,row in runs if len(row)>2 for c in row]
+        def body():
+            nohop();label(name);MOVIW(data,T3)
+            for offset,row in runs:
+                LDWI(offset);ADDW(R8)
+                if len(row)==1:POKEQ(row[0])
+                elif len(row)==2:DOKEI(row[0]+256*row[1])
+                else:STW(T2);COPYN(len(row))
+            RET()
+        def literals():
+            label(data);bytes(*pixels)
+        return [('CODE',name,body),('DATA',data,literals,len(pixels),1)]
+
+    def masked():
+        nohop();label('masked');enter()
         MOVW(R9,T3)
         label('.run')
         DEEKV(T3);ADDW(R8);STW(T2);ADDSV(2,T3)
@@ -44,8 +69,10 @@ def scope():
         BRA('.run')
         label('.done');leave()
 
-    exports=[]
-    for name,fn in [('load_art',load),('show_art',show),('paint',paint),('write_tile',tile)]:
+    exports=[('EXPORT','paint'),('CODE','paint',paint)]
+    for address,runs in HOT.items():
+        exports.extend(compile_mask(address,runs))
+    for name,fn in [('load_art',load),('show_art',show),('masked',masked),('write_tile',tile)]:
         exports.extend([('EXPORT',name),('CODE',name,fn),('PLACE',name,0x0200,0x6ff)])
     module(name='mask.s',code=exports)
 scope()

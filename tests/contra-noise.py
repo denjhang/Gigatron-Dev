@@ -23,6 +23,33 @@ def webnes(events):
             for k,v in json.loads(data).items()}
 
 
+def pulse_effects():
+    output=subprocess.check_output(['node',str(root/'tests/contra-opening.mjs'),
+                                    str(build),'--shot-test'],text=True)
+    tracks=json.loads(output.splitlines()[-1])
+    events={k:[[(a,b) for a,b in writes if 0x4000<=a<=0x4003]
+               for _,writes in sound(rom,int(k),len(rows))] for k,rows in tracks.items()}
+    ref=json.loads(subprocess.check_output(
+        ['node',str(root/'tests/contra-webnes.mjs'),str(project),'--pulse'],
+        input=json.dumps(events),text=True))
+    def pulse(v):return v/(8128+100*v)
+    for k,rows in tracks.items():
+        assert len(rows)==len(ref[k])
+        errors=[]
+        for t,((cfg,sweep,period,gain),(control,atten,key,duty)) in enumerate(zip(ref[k],rows)):
+            hz=1789773/(16*(period+1))
+            if gain:
+                assert control==(cfg&192)|gain and duty==cfg&192,(k,t,cfg,gain,control,duty)
+            offset=0 if sweep&8 else period>>(sweep&7)
+            if not gain or period<8 or hz>=7812.5/2 or period+offset>=2048:
+                assert (key,atten)==(0,127),(k,t,key,atten)
+            else:
+                expected=114-round(50*(pulse(gain)-pulse(1))/(pulse(15)-pulse(1)))
+                assert atten==expected and key==round(hz*32768/7812.5),(k,t,period,hz,key,atten,expected)
+                errors.append(abs(hz-key*7812.5/32768))
+        print(f'{int(k):02X} pulse {len(rows)} ticks, {len(errors)} audible, max error {max(errors):.3f} Hz')
+
+
 def bands(x):
     # 512 samples at HSYNC rate. Discard DC and compare the part of the
     # spectrum that OSC4 can reproduce at 7812.5 updates per second.
@@ -111,3 +138,4 @@ if __name__=='__main__':
         print('Recomputed GT steps',steps)
         assert tuple(steps)==runpy.run_path(str(src/'music.py'))['NOISE_STEPS']
     capture(report)
+    pulse_effects()

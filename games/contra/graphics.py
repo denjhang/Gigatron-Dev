@@ -93,11 +93,10 @@ def intro(parts,bank):
     # Sample the source lettering at the centre of each stroke. A fixed
     # 2x2 box fills the counters of small characters like P and 0.
     font=[]
-    for code in [*range(32,91),176,195]:
+    for code in range(32,91):
         pattern=pixels(ppu,code if code!=32 else 0,[0,1,1,1])
         c=chr(code)
         ys=[0,1 if c=='Y' else 2,4 if c in 'APY' else 3,4 if c in 'SR' else 5,6]
-        if code==195:ys=[0,1,3,6,7]
         for x in (1,3,5):
             def phase(y):
                 if x==1 and y in (2,5,6) and c=='A':return 0
@@ -107,24 +106,41 @@ def intro(parts,bank):
                 if c=='N' and y==3 and x==3:return 4
                 if c=='J' and x==3 and y in (2,3,5):return 2
                 if c=='M' and x!=3:return 0 if x==1 else 6
-                if code==195:return {1:0,3:2,5:7}[x] if y==3 else {1:1,3:3,5:6}[x]
                 if x==5 and y==5 and c=='G':return 6
                 return x
             font.append(sum(pattern[y*8+phase(y)]<<i for i,y in enumerate(ys)))
     scaled=list(map(bytearray,half(rows)))
-    # Retain the Konami notice and replace the two NES licensing rows.
-    for row in scaled[96:]:row[:]=bytes(128)
-    for line in (18,20,22,24,25):
-        y0=4*line if line<24 else 96+6*(line-24)
-        for x in (range(4,16) if line<24 else range(32)):
-            tile=ppu[0x2000+line*32+x]
-            if tile==176:tile=91
-            if tile==195:tile=92
-            if not 32<=tile<=92:continue
-            for i,bits in enumerate(font[3*(tile-32):3*(tile-32)+3]):
+    # Remove the upper logo. Keep the art to the right of the menu.
+    for row in scaled[:22]+scaled[96:]:row[:]=bytes(128)
+    # Native 64x9 grid of the white Gigatron wordmark, without the
+    # small tagline. https://gigatronttl.eu/uploads/2018/02/cropped-logo2.png
+    wordmark=(
+        '........ # ........ ........ #....... ........ ........ ........',
+        '........ . ........ ........ #....... ........ ........ ........',
+        '######## # ######## ######## ######## ######## ######## ########',
+        '#......# # #......# .......# #....... #....... #......# #......#',
+        '#......# # #......# ######## #....... #....... #......# #......#',
+        '#......# # #......# #......# #....... #....... #......# #......#',
+        '######## # ######## ######## ######## #....... ######## #......#',
+        '.......# . .......# ........ ........ ........ ........ ........',
+        '######## . ######## ........ ........ ........ ........ ........',
+    )
+    for y,line in enumerate(wordmark,9):
+        assert len(line)==64
+        scaled[y][32:96]=bytes(63 if c=='#' else 0 for c in line)
+    for row in scaled[64:96]:row[16:64]=bytes(48)
+    def lettering(x,y,s):
+        for c in s:
+            offset=3*(ord(c)-32)
+            for i,bits in enumerate(font[offset:offset+3]):
                 for j in range(5):
-                    scaled[y0+j][4*x+i]=63 if bits&(1<<j) else 0
-            for j in range(5):scaled[y0+j][4*x+3]=0
+                    if bits&(1<<j):scaled[y+j][x+i]=63
+            x+=4
+    for line in (18,20,22):
+        start=0x2000+line*32+4
+        lettering(16,4*line-8,''.join(chr(t or 32) for t in ppu[start:start+12]))
+    lettering(28,88,'OPTIONS')
+    lettering(42,100,'KONAMI 1988')
     # Use the same ROM letters and digits. Tile $26 is logo art, so the
     # ampersand alone gets a separate glyph with a one-pixel descender.
     credit='DENJHANG & CODEX 2026'
@@ -136,10 +152,7 @@ def intro(parts,bank):
                     if mask & (16>>i):scaled[y][x+i]=63
             x+=6
         else:
-            offset=3*(ord(c)-32)
-            for i,bits in enumerate(font[offset:offset+3]):
-                for j in range(5):
-                    if bits & (1<<j):scaled[110+j][x+i]=63
+            lettering(x,110,c)
             x+=4
     # SYS_VDrawBits emits bit 7 first.
     return list(map(bytes,scaled)),[int(f'{b:08b}'[::-1],2) for b in font],ppu
@@ -179,7 +192,7 @@ def jungle(parts,bank):
             if code&128:screen.extend([next(seq)]*(code&127))
             else:screen.append(code)
         if len(screen)!=56:raise ValueError('invalid room')
-        if i==0:updates.extend(pack(0x3b+n) if n in (0,1,2,22) or n>=25 else 0 for n in range(0x1e))
+        if i==0:updates.extend(pack(0x3b+n) if n<=8 or n>=15 else 0 for n in range(0x1e))
         if i==11:
             data=parts['alt_graphic_data_00'][2]
             ppu[0x1a80:0x1a80+len(data)]=data

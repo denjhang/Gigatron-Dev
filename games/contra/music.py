@@ -1,5 +1,4 @@
 """Link compressed US score commands and shared envelopes, without playback traces."""
-from math import log2
 
 # $400E low nibble -> 15-bit GT phase step, fitted by tests/contra-noise.py.
 # A noise period clocks the NES shift register, not a pitched oscillator.
@@ -101,7 +100,11 @@ def compile_music(rom,array):
     score,heads,phrases=pack_tracks(commands,heads)
     emit('score',score)
     for name,offsets in [('song_heads',heads),('phrases',phrases)]:
-        out.append(f'const byte *{name}[]='+array(['score+'+str(i) for i in offsets])+';')
+        pointers=['score+'+str(i) for i in offsets]
+        if name=='song_heads':
+            out.append(f'#define SONG_STOP {len(pointers)//4+1}')
+            pointers+=['0']*4
+        out.append(f'const byte *{name}[]='+array(pointers)+';')
     emit('envdata',env)
     emit('envindex',indexes)
     # Like the PT3 renderer, reserve a physical table per carrier. Map
@@ -142,7 +145,33 @@ def compile_music(rom,array):
     # separately, before dividing the oscillator frequency by two.
     keys.extend(timer_key(n,flat=True) for n in range(37,76))
     keys.extend(timer_key(n,triangle=True) for n in range(27,64))
-    emit('tonekeys',keys,'unsigned')
+    # Build reusable pitch scales from NES pulse timers. One GT pitch
+    # per frame, sampled before the final half-frame sweep clock.
+    scales=[0]
+    def sweep_scale(timer,length,sweep,attack):
+        assert sweep in (0,0x81,0x82,0x83,0x8b)
+        shift=sweep&7
+        def target(t):
+            if not shift:return t
+            return t-1-(t>>shift) if sweep&8 else t+(t>>shift)
+        scale=[]
+        for i in range(length):
+            for _ in range((0 if attack else 1) if not i else 2):
+                if timer>=8 and target(timer)<2048:timer=target(timer)
+            k=round(1789773*32768/(16*(timer+1)*7812.5))
+            if timer<8 or target(timer)>=2048 or k>=16384:k=0
+            scale.append((k&127)+((k>>7)<<8))
+        # Index zero releases the carrier to music. A muted FX step
+        # still owns the carrier, including on sweep overflow.
+        for i in range(1,len(scales)):
+            if scales[i:i+length]==scale:return i
+        start=len(scales)
+        scales.extend(scale)
+        return start
+
+    # APU envelope $82 on PAUSE. Four quarter-frame clocks per tick.
+    # The first video frame has one fewer clock before the sample.
+    emit('fxenv',[15-(4*t+phase)//3 for phase in (1,0) for t in (4,3,2,1)])
     # PT3's 127 - gain convention. With all other voices muted the
     # 4-bit output sees 4*63 = 252 at rest. The first audible step is
     # 239, so map nonzero NES pulse levels to 13..63 on the DAC curve.
@@ -161,6 +190,8 @@ def compile_music(rom,array):
         start=runs[addr]=len(fx)
         pcs={}
         config=sweep=0
+        attack=True
+        repeated=False
         for _ in range(256):
             pcs[addr]=len(fx)
             c=b[addr];addr+=1
@@ -169,7 +200,15 @@ def compile_music(rom,array):
                 return start
             if c==254:
                 target=word(addr+1)
-                fx.extend((254,b[addr],len(fx)-pcs[target]))
+                # MACHINE's second opening burst starts with an active
+                # sweep divider. Re-encode that short repeat once.
+                if not noise and target==entry(0x0c):
+                    assert b[addr]==2
+                    if not repeated:
+                        repeated=True
+                        addr=target
+                        continue
+                else:fx.extend((254,b[addr],len(fx)-pcs[target]))
                 addr+=3
             elif c==253:raise ValueError(('Unexpected effect call',hex(addr)))
             elif c>>4==2:
@@ -182,12 +221,16 @@ def compile_music(rom,array):
             else:
                 if c==248:c=b[addr];addr+=1
                 timer=(c&15)*256+b[addr];addr+=1
-                vol=c>>4 if config&16 else 10
-                if noise:pitch=96+(timer&15)
-                elif not vol or not timer:pitch=0
+                vol=c>>4 if config&16 else 15
+                if noise:
+                    assert config&16 or config==0x0f and length==1
+                    pitch=96+(timer&15)
                 else:
-                    hz=1789773/(16*(timer+1))
-                    pitch=max(1,min(95,round(58+12*log2(hz/440))))
+                    if not config&16:
+                        assert config==0x82 and length==5
+                        vol|=0x30 if attack else 0x20
+                    pitch=sweep_scale(timer,length,sweep,attack)
+                    attack=False
                 item=(pitch,vol if noise else vol|(config&192))
                 if item not in tones:tones.append(item)
                 fx.append(tones.index(item))
@@ -200,6 +243,10 @@ def compile_music(rom,array):
             slot=b[0x88e8+3*k]&7
             if slot in (4,5):slots[slot-4]=effect(entry(k),slot==5)
         starts.extend('effects+'+str(i) for i in slots)
+    assert len(scales)<=256,len(scales)
+    emit('fxkeys',scales,'unsigned')
+    assert len(keys)<=256
+    emit('tonekeys',keys,'unsigned')
     assert len(tones)<254
     emit('effects',fx)
     out.append('const byte *intro_noise=effects+'+str(runs[entry(0x25)])+';')

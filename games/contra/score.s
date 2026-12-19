@@ -4,10 +4,12 @@
 def scope():
     def workspace():
         label('irqzp');space(2)
-        label('gameFrame');space(1);label('pad');space(1);label('fireSerial');space(1);label('jumpSerial');space(1)
+        label('gameFrame');space(1);label('pad');space(1);label('fireSerial');space(1);label('jumpSerial');space(1);label('okSerial');space(1)
 
     def install():
         nohop();label('audio_start')
+        LDWI(65535);STW('waveCache')
+        for i in range(4):STW(v('toneCache')+2*i)
         LDWI('vIRQ_v5');DOKEI('music_irq')
         LDI(255);ST('frameCount');RET()
 
@@ -24,8 +26,10 @@ def scope():
         LD('buttonState');XORI(255);STW(z)
         LD('pad');XORI(255);ANDW(z);ST(z+1);ANDI(64);BEQ('.jump')
         INC('fireSerial')
-        label('.jump');LD(z+1);ANDI(128);BEQ('.pad')
+        label('.jump');LD(z+1);ANDI(128);BEQ('.confirm')
         INC('jumpSerial')
+        label('.confirm');LD(z+1);ANDI(144);BEQ('.pad')
+        INC('okSerial')
         label('.pad');LD(z);ST('pad')
         LDWI(0x400);LUP(0)
 
@@ -48,19 +52,16 @@ def scope():
         DEEKV(R18);STW(R20);LDWI(v('fxTracks'));DOKEA(R20)
         LDXW(R18,2);STW(R20);LDWI(v('fxTracks')+16);DOKEA(R20)
         label('.nosfx')
-        LDWI('muted');PEEK();BEQ('.run')
-        for i in range(4):
-            LDWI(0x1fa+256*i);POKEQ(127)
-            LDWI(v('toneCache')+2*i);DOKEI(65535)
-        POP();RET()
-        label('.run');CALLI('tick_lanes');POP();RET()
+        CALLI('tick_lanes');POP();RET()
 
     def lanes():
         tryhop(88);label('tick_lanes');PUSH()
+        LD('muted');_BNE('.fxonly')
         # Four aligned music records fit in zero page. Only fetch a
         # full record for a new row. Sustains run in place.
         for i in range(6):
-            tryhop(100)
+            tryhop(115)
+            if i==4:label('.fxonly')
             n=str(i)
             skip='.idle'+n
             hold='.hold'+n
@@ -74,6 +75,15 @@ def scope():
             label(hold)
             if i>=4:
                 ST(R9);LDWI(src+2);POKEA(R9)
+                if i==4:
+                    # Advance the pitch scale and optional $82 envelope.
+                    LDWI(src+10);PEEK();ADDI(1);ST(R10);LDWI(src+10);POKEA(R10)
+                    LDWI(src+11);PEEK();ST(R10);ANDI(32);BEQ(skip)
+                    LD(R10);ANDI(16);BEQ('.env')
+                    LD(R9);ADDI(4);ST(R9)
+                    label('.env');LD(R10);ANDI(240);STW(R10)
+                    LD(R9);SUBI(1);ADDWI('fxenv');PEEK();ORW(R10);ST(R10)
+                    LDWI(src+11);POKEA(R10)
             elif i==2:
                 LDSB(src+12);BLT(skip);SUBI(4);BLE('.muteBass')
                 ST(src+12);BRA(skip)
@@ -110,33 +120,52 @@ def scope():
     def output():
         tryhop(110);label('mix_osc');PUSH()
         for i in range(4):
-            tryhop(124)
+            tryhop(194)
             src=v('tracks')+16*i
             suffix=str(i)
             if i in (0,3):
                 fx=v('fxTracks')+(0 if i==0 else 16)
                 LDWI(fx+10);DEEK();STW(R18);LD(R18);BEQ('.music'+suffix)
                 if i==0:
-                    LD(R18+1);ST(R20)
+                    LD(R18+1);ST(R20);ORI(16);ST(R18+1)
                 BRA('.apply'+suffix)
                 label('.music'+suffix)
-            LDW(src+10);STW(R18)
+            LD('muted');BEQ('.unmuted'+suffix)
+            MOVQW(0,R18);MOVQW(0,R20);BRA('.apply'+suffix)
+            label('.unmuted'+suffix)
+            # Compare the live music record in place before loading
+            # temporary mixer registers. A duty change alone still has
+            # to rewrite the pulse table even if pitch and gain match.
             if i<2:
-                LD(src+7);ST(R20)
+                LD(src+7);XORW(v('waveCache')+i);ANDI(192);BNE('.duty'+suffix)
+            LDW(src+10);XORW(v('toneCache')+2*i);BEQ('.next'+suffix)
+            LDW(src+10);STW(R18);BRA('.changed'+suffix)
+            if i<2:
+                label('.duty'+suffix);LD(src+7);ST(R20)
+                LDW(src+10);STW(R18)
             label('.apply'+suffix)
             if i<2:
                 # Independent duty and gain, including slot 4 takeover.
                 LD(R20);ANDI(192);STW(R20)
-                LDWI(v('waveCache')+i);PEEK();XORW(R20);BEQ('.same'+suffix)
-                LDWI(v('waveCache')+i);POKEA(R20)
+                LD(v('waveCache')+i);XORW(R20);BEQ('.same'+suffix)
+                LD(R20);ST(v('waveCache')+i)
                 MOVIW(0x702+i,R11);CALLI('pulse_wave')
                 label('.same'+suffix)
             # Cache the selected voice after FX arbitration. Sustain
             # still advances, but unchanged key/gain pairs need no I/O.
-            LDWI(v('toneCache')+2*i);DEEK();XORW(R18);BEQ('.next'+suffix)
-            LDWI(v('toneCache')+2*i);DOKEA(R18)
-            LD(R18);LSLW();LDXW(vAC,'tonekeys');STW(R19)
+            LDW(v('toneCache')+2*i);XORW(R18);BEQ('.next'+suffix)
+            label('.changed'+suffix);LDW(R18);STW(v('toneCache')+2*i)
+            if i==0:
+                LD(R18+1);ANDI(16);BEQ('.normalkey')
+                LD(R18);LSLW();LDXW(vAC,'fxkeys');BRA('.key')
+                label('.normalkey')
+            LD(R18);LSLW();LDXW(vAC,'tonekeys')
+            if i==0:label('.key')
+            STW(R19)
             LDWI(0x1fc+i*256);DOKEA(R19)
+            if i==0:
+                LDW(R19);BNE('.audible');MOVQB(0,R18+1)
+                label('.audible')
             LD(R18+1);ANDI(15);ADDWI('volume');PEEK();ST(R19)
             LDWI(0x1fa+i*256);POKEA(R19)
             label('.next'+suffix)
@@ -261,14 +290,21 @@ def scope():
         label('.exitloop');MOVQB(0,R11);INCV(R8);BRA('.nextfx')
         label('.endfx');MOVQW(0,R8);MOVQW(0,R13);RET()
 
+    def cached():
+        label('toneCache');space(8)
+        label('waveCache');space(2)
+        label('muted');space(1)
+
     def voices():
         label('tracks');space(64)
 
-    code=[('BSS','tracks',voices,64,2),('PLACE','tracks',0,127),('EXPORT','audio_start'),('EXPORT','play_tick'),('BSS','irqzp',workspace,6,1),('PLACE','irqzp',0,255)]
-    for name in ('gameFrame','fireSerial','jumpSerial','pad'):code.append(('EXPORT',name))
-    for name in ('songReq','fxReq','muted','fxTracks',
+    code=[('BSS','tracks',voices,64,2),('PLACE','tracks',0,127),('EXPORT','audio_start'),('EXPORT','play_tick'),('BSS','irqzp',workspace,7,1),('PLACE','irqzp',0,255)]
+    code.extend([('BSS','toneCache',cached,11,2),('PLACE','toneCache',0,255),
+                 ('EXPORT','muted'),('EXPORT','waveCache')])
+    for name in ('gameFrame','fireSerial','jumpSerial','okSerial','pad'):code.append(('EXPORT',name))
+    for name in ('songReq','fxReq','fxTracks',
                  'song_heads','intro_noise','fx_heads','effects','envdata','envindex','tonekeys','volume',
-                 'fxnotes','drumkit','kitdata','score','resume','phrases','waveCache','duties'):
+                 'fxnotes','fxkeys','fxenv','drumkit','kitdata','score','resume','phrases','duties'):
         code.append(('IMPORT',name))
     for name,fn in [('audio_start',install),('music_irq',irq),('play_tick',play),
                     ('tick_lanes',lanes),('new_row',row),('mix_osc',output),('pulse_wave',pulse),('music_note',note),('effect_note',effect),('volume_tick',volume),('sample_tick',sample)]:

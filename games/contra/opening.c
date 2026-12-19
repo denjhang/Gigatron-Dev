@@ -6,12 +6,11 @@
 #include <gigatron/sound.h>
 extern void audio_start(void);
 extern void play_tick(void);
-byte waveCache[2]={255,255};
-unsigned toneCache[4]={65535,65535,65535,65535};
+extern volatile __near byte muted;
 unsigned resume[4];
 unsigned fxTracks[16];
-extern volatile __near byte gameFrame,fireSerial,jumpSerial,pad;
-volatile byte songReq,fxReq,muted;
+extern volatile __near byte gameFrame,fireSerial,jumpSerial,okSerial,pad;
+volatile byte songReq,fxReq;
 extern void edge(unsigned,unsigned,unsigned);
 extern void slide(unsigned,unsigned,unsigned,unsigned);
 extern void bullet_put(void);
@@ -24,7 +23,7 @@ extern void rect_fill(unsigned dst, unsigned ink, unsigned wh);
 extern void present(unsigned,unsigned,unsigned);
 extern void paint(unsigned dst, unsigned src);
 extern void load_art(void);
-extern void show_art(void);
+extern void show_art(unsigned,unsigned,unsigned,unsigned);
 
 #define AT(x,y) makew((y)+8,(x))
 #define WH(w,h) makew((h),(w))
@@ -34,6 +33,8 @@ extern void show_art(void);
 #define RED 7
 #define OK (buttonStart | buttonA)
 #define TITLE 1
+#define OPTIONS 2
+#define IDLE_FRAMES 300u  /* Five seconds from the settled menu at 59.98 Hz. */
 #define CARD 3
 #define FIELD 4
 #define PAUSE 5
@@ -43,8 +44,9 @@ extern void show_art(void);
 byte state, lives, kills, mateShots;
 extern __near byte partner,room,ticks,heroX,heroY,heroPose,mateX,mateY,matePose;
 extern __near byte enemyX,enemyY,enemyHP,scrolled,halfX,footing;
-static unsigned introDelay;
-static byte confirmed,simulated;
+static unsigned idle;
+static byte idleLast,menu,option,soundChoice,musicChoice,demoEnabled,demo,demoA,goal,hold;
+static byte titleOK,simulated;
 static byte previous, frame, clock0, busy, invuln, stroll, roll, left, jumpLeft, inAir;
 static int speed;
 static unsigned bodyY;
@@ -52,14 +54,20 @@ byte logicFrame,waterTimer;
 static byte edgeFall,fallTo;
 extern __near unsigned camera;
 static unsigned scratch;
+byte wideScratch;
 #define WORLD 1664
 /* The right 48 bytes on each atlas page hold saved sprite backgrounds. */
-static const unsigned under[]={0xd8e0,0xba00,0xc8f0,0xc8e0,0xdfd0,0xc8d0,0xd8f0,0xe8f0,0xe8e0,0xba10};
-static int oldX[10];
-static byte oldY[10],oldW[10],oldH[10];
-#define SHOTS 6
-#define MATE 4
-#define FOE 5
+/* Each runner gets 32 columns. A window offset of 0..16 leaves
+   enough space even if the next pose grows to the full 16 pixels.
+   The cloud group (slot 2) reconstructs directly from bridge tiles. */
+unsigned under[]={0xd8f0,0xba00,0,0xc8f0,0xdfd0,0xc8d0,0xba0c};
+#define ACTORS 7
+extern int isolated(int,int,int,int,int);
+int oldX[ACTORS];
+byte oldY[ACTORS],oldW[ACTORS],oldH[ACTORS];
+#define SHOTS 4
+#define MATE 2
+#define FOE 3
 extern unsigned shots[SHOTS],velocity[SHOTS];
 byte candidates[SHOTS],fired,dying;
 extern int advance(unsigned,unsigned,unsigned,unsigned);
@@ -67,9 +75,10 @@ static void hurt(void);
 extern unsigned shotAddr[SHOTS];
 unsigned shotSave[SHOTS*2];
 extern unsigned mateDest,mateSize;
+extern unsigned pickupDest,pickupSize;
 extern void write_tile(unsigned,unsigned);
 extern byte bridge,broken,gateHP,tunnelStep;
-static byte oldPose[10],seenFire,seenJump,pending,deathFrame,deathHold,water;
+static byte oldPose[ACTORS],seenFire,seenJump,pending,deathFrame,deathHold,water;
 static byte recoil, flash, patrol;
 static unsigned finish;
 static byte aiLeft, aiStep, aiTimer;
@@ -122,8 +131,8 @@ static void show(byte scene)
 
 static void select_line(void)
 {
-    rect_fill(AT(34,77),0,WH(9,14));
-    paint(AT(34,partner?85:77),pics[112]);
+    rect_fill(AT(34,72),0,WH(9,21));
+    paint(AT(34,72+8*menu),pics[112]);
 }
 
 /* $c000 bank, konami_input_check. One wrong edge locks the
@@ -136,28 +145,100 @@ static void read_code(byte edge)
     if(edge && codeIndex<10)codeIndex=edge==seq[codeIndex]?codeIndex+1:255;
 }
 
-static void title(void)
+static void option_value(byte row)
+{
+    static const char *songs[]={"TITLE","JUNGLE","CLEAR","GAME OVER"};
+    static const char *sounds[]={"SHOT","KILL","DEATH","PAUSE","BLAST","INTRO","LAND","POWER","MACHINE","SPREAD"};
+    byte y=32+row*16;
+    /* Compose the value offscreen. One BLIT also removes any suffix
+       left by the previous, longer label. */
+    rect_fill(AT(176,y),0,WH(36,5));
+    if(row==0)label_at(176,y,AQUA,sounds[soundChoice]);
+    else if(row==1)label_at(176,y,AQUA,songs[musicChoice]);
+    else label_at(176,y,AQUA,demoEnabled?"ON":"OFF");
+    rect_copy(AT(91,y),AT(176,y),WH(36,5));
+}
+
+static void options_draw(void)
+{
+    label_at(34,32,WHITE,"SOUND FX");
+    label_at(34,48,WHITE,"MUSIC");
+    label_at(34,64,WHITE,"DEMO MODE");
+    label_at(34,80,WHITE,"BACK");
+    option_value(0);option_value(1);option_value(2);
+    paint(AT(21,32+16*option),pics[112]);
+}
+
+static void options(void)
+{
+    songReq=SONG_STOP;fxReq=0;
+    blank();option=0;
+    centre(12,GOLD,"OPTIONS");
+    options_draw();
+    centre(98,WHITE,"LEFT RIGHT   CHANGE");
+    centre(107,WHITE,"A   PLAY OR SET    B   BACK");
+    show(OPTIONS);
+}
+
+static void title(byte instant)
 {
     int n,y;
-    codeIndex=0;previous=pad;partner=0;
+    byte tail=0;
+    /* Remember short A/Start taps even while the menu is redrawn. */
+    titleOK=okSerial;
+    codeIndex=demo=menu=partner=0;previous=pad;
+    songReq=SONG_STOP;fxReq=muted=0;audio();
     blank();
     rect_fill(0x08a0,0,0x7860);
-    for(y=1;y<120;y++)videoTable[y*2]=8;
-    show_art();lastMusic=gameFrame;
-    videoTable[1]=128;
+    for(y=0;y<120;y++)videoTable[y*2]=8;
+    videoTable[1]=instant?0:112;
+    show_art(0x8000,0x0810,112,160);
+    if(instant){show_art(TITLE_TAIL,0x0870,144,224);tail=1;}
+    lastMusic=gameFrame;
     for(y=1;y<120;y++)videoTable[y*2]=8+y;
     frame=gameFrame;audio();
-    for(n=0;n<255;n++){
+    /* Start with 160 black columns. At offset 144 the remaining
+       title columns 112..143 have just moved off the left edge. */
+    for(n=0;!instant && n<255;n++){
         while(frame==gameFrame){}
         frame=gameFrame;audio();
         read_code(pad&~previous);previous=pad;
-        if((pad&buttonStart)||((pad&buttonA)&&codeIndex!=10))break;
-        if(!(n&1))videoTable[1]++;
+        if(okSerial!=titleOK){
+            titleOK=okSerial;
+            if((pad&buttonStart)||codeIndex!=10)break;
+        }
+        if(n<33||(n&1))videoTable[1]++;
+        if(n==31){show_art(TITLE_TAIL,0x0870,144,224);tail=1;}
+    }
+    if(!tail){
+        videoTable[1]=144;
+        show_art(TITLE_TAIL,0x0870,144,224);
     }
     videoTable[1]=0;
     select_line();
-    introDelay=328;confirmed=0;songReq=SONG_TITLE;
-    show(TITLE);
+    songReq=SONG_TITLE;
+    show(TITLE);idle=0;idleLast=frame;
+}
+
+static void adjust(byte press)
+{
+    byte old=option,back=press&buttonLeft;
+    if((press&buttonB)||(option==3&&(press&OK))){title(1);return;}
+    if(press&buttonUp)option=(option+3)&3;
+    else if(press&(buttonDown|buttonSelect))option=(option+1)&3;
+    else if(press&(buttonLeft|buttonRight|OK)){
+        if(option==2)demoEnabled^=1;
+        else if(press&OK){
+            songReq=option?musicChoice+1:SONG_STOP;
+            fxReq=option?0:soundChoice+1;
+            return;
+        }else if(option==1)musicChoice=(musicChoice+(back?3:1))&3;
+        else if(!option)soundChoice=(soundChoice+(back?9:1))%10;
+    }else return;
+    if(old!=option){
+        paint(AT(21,32+16*option),pics[112]);
+        rect_fill(AT(21,32+16*old),0,WH(8,5));
+    }else if(option<3)option_value(option);
 }
 
 static void card(void)
@@ -191,9 +272,11 @@ static byte ground(int x)
 }
 
 static const unsigned floorBit[]={0,1,2,4,8,16,32,64,128,256,512,1024,2048,4096,8192};
+/* The last eight columns include individual fortress collision masks. */
+#define LAYERS(col) levels[(col)>=200?(col)-100:(col)>>1]
 static unsigned surfaces(byte col)
 {
-    unsigned mask=levels[col];
+    unsigned mask=LAYERS(col);
     if((col>=48&&col<56)||(col>=66&&col<74)){
         if(land[col]==104)mask&=0xffbf;
     }
@@ -242,6 +325,7 @@ static void clear_slot(int k)
     if(k!=5)protect(oldX[k],oldY[k],oldX[k]+oldW[k],oldY[k]+oldH[k]);
     commit(oldX[k],oldY[k],oldW[k],oldH[k]);
     oldW[k]=0;
+    if(oldW[1]||oldW[6])dirtyActors=1;
 }
 
 /* Paint over a fresh patch of terrain, then publish old and new bounds
@@ -249,7 +333,7 @@ static void clear_slot(int k)
 static void actor(int id,int x,int foot,int k)
 {
     int w=widths[id],h=heights[id],y=foot-h;
-    int l,t,r,b,i;
+    int l,t,r,b,alone;
     unsigned pos,retire=0,retireSize;
     x+=camera-16-(w>>1);
     l=x;t=y;r=x+w;b=foot;
@@ -266,6 +350,7 @@ static void actor(int id,int x,int foot,int k)
                 clip_shots(16+oldX[k],oldW[k]);
                 retire=AT((byte)(16+oldX[k]),oldY[k]);
                 retireSize=WH(oldW[k],oldH[k]);
+                wideScratch=66;
                 rect_copy(scratch+0x4000,under[k],retireSize);
                 oldW[k]=0;
             }else clear_slot(k);
@@ -274,28 +359,28 @@ static void actor(int id,int x,int foot,int k)
     }
     /* Isolated actors can reuse the framebuffer plus the previous
        underlay. Rebuild from tiles when crossing another actor. */
-    for(i=0;i<10;i++){
-        if(i!=k && oldW[i] && oldX[i]<r && oldX[i]+oldW[i]>l &&
-           oldY[i]<b && oldY[i]+oldH[i]>t)break;
-    }
+    alone=isolated(l,t,r,b,k);
     clip_shots(16+l,r-l);
     pos=scratch+makew(y-t,x-l);
-    if(i==10 && !dirtyActors && oldW[k] && l>=camera && r<=camera+128){
+    if(alone && !dirtyActors && oldW[k] && l>=camera && r<=camera+128){
         compose(scratch,AT((byte)(16+l),t),WH(r-l,b-t),
                 scratch+makew(oldY[k]-t,oldX[k]-l),pos,under[k],WH(oldW[k],oldH[k]),WH(w,h));
     }else{
-        if(i!=10)dirtyActors=1;
+        if(!alone)dirtyActors=1;
         rebuild(l,t-8,r-l,b-t,scratch);
         rect_copy(under[k],pos,WH(w,h));
     }
     oldPose[k]=id;
     paint(pos,pics[id]);
-    if(k!=5 && i!=10 && !(k==4 && scrolled))protect(l,t,r,b);
+    if(k!=5 && !alone && !(k==4 && scrolled))protect(l,t,r,b);
     if(k==5 && scrolled){
         /* Commit P1 in the same scan interval as the ring offset. */
         edge(AT((byte)(16+l),t),scratch,WH(r-l,b-t));
         scrolled=0;
-    }else if(k==4 && scrolled && l>=camera && r<=camera+128){
+    }else if(k==1 && scrolled && alone && !water && l>=camera && r<=camera+128 &&
+             b-t<=24 && (!partner || l>camera+60||r<camera+32)){
+        pickupDest=AT((byte)(16+l),t);pickupSize=WH(r-l,b-t);
+    }else if((k==4||(k==6&&!partner&&alone)) && scrolled && l>=camera && r<=camera+128){
         mateDest=AT((byte)(16+l),t);mateSize=WH(r-l,b-t);
     }else if(k==5 && l>=camera && r<=camera+128){
         present(AT((byte)(16+l),t),scratch,WH(r-l,b-t));
@@ -310,32 +395,56 @@ static void draw(void)
 {
     scratch=AT((byte)(camera+191)&224,8);
     static const byte drops[]={128,129,126,124,125,127};
+    if(partner)wideScratch=66;
     if(clouds)draw_clouds();
     if(blast)actor(blast>4?108:blast>2?120:107,cloudX,cloudY+6,0);
     else if(oldW[0])clear_slot(0);
-    if(drop[0].x && drop[0].y>=12 && drop[0].y<=116)
-        actor(drop[0].fly?109:drops[drop[0].type],drop[0].x,drop[0].y+4,1);
-    else if(oldW[1])clear_slot(1);
-    if(drop[1].x && drop[1].y>=12 && drop[1].y<=116)
-        actor(drop[1].fly?109:drops[drop[1].type],drop[1].x,drop[1].y+4,9);
-    else if(oldW[9])clear_slot(9);
-    if(enemyHP){
+    if(drop[0].x && drop[0].y>=12 && drop[0].y<=116){
+        if(drop[0].rest!=1){
+            wideScratch=66;
+            /* The first moving pickup has its own shadow patch. Publish
+               isolated movement only when the new scroll offset takes effect. */
+            scratch+=0x4000;
+            actor(drop[0].fly?109:drops[drop[0].type],drop[0].x,drop[0].y+4,1);
+            scratch-=0x4000;
+        }
+    }else if(oldW[1])clear_slot(1);
+    if(drop[1].x && drop[1].y>=12 && drop[1].y<=116){
+        if(drop[1].rest!=1){
+            wideScratch=66;
+            /* Two capsules share a spawn point. In solo mode the second
+               one can reuse the otherwise idle companion patch. */
+            scratch+=0x2000;
+            actor(drop[1].fly?109:drops[drop[1].type],drop[1].x,drop[1].y+4,6);
+            scratch-=0x2000;
+        }
+    }else if(oldW[6])clear_slot(6);
+    if(enemyHP && (enemyKind==5||enemyKind==6)){
         if(enemyKind==5 || !oldW[3] || dirtyActors || oldY[3]+oldH[3]!=enemyY)
-            actor(enemyKind==5?104+((patrol>>3)&1):enemyKind==6?106:131,enemyX,enemyY,3);
+            actor(enemyKind==5?104+((patrol>>3)&1):106,enemyX,enemyY,3);
     }
     else if(flash){
         actor(flash>=9?121:flash>=6?122:flash>=3?123:108,enemyX,enemyY,3);
+#if VIDEO_MODE == 3
+        /* At the Mode 3 beam phase the next scan can cross the entire
+           volley between a flash patch and edge(). Refill a fully
+           clipped volley early only when all saves are free and both
+           shots are inside the old and new viewports. */
+        if(scrolled && !partner && shots[0] && shots[1] && !shots[FOE] &&
+           !(shotAddr[0]|shotAddr[1]|shotAddr[MATE]|shotAddr[FOE]) &&
+           (byte)shots[0]<=140 && (byte)shots[1]<=140)bullet_put();
+#endif
     }else if(oldW[3])clear_slot(3);
     audio();
     if(partner && (scrolled||dirtyActors||mateX!=63||!oldW[4]||oldPose[4]!=matePose||
        oldY[4]+oldH[4]!=mateY||oldX[4]+(oldW[4]>>1)!=camera+47)){
         if(scrolled)scratch+=0x2000;
-        if(scrolled&&!dirtyActors&&mateX==63&&oldW[4]&&oldPose[4]==matePose&&
+        if(scrolled&&!dirtyActors&&mateX==63&&oldW[4]&&oldW[4]==widths[matePose]&&oldH[4]==heights[matePose]&&
            oldY[4]+oldH[4]==mateY&&oldX[4]+(oldW[4]>>1)==camera+47-scrolled&&
            (!clouds||oldY[4]>=80)&&!blast&&!drop[1].x&&(!drop[0].x||drop[0].x>81||drop[0].x<45)&&
            ((!enemyHP&&!flash)||enemyX>76||enemyX<40)){
             slide(AT((byte)(16+oldX[4]),oldY[4]),scratch,WH(oldW[4],oldH[4]),pics[matePose]);
-            oldX[4]+=scrolled;
+            oldX[4]+=scrolled;oldPose[4]=matePose;
         }else actor(matePose,mateX,mateY,4);
         if(scrolled)scratch-=0x2000;
     }
@@ -343,14 +452,21 @@ static void draw(void)
        oldW[5] && oldPose[5]==heroPose && oldY[5]+oldH[5]==heroY &&
        oldX[5]+(oldW[5]>>1)==camera+64){
         /* Same displayed pixel and pose. */
-    }else if(scrolled && !dirtyActors && oldW[5] && oldPose[5]==heroPose &&
-       oldY[5]+oldH[5]==heroY && (!clouds || oldY[5]>=80) && !blast &&
+    }else if(scrolled && !dirtyActors && oldW[5] && oldW[5]==widths[heroPose] && oldH[5]==heights[heroPose] &&
+       oldY[5]+oldH[5]==heroY && (!clouds || oldY[5]>=72 || heroY<=48 || oldX[5]>=oldX[2]+32) && !blast &&
        !drop[1].x&&(!drop[0].x||drop[0].x>99||drop[0].x<61) && ((!enemyHP&&!flash)||enemyX>94||enemyX<56) &&
        (!partner||mateX<=63)){
         slide(AT((byte)(16+oldX[5]),oldY[5]),scratch,WH(oldW[5],oldH[5]),pics[heroPose]);
-        oldX[5]+=scrolled;
+        oldX[5]+=scrolled;oldPose[5]=heroPose;
         scrolled=0;
     }else actor(heroPose,heroX,heroY,5);
+    /* A stationary reward survives the old bounds of P1, his partner
+       and the last explosion. Repaint after their terrain commits.
+       Keep the saved foreground when P1 is still standing over it. */
+    if(drop[0].x && drop[0].rest==1)
+        actor(drops[drop[0].type],drop[0].x,drop[0].y+4,1);
+    if(drop[1].x && drop[1].rest==1)
+        actor(drops[drop[1].type],drop[1].x,drop[1].y+4,6);
     dirtyActors=0;
     bullet_restore();bullet_put();
     audio();
@@ -361,7 +477,7 @@ static void spawn(void)
     enemyX=117;enemyY=ground(enemyX);enemyKind=5;
     enemyHP=1;foeDelay=64;
     if(room==12){
-        gateHP=32;bossTimer=32;enemyX=102;enemyY=48;enemyKind=6;
+        gunWait=0;gateHP=32;bossTimer=32;enemyX=102;enemyY=48;enemyKind=6;
     }
     flash=patrol=0;
 }
@@ -372,16 +488,18 @@ static void scroll(void)
     if(partner && mateX>25 && mateX!=63)mateX--;
     scrolled++;
     if(cloudX>24)cloudX--;
-    if(enemyX>26)enemyX--;else enemyHP=0;
+    if(enemyX>26)enemyX--;else enemyHP=gunWait=0;
     if(!(camera&127)){room++;if(room==12)spawn();}
 }
 
 static void begin(void)
 {
     int x,y;
+    goal=hold=0;
+    wideScratch=mateDest=pickupDest=0;
     scrolled=room=kills=ticks=mateShots=0;lives=codeIndex==10?30:3;
     blank();reset_stage();
-    for(x=0;x<10;x++)oldW[x]=0;
+    for(x=0;x<ACTORS;x++)oldW[x]=0;
     for(x=16;x<144;x+=8)for(y=8;y<120;y+=8)
         rect_copy(AT(x,y),quadrant(x-16,y-8),0x0808);
     halfX=0;
@@ -437,7 +555,7 @@ static void swim(byte keys,byte col)
         }
         water=(water|4)&127;
     }
-    if(!lake[col]){
+    if(!lake[col>>1]){
         water=(water&~2)|0x88|(left<<1);
         waterTimer=12;heroPose=143+left;return;
     }
@@ -449,24 +567,17 @@ static void hero(byte keys,byte press)
 {
     byte dir=keys&3;
     byte group,col,probe;
-    byte taps=fireSerial-seenFire;
-    if(taps){
-        seenFire+=taps;
-        pending+=taps;if(pending>4)pending=4;
-    }
-    /* Straight running across a supported cell is the common case.
-       A broken bridge changes land[] before the following tick. */
-    if(keys==65 && heroX==80 && room<12 && !water && !inAir && !edgeFall &&
-       !(press&buttonA) && heroY!=104 && land[(camera+64)>>3]==heroY){
+    /* A forward somersault cannot probe the landing surface until
+       downward velocity reaches one pixel per NTSC tick. */
+    if(inAir && speed<256 && heroX==80 && dir==1 && room<12 &&
+       bodyY<232u*256 && !water){
         panNES=1;left=0;halfX^=1;
         if(!halfX)scroll();
-        heroPose=runPose[stroll];
-        if(++stroll==48)stroll=0;
-        return;
+        goto airborne;
     }
     /* $d56b tests the ledge at the pre-movement X coordinate. */
     col=(camera+heroX-16)>>3;
-    if(edgeFall && (bodyY>>8)>=192 && (bodyY>>8)<208 && lake[col])dir=0;
+    if(edgeFall && (bodyY>>8)>=192 && (bodyY>>8)<208 && lake[col>>1])dir=0;
     if((water&128)||(water&&(keys&buttonDown)))dir=0;
     if(dir==3)dir=0;
     panNES=dir==1&&heroX==80&&camera<WORLD-128;
@@ -489,7 +600,7 @@ static void hero(byte keys,byte press)
     if(!inAir&&!edgeFall){
         if(press&buttonA){
             if((keys&7)==buttonDown){
-                if(levels[col]>>(heroY>>3)){edgeFall=1;fallTo=heroY*2+8;}
+                if(LAYERS(col)>>(heroY>>3)){edgeFall=1;fallTo=heroY*2+8;}
             }else{
                 speed=-1040;inAir=1;roll=stroll=0;jumpLeft=left;
             }
@@ -497,7 +608,7 @@ static void hero(byte keys,byte press)
         if(!inAir&&!edgeFall){
             if((land[col]!=heroY||heroY==104) && !(surfaces(col)&floorBit[heroY>>3])){
                 edgeFall=1;fallTo=heroY*2+8;
-            }else if(heroY==104&&lake[col]){
+            }else if(heroY==104&&lake[col>>1]){
                 water=0x91|(left<<1);waterTimer=16;
                 bodyY+=4096;heroY=106;swim(keys,col);return;
             }
@@ -511,6 +622,7 @@ static void hero(byte keys,byte press)
             if(probe<=14 && (surfaces(col)&floorBit[probe]))land_on(probe*8);
         }
         if(inAir||edgeFall){
+airborne:
             speed+=35;
             if(speed<0 && bodyY<(unsigned)-speed){bodyY=0;speed=0;}
             else bodyY+=speed;
@@ -518,7 +630,7 @@ static void hero(byte keys,byte press)
             if(heroY<20)heroY=20;
             if(heroY>119)heroY=119;
             if(inAir){
-                heroPose=spinseq[roll/5]+(jumpLeft?26:0);
+                heroPose=spinseq[roll]+(jumpLeft?26:0);
                 if(++roll==20)roll=0;
             }else heroPose=left?31:5;
             return;
@@ -533,51 +645,64 @@ static void hero(byte keys,byte press)
         if(++stroll==48)stroll=0;
     }else{
         stroll=0;
-        heroPose=stand[(keys&buttonDown)?2:(keys&buttonUp)?1:0];
+        /* The idle cel holds the rifle up. Keep the level barrel
+           through short taps, queued shots and the recoil interval. */
+        heroPose=(keys&buttonDown)?stand[2]:(keys&buttonUp)?stand[1]:
+                 ((keys&buttonB)||pending||recoil)?stand[0]:4;
     }
     if(left)heroPose+=26;
 }
 
+/* The 2x2 shot starts immediately outside the cropped barrel. The
+   high byte moves vertically from the foot anchor. Signed dx works
+   across both facings because valid player centres never wrap. */
+#define TIP(dx,h) ((dx)-256*(h))
+static const int muzzle[]={
+    /* $0d..$17 facing right, then the same poses mirrored. */
+    TIP(7,12),TIP(7,11),TIP(6,12),TIP(5,19),TIP(5,18),TIP(4,19),
+    TIP(6,9),TIP(6,8),TIP(5,9),TIP(1,25),TIP(8,5),
+    TIP(-8,12),TIP(-8,11),TIP(-8,12),TIP(-7,19),TIP(-7,18),TIP(-6,19),
+    TIP(-7,9),TIP(-7,8),TIP(-7,9),TIP(-3,25),TIP(-10,5)
+};
+#undef TIP
+
 static void fire(byte keys)
 {
-    int i,x,y,vx,vy=0;
+    int i,vx,vy=0;
+    unsigned pos;
     byte dir=keys&3;
     if(heroPose==132||(water&128))return;
     if(recoil)recoil--;
     if(!pending && (!(keys&buttonB)||recoil))return;
-    for(i=0;i<MATE;i++)if(!shots[i])break;
-    if(i==MATE)return;
+    i=shots[0]!=0;
+    if(i && shots[1])return;
     if(pending)pending--;
-    /* Bank 6 bullet_initial_pos_00/01. Apply the signed muzzle
-       offsets to the original sprite anchor before halving. */
-    x=heroX;y=bodyY>>8;
+    pos=makew(heroY,heroX);
     vx=left?-3:3;
     if((keys&buttonUp)||((keys&buttonDown)&&(dir||inAir))){
         vy=(keys&buttonUp)?-2:2;
-        if(!dir){
-            vx=0;
-            if(!inAir)x+=left?-3:2;
-            y+=inAir?(vy<0?-16:16):-27;
-        }else{
-            vx=left?-2:2;
-            x+=inAir?(left?-8:7):(left?-7:6);
-            y+=inAir?(vy<0?-15:15):(vy<0?-16:6);
-        }
-    }else{
-        x+=left?-8:8;
-        if(!inAir)y+=(keys&buttonDown)?9:-5;
+        vx=!dir?0:left?-2:2;
     }
-    y>>=1;
-    if(x<16||x>142||y<8||y>118)return;
-    shots[i]=makew(y,x);velocity[i]=makew(vy,0)+vx;
+    if(!inAir && !edgeFall && !water){
+        byte idx=heroPose-(left?39:13);
+        if(idx>=11)idx=2;
+        pos+=muzzle[idx+(left?11:0)];
+    }else if(water){
+        pos+=vx?(vy?(left?-7:5):(left?-8:7)):(left?-4:2);
+        pos-=vy?(vx?2560:4096):768;
+    }else{
+        /* Bank 6 bullet_initial_pos_01 uses the jumping centre. */
+        int y=(bodyY>>8)+(vy?(vy<0?(vx?-15:-16):(vx?15:16)):0);
+        pos=makew(y>>1,heroX);
+        if(vx)pos+=left?-8:vy?7:8;
+    }
+    if((byte)pos<16||(byte)pos>142||(pos>>8)<8||(pos>>8)>118)return;
+    shots[i]=pos;velocity[i]=makew(vy,0)+vx;
     fired++;recoil=weapon==1?3:6;
     if(!fxReq)fxReq=weapon==1?FX_MACHINE:weapon==3?FX_SPREAD:FX_SHOT;
     if(rapid||weapon==5){velocity[i]+=(vx>0?1:vx<0?-1:0)+(vy>0?256:vy<0?-256:0);}
-    if(weapon==3&&vx){
-        int j;
-        for(j=1;j<=2&&i+j<MATE;j++)if(!shots[i+j]){
-            shots[i+j]=shots[i];velocity[i+j]=makew(vy+j*2-3,0)+vx;
-        }
+    if(weapon==3&&vx&&!i&&!shots[1]){
+        shots[1]=shots[0];velocity[1]=makew(vy+((fired&1)?1:-1),0)+vx;
     }
 }
 
@@ -590,7 +715,7 @@ static void assist(void)
 
     if(mateX<goal)mateX++;
     else if(mateX>goal)mateX--;
-    else moved=(pad&3)!=0;
+    else moved=scrolled || (pad&3);
     aim=(mateX==63 && room<12)?land[(camera+47)>>3]:ground(mateX);
     if(mateY<aim)mateY++;
     else if(mateY>aim)mateY--;
@@ -598,10 +723,14 @@ static void assist(void)
     aiStep+=2;if(aiStep==48)aiStep=0;
     matePose=52+(aiLeft?26:0)+(moved?runPose[aiStep]:15);
     if(aiTimer)aiTimer--;
-    if(enemyHP && !shots[MATE] && !aiTimer){
+    /* In the exhibition P2 covers infantry. P1 times the turret and
+       fortress shots so that the next wave has a free enemy slot. */
+    if(enemyHP && !shots[MATE] && !aiTimer &&
+       (!demo || ((enemyKind==5 || enemyKind==6) && room<12))){
         aim=(int)enemyY-mateY;
         if(aim>=-10 && aim<=3){
-            shots[MATE]=makew(mateY-12,mateX+(aiLeft?-8:6));velocity[MATE]=aiLeft?-3:3;
+            shots[MATE]=makew(mateY,mateX)+muzzle[matePose-(aiLeft?80:65)];
+            velocity[MATE]=aiLeft?-3:3;
             aiTimer=32;mateShots++;
         }
     }
@@ -639,27 +768,68 @@ static void fight(byte delta)
         }
         if(heroX+5>=enemyX && heroX<=enemyX+5 && heroY+8>=enemyY && heroY<=enemyY+8)hurt();
     }
-    count=advance(delta,room==12?80:boxFrame==2?boxWorld[opened]+9-camera:0,drop[0].x,drop[1].x);
+    if(!(shots[0]|shots[1]|shots[2]|shots[3]))return;
+    count=advance(delta,room==12?80:boxFrame==2?boxWorld[opened]+9-camera:0,drop[0].fly?drop[0].x:0,drop[1].fly?drop[1].x:0);
     for(n=0;n<count;n++){
         i=candidates[n];
         x=(byte)shots[i];y=shots[i]>>8;
         if(i==FOE){
-            if(y+heights[heroPose]>=heroY && y<=heroY){hurt();shots[i]=0;}
+            if(y+heights[heroPose]>=heroY+(heroPose==14||heroPose==40) && y<=heroY){hurt();shots[i]=0;}
         }else if((room==12||drop[0].x||drop[1].x||boxFrame==2)&&hit_object(x,y)){
             shots[i]=0;
         }else if(enemyHP && x+4>=enemyX && x<=enemyX+4 &&
                  y+15>=enemyY && y<=enemyY){
             shots[i]=0;
-            if(!--enemyHP){kills++;points+=10;flash=12;fxReq=FX_KILL;}
+            if(!--enemyHP){kill_enemy();points+=10;fxReq=FX_KILL;}
         }
     }
 }
+
+/* Each pair is a duration in two-tick units and a controller mask.
+   Right/left/down/up are bits 0..3, fire is bit 6 and jump is bit 7.
+   A held jump requests the next jump on landing. The controller feeds
+   normal hero, fire and fight, even during a double update. */
+static const byte routine[][2]={
+    /* Opening patrol, M box, turn back for rapid fire. */
+    {75,65},{12,0},{6,69},{24,0},{24,65},{32,69},
+    {26,65},{27,66},{28,65},{28,193},{34,65},{22,69},
+    {103,65},
+    /* Two bridges. Strafe the low gun, then vault its return shot. */
+    {28,193},{3,65},{28,193},{85,65},{28,193},
+    {3,65},{28,197},{20,69},{2,2},{2,69},{2,2},
+    {2,69},{2,2},{2,69},{2,2},{2,69},{2,2},
+    {2,69},{2,2},{2,69},{15,192},{35,65},
+    /* Intercept spread, drop through the ledge with flame. */
+    {13,66},
+    {70,65},{26,193},{32,65},{30,69},{24,65},{10,0},
+    {1,132},{10,65},{56,64},{88,65},{1,193},{36,65},
+    {8,193},{46,65},{20,64},
+    /* Leap the gap and fire straight up under the high emplacement. */
+    {25,193},{21,65},{23,201},
+    {5,65},{16,0},{6,73},{22,201},{25,72},{6,69},
+    /* Take spread, turn to intercept both crossing capsules. */
+    {33,65},{28,193},{8,65},{20,193},{37,65},{5,66},
+    {7,0},{4,72},{55,64},{6,65},{28,193},{7,64},
+    /* Climb out with chained jumps. Dodge the shot at the last instant. */
+    {3,65},{26,193},{14,65},{24,193},{42,65},{1,194},
+    {13,65},{32,64},{16,65},
+    /* Jump above the gun and fire down through the platform. */
+    {28,193},{14,65},{15,69},
+    {1,0},{22,197},{22,69},{1,128},{30,68},{38,65},
+    {1,197},{27,68},{1,132},{14,1},{34,64},
+    /* Clear the ledge, strafe both wall cannons, then hold on the core. */
+    {60,73},
+    {32,2},{32,73},{26,2},{26,73},{26,2},{26,73},
+    {26,2},{26,73},{26,2},{26,73},{27,2},{30,4},
+    {35,73},{18,2},{3,4},{18,73},{28,2},{36,73},
+    {12,2},{192,73},
+};
 
 static void step(byte keys,byte press)
 {
     if(!finish&&(press&buttonStart)){
         rect_fill(0x0800,0,0x08a0);centre(1,GOLD,"PAUSE");
-        muted=1;show(PAUSE);return;
+        muted=1;fxReq=FX_PAUSE;show(PAUSE);return;
     }
     if(dying){
         int time=(byte)(gameFrame-deathFrame);
@@ -719,18 +889,52 @@ static void step(byte keys,byte press)
        aligned columns so the strip never straddles a tile boundary. */
     if((byte)(frame-simulated)>8)simulated=frame-8;
     do{
-        byte before=scrolled;
+        byte before=scrolled,volley=fired;
         press&=~buttonA;
-        if(seenJump!=jumpSerial){seenJump=jumpSerial;press|=buttonA;}
-        hero(keys,press);events();logicFrame++;
-        if(!dying){hero(keys,0);events();logicFrame++;}
+        if(demo){
+            if(!hold){
+                if(goal<sizeof(routine)/sizeof(routine[0]))goal++;
+                hold=routine[goal-1][0];
+            }
+            keys=routine[goal-1][1];
+            hold--;
+            press=keys&buttonA;
+        }else{
+            /* Latch a tap and its aim together, before both half-steps.
+               The IRQ may have sampled a new direction since main(). */
+            byte taps=fireSerial-seenFire;
+            if(taps){
+                seenFire+=taps;
+                keys=pad;
+                pending+=taps;if(pending>4)pending=4;
+            }
+            if(seenJump!=jumpSerial){seenJump=jumpSerial;press|=buttonA;}
+        }
+        /* The two half-steps probe the same floor until camera++.
+           A live bridge can remove it in events() between the probes. */
+        if(keys==65 && !press && heroX==80 && !halfX && room<12 && !water &&
+           !inAir && !edgeFall && !dying &&
+           heroY!=104 && (room<2 || bridge>=2 || (!phase&&!section&&!delay)) &&
+           land[(camera+64)>>3]==heroY){
+            panNES=1;left=0;halfX=1;
+            heroPose=runPose[stroll];
+            if(++stroll==48)stroll=0;
+            events();logicFrame++;
+            halfX=0;scroll();
+            heroPose=runPose[stroll];
+            if(++stroll==48)stroll=0;
+            events();logicFrame++;
+        }else{
+            hero(keys,press);events();logicFrame++;
+            if(!dying){hero(keys,0);events();logicFrame++;}
+        }
         simulated+=2;
         if(room==12)fortress();
-        if(partner)assist();
         fight(scrolled-before);
+        if(partner)assist();
         if(!dying&&!finish)fire(keys);
         press=0;
-        if(dying||finish||room==12||before||scrolled!=1||!(camera&1))break;
+        if(dying||finish||(volley!=fired&&!inAir)||room==12||before||scrolled!=1||!(camera&1))break;
         if((byte)(frame-simulated)<2)break;
     }while(1);
     if(scrolled==2)clip_shots(camera+14,2);
@@ -752,7 +956,7 @@ int main(void)
     }
     channel1.wavX=2;channel2.wavX=3;channel3.wavX=1;channel4.wavX=0;
     audio_start();
-    title();
+    title(0);
     for(;;){
         if(state==FIELD&&!dying&&!finish){while((byte)(gameFrame-simulated)<2){}}
         else while(frame==gameFrame){}
@@ -761,21 +965,42 @@ int main(void)
         press=keys&~previous;
         previous=keys;
         clock0++;
+        if(demo && (demoA!=jumpSerial || (press&buttonA))){
+            title(1);continue;
+        }
         if(state==TITLE){
+            if(keys)idle=0;
+            else idle+=(byte)(frame-idleLast);
+            idleLast=frame;
             read_code(press);
-            if(introDelay)introDelay--;
-            if(confirmed){
-                if(confirmed>1)confirmed--;
-                if(!introDelay && confirmed==1)card();
+            if(okSerial!=titleOK){
+                titleOK=okSerial;
+                if(menu==2)options();
+                else{
+                    demo=demoEnabled;demoA=jumpSerial;
+                    card();
+                }
+            }else if(idle>=IDLE_FRAMES){
+                /* Attract play goes straight to the field. Only a manual
+                   start holds the stage card for the player. */
+                demo=1;demoA=jumpSerial;partner=codeIndex=0;
+                begin();
             }else if(press&(buttonUp|buttonDown|buttonSelect)){
-                partner^=1;
+                if(press&buttonUp)menu=menu?menu-1:2;
+                else menu=menu==2?0:menu+1;
+                partner=menu==1;
                 select_line();
-            }else if(press&OK)confirmed=66;
-        }else if(state==CARD){
-            if(clock0>=193)begin();
-        }else if(state==FIELD)step(keys,press);
+            }
+        }else if(state==OPTIONS)adjust(press);
+        else if(state==CARD){
+            if(clock0>=193||(press&OK))begin();
+        }else if(state==FIELD){
+            if(demo)step(buttonRight,0);
+            else step(keys,press);
+        }
         else if(state==PAUSE){
             if(press&buttonStart){seenFire=fireSerial;seenJump=jumpSerial;muted=0;hud();show(FIELD);simulated=frame;}
-        }else if(press&OK)title();
+        }else if(demo){if(clock0>=180)title(1);}
+        else if(press&OK)title(1);
     }
 }

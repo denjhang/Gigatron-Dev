@@ -11,16 +11,26 @@ function render(events){
     const apu=new ctx.Nes.Nes_Apu(),buf=new ctx.Nes.Blip_Buffer();
     buf.clock_rate(1789773);
     buf.sample_rate(31250);
-    apu.osc_output(3,buf);
-    apu.write_register(0,0x4015,8);
+    const pulse=process.argv.includes('--pulse');
+    apu.osc_output(pulse?0:3,buf);
+    apu.write_register(0,0x4015,pulse?1:8);
     const records=[];
     for(const writes of events){
         for(const [port,value] of writes)apu.write_register(0,port,value);
         const clocks=29781;
-        apu.end_frame(clocks);buf.end_frame(clocks);
+        const timers=[];
+        if(pulse){
+            const osc=apu._square1,clock=osc.clock_sweep;
+            osc.clock_sweep=function(adj){timers.push([this.period(),this.volume()]);clock.call(this,adj);};
+            apu.end_frame(clocks);
+            osc.clock_sweep=clock;
+            // One GT pitch per video tick, sampled before the last sweep clock.
+            records.push([osc.regs[0],osc.regs[1],...timers.at(-1)]);
+        }else apu.end_frame(clocks);
+        buf.end_frame(clocks);
         const pcm=new Float32Array(buf.samples_avail());
         buf.read_samples(pcm,pcm.length);
-        records.push(Buffer.from(pcm.buffer).toString('base64'));
+        if(!pulse)records.push(Buffer.from(pcm.buffer).toString('base64'));
     }
     return records;
 }

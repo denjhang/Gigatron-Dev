@@ -56,7 +56,7 @@ let simFrames=0,onUpdate=null,onDraw=null;
 function tick(n,key=0) {
     cpu.inReg=key^255;
     simFrames+=n;
-    if(profiling)for(let i=0;i<n*104200;i++){
+    if(profiling && !onUpdate)for(let i=0;i<n*104200;i++){
         cpu.tick();
         if(!(i&31)){
             const name=names[(r[23]<<8)|r[22]];
@@ -67,6 +67,10 @@ function tick(n,key=0) {
         let prev=r[logic],draw=r[addr.ticks];
         for(let i=0;i<n*104200;i++){
             cpu.tick();
+            if(profiling && !(i&31)){
+                const name=names[(r[23]<<8)|r[22]];
+                cycles[name]=(cycles[name]||0)+32;
+            }
             if(r[logic]!==prev){prev=r[logic];onUpdate();}
             if(onDraw&&r[addr.ticks]!==draw){draw=r[addr.ticks];onDraw();}
         }
@@ -109,6 +113,73 @@ function capture(name) {
         chunk('IHDR',Buffer.concat([word(640),word(480),Buffer.from([8,2,0,0,0])])),
         chunk('IDAT',deflateSync(Buffer.concat(rows))),chunk('IEND',Buffer.alloc(0))]));
 }
+if(process.argv.includes('--boot')){
+    // Sample the stock ROM's physical VGA stream from the GT1 entry.
+    // The first 160 columns of every scanline must start on a blank page.
+    for(let y=0;y<120;y++){
+        const offset=256*r[256+2*y];
+        assert.equal(r[257+2*y],0);
+        assert(!r.slice(offset,offset+160).some(Boolean));
+    }
+    const scans=[];
+    let cur,rolling=false;
+    for(let i=0;i<104200*450;i++){
+        cpu.tick();
+        const val=cpu.out,fall=last&~val,c=val&63;
+        if(fall&128){
+            if(v('state')===1&&!v('busy'))break;
+            cur={pixels:new Uint8Array(160*480),shift:0};
+            scans.push(cur);line=-1;
+        }
+        if(fall&64){line++;col=0;}
+        if(cur&&line===34)cur.shift=r[257];
+        if(cur&&line>=35&&line<515&&col>=36&&col<196)
+            cur.pixels[(line-35)*160+col-36]=c;
+        col++;last=val;
+    }
+    assert.equal(v('state'),1);
+    let first=-1,checked=0;
+    for(const [n,{shift,pixels}] of scans.entries()){
+        if(shift)rolling=true;
+        for(let i=0;i<pixels.length;i++){
+            const x=(i%160+shift)&255,y=Math.floor(i/640);
+            if(pixels[i]&&first<0)first=n;
+            if(!rolling||shift>=112&&shift<144&&x>=112){
+                assert.equal(pixels[i],0);
+            }else if(pixels[i]||!(Math.floor(i/160)&3)){
+                if(!pixels[i]&&x>=34&&x<42&&y>=72&&y<77)continue;
+                const expected=r[(8+y)*256+x];
+                if(pixels[i]!==expected)assert.fail(JSON.stringify({n,shift,x,y,actual:pixels[i],expected}));
+            }
+            checked++;
+        }
+    }
+    assert(first>0&&first<scans.length-100);
+    console.log('Black frames',first,'boot scans',scans.length,'pixels checked',checked);
+    // Start manually just before attract mode takes over.
+    tick(290);tick(3,16);wait(()=>v('state')===3&&!v('busy'),30);
+    tick(6);tick(3,128);wait(()=>v('state')===4&&!v('busy'),110);
+    assert.equal(v('lives'),3);
+    tick(100);scene(5,16);tick(3);
+    const music=ptr('tracks'),frozen=r.slice(music,music+64);
+    assert(r[0x1fa]<127);
+    tick(40);
+    assert.deepEqual([r[0x1fa],r[0x2fa],r[0x3fa],r[0x4fa]],[127,127,127,127]);
+    assert.deepEqual(r.slice(music,music+64),frozen);
+    scene(4,16);tick(12);
+    assert.notDeepEqual(r.slice(music,music+64),frozen);
+    process.exit(0);
+}
+if(process.argv.includes('--quick-back')){
+    scene(1);tick(4,8);tick(5);scene(2,128);tick(8);
+    // A on BACK, then a short Start tap entirely inside the title redraw.
+    tick(4,8);tick(6);tick(5,128);tick(4);tick(3,16);
+    wait(()=>v('state')===3&&!v('busy'),95);
+    tick(5);scene(4);
+    assert.equal(v('partner'),0);
+    assert.equal(r[ptr('demo')],0);
+    process.exit(0);
+}
 if(process.argv.includes('--over')){
     scene(1);scene(3,16);scene(4);
     let lives=v('lives');
@@ -137,7 +208,8 @@ if(process.argv.includes('--code')){
     process.exit(0);
 }
 if(process.argv.includes('--ntsc')){
-    scene(1);scene(3,16);tick(5);scene(4);
+    // Latch Right before the first field NMI, independently of the card render time.
+    scene(1);scene(3,16);tick(5);scene(4,1);
     const slots=Object.fromEntries(map.fragments.map(f=>[f.name,f.start]));
     const a=n=>r[slots[n]],w=p=>r[p]+256*r[p+1];
     const rows=[];
@@ -155,13 +227,49 @@ if(process.argv.includes('--ntsc')){
     process.exit(0);
 }
 
+// Audio diagnostics can run longer than the title timeout. Use the
+// game's sound-test screen to keep the mixer running without attract play.
+function audioLab(){
+    // Keep stdout reserved for the JSON consumed by the comparison tools.
+    wait(()=>v('state')===1&&!v('busy'),520);
+    tick(4,8);tick(5);
+    wait(()=>v('state')===2&&!v('busy'),100,128);
+    tick(8);
+    assert.equal(v('state'),2);
+}
 // Diagnostic capture. Let the game decode and mix every effect. Only
 // silence the other DACs, then sample the real ROM's OUTX at HSYNC.
+if(process.argv.includes('--shot-test')){
+    audioLab();
+    const next=ptr('mix_osc'),req=ptr('fxReq'),fx=ptr('fxTracks')+10;
+    const output={},wave=ptr('toneCache')+8;
+    for(const [id,code,count] of [[1,10,53],[2,25,49],[3,82,76],[4,84,32],
+            [7,3,6],[8,31,65],[9,12,50],[10,18,41]]){
+        const rows=[];
+        r[ptr('songReq')]=5;
+        r[req]=id;
+        let active=false;
+        for(let i=0;i<104200*(count+6)&&rows.length<count;i++){
+            cpu.tick();
+            const pc=r[22]+256*r[23];
+            if(pc===next&&!r[req])active=true;
+            if(active&&names[pc]==='play_tick'){
+                rows.push([r[fx+1]&207,r[0x1fa],r[0x1fc]+128*r[0x1fd],r[wave]]);
+                active=false;
+            }
+        }
+        assert.equal(rows.length,count);
+        output[code]=rows;
+    }
+    console.log(JSON.stringify(output));
+    process.exit(0);
+}
+
 if(process.argv.includes('--noise-test')){
-    scene(1);tick(340);
+    audioLab();
     const next=ptr('mix_osc'),req=ptr('fxReq'),fx=ptr('fxTracks')+26;
     const result={table:Array.from({length:64},(_,i)=>r[0x700+4*i]),effects:{}};
-    for(const [id,code,count] of [[6,0x25,140],[5,0x24,55],[1,10,34],[9,12,32],[3,0x52,67],[10,0x12,39]]){
+    for(const [id,code,count] of [[6,0x25,140],[5,0x24,55],[1,10,34],[9,12,32],[3,0x52,67],[10,0x12,39],[7,3,5]]){
         const pcm=[],rows=[];
         let active=false,prev=0;
         r[req]=id;
@@ -183,9 +291,135 @@ if(process.argv.includes('--noise-test')){
     console.log(JSON.stringify(result));
     process.exit(0);
 }
+if(process.argv.includes('--options')||process.argv.includes('--demo')||process.argv.includes('--idle')){
+    const read=n=>r[ptr(n)],word=n=>read(n)+256*r[ptr(n)+1];
+    function tap(key){tick(4,key);tick(5);}
+    scene(1);capture('title');
+    if(process.argv.includes('--idle')){
+        // Cold boot through actual field play, no input or RAM injection.
+        const start=simFrames;
+        tick(296);
+        assert.equal(v('state'),1);
+        assert.equal(read('demo'),0);
+        wait(()=>read('demo')===1,10);
+        const elapsed=simFrames-start;
+        assert(elapsed>=299 && elapsed<=302);
+        assert.equal(word('idle'),300);
+        assert.equal(read('demoEnabled'),0);
+        scene(4);
+        assert.equal(v('partner'),0);
+        console.log('idle trigger',elapsed,'field',simFrames-start);
+        wait(()=>word('camera')>0 && read('fired')>0 && v('heroX')===80,400);
+        console.log('AI running and shooting',word('camera'),read('fired'));
+        capture('attract');
+        if(!process.argv.includes('--demo')){
+            scene(1,128);tick(5);assert.equal(read('demo'),0);
+            tick(240);tap(2);tick(280);
+            assert.equal(v('state'),1);assert.equal(read('demo'),0);
+            assert(word('idle')>=280 && word('idle')<300);
+            wait(()=>read('demo')===1,24);
+            scene(4);scene(1,128);tick(5);
+            scene(3,16);assert.equal(read('demo'),0);
+            process.exit(0);
+        }
+    }else{
+        tap(4);tap(4);scene(2,128);tick(5);capture('options');
+        assert.equal(read('demoEnabled'),0);
+        if(process.argv.includes('--options')){
+            // A large clear-and-redraw would briefly erase these fixed labels.
+            const ink=[];
+            for(const row of [32,48,64,80])for(let x=34;x<72;x++){
+                const p=256*(8+row)+x;
+                if(r[p])ink.push(p);
+            }
+            assert(ink.length>20);
+            for(const key of [1,2,4,8]){
+                for(let f=0;f<8;f++){
+                    cpu.inReg=f<4?255^key:255;
+                    for(let i=0;i<104200;i++){
+                        cpu.tick();
+                        if(!(i&255))for(const p of ink)assert.equal(r[p],63);
+                    }
+                }
+            }
+        }
+        tap(128);assert(word('fxTracks'));assert.equal(word('tracks'),0);
+        tap(2);assert.equal(read('soundChoice'),9);
+        tap(4);tap(1);tap(128);
+        assert(word('tracks'));assert.equal(word('fxTracks'),0);
+        tap(4);tap(128);assert.equal(read('demoEnabled'),1);capture('options-on');
+        scene(1,64);tick(5);
+        if(process.argv.includes('--mate'))tap(4);
+        scene(3,16);tick(5);scene(4);
+        assert.equal(read('demo'),1);
+        if(!process.argv.includes('--demo')){
+            tick(150,18);
+            assert.equal(v('state'),4);assert(v('heroX')>40);
+            // Mode 1 has only one vCPU scanline. P1 is still approaching
+            // the scroll threshold after 150 VGA frames in that mode.
+            if(mode===1)wait(()=>word('camera')>0,160);
+            assert(word('camera')>0);
+            scene(1,128);tick(8);assert.equal(read('demo'),0);
+            assert.equal(read('demoEnabled'),1);
+            process.exit(0);
+        }
+    }
+    const seen=new Set(),loot=[],cleared=[];
+    let lives=v("lives"),previousKills=0;
+    let photo='',delay=0;
+    const highlights=new Map([[10,'air-catch'],[34,'vault'],[68,'double'],[89,'plunge'],[110,'wall']]);
+    // Before the fort, kills and pickups are the only scoring events.
+    // A kill increments kills before adding points, so sample increases only.
+    // Sample every scan, including the ones used for turret screenshots.
+    for(let i=0;i<24000&&v('state')===4;i++){
+        tick(1);
+        if(v('room')<12 && word('points')>10*(v('kills')+loot.length)){
+            loot.push(read('rapid')?'R':' MFSL'[read('weapon')]);
+            console.log('pickup',loot.length,loot.at(-1),word('camera'));
+        }
+        if(v('kills')!==previousKills){
+            previousKills=v('kills');
+            const kind=read('enemyKind');
+            cleared.push([4,7].includes(kind)?read('gunSite'):kind);
+        }
+        if(v('lives')!==lives){
+            lives=v('lives');
+            console.log('hit',word('camera')+v('heroX')-16,v('heroY'),read('enemyX'),read('enemyY'),read('goal'));
+        }
+        if(delay && !--delay)capture(photo);
+        const cue=read('goal');
+        if(highlights.has(cue)){
+            photo='demo-'+highlights.get(cue);delay=12;
+            highlights.delete(cue);
+        }
+        if(![4,7].includes(read('enemyKind'))||!v('enemyHP'))continue;
+        const site=read('gunSite'),cel=read('gunCel');
+        if(!seen.has(site)&&cel===4){
+            seen.add(site);console.log('turret',site,word('camera'),v('lives'));
+            photo='turret-'+site;delay=4;
+        }
+    }
+    console.log('demo end',status(),word('camera'),read('goal'),seen.size);
+    assert.equal(v('state'),7);
+    console.log('showcase',loot.join(''),cleared.join(','),'points',word('points'),'cannons',word('cannon'));
+    assert.equal(seen.size,8);
+    assert.equal(v('lives'),3);
+    assert.equal(loot.join(''),'MRSFSLR');
+    assert.equal(read('opened'),3);
+    assert.equal(read('wave'),22);
+    assert.deepEqual(cleared,[5,5,5,6,5,6,21,6,6,6,22,23,24,25,6,26,27,28,6,6]);
+    assert.equal(v('kills'),20);
+    assert.equal(word('cannon'),0);
+    assert.equal(read('gateHP'),0);
+    assert.equal(word('points'),970);
+    if(v('partner'))assert(v('mateShots')>0);
+    scene(1);
+    process.exit(0);
+}
+
 // Test-only entry into the same music command queue used by the game.
 if(process.argv.includes('--score-test')){
-    wait(()=>v('state')===1&&!v('busy'),520);
+    audioLab();
     const next=ptr('mix_osc'),head=ptr('tracks');
     const trace={},levels=new Set();
     const wave=n=>Array.from({length:64},(_,i)=>r[0x700+4*i+n]);
@@ -306,6 +540,99 @@ if(process.argv.includes('--listen')){
     writeFileSync(join(base,'contra-'+stem+'.wav'),out);
     process.exit(0);
 }
+if(process.argv.includes('--turrets')){
+    // Use a normal AI route and inject only the last collision at each
+    // emplacement. Verify both the CPU map and the bank used by stream.
+    scene(1);r[ptr('demoEnabled')]=1;scene(3,16);scene(4);
+    const word=p=>r[p]+256*r[p+1],read=n=>r[ptr(n)];
+    for(let site=21;site<=28;site++){
+        wait(()=>read('gunSite')===site&&read('gunCel')===4&&v('enemyHP')>0,3600);
+        const code=read('enemyKind')===7&&read('gunAttr')?23:22;
+        const n=word(ptr('sites')+2*site),target=r[ptr('changes')+code];
+        const savedCPU={...cpu},savedRam=r.slice();
+        r[addr.enemyHP]=1;
+        const p=ptr('shots');
+        r[p]=read('enemyX');r[p+1]=read('enemyY')-8;
+        r[ptr('velocity')]=r[ptr('velocity')+1]=0;
+        wait(()=>!v('enemyHP')&&r[ptr('rooms')+n]===target&&r[0x14200+n]===target,80);
+        assert.equal(read('gunWait'),0);
+        console.log('Destroyed',site,'backing',code);
+        // Resume the exact unmodified AI path for the next site.
+        Object.assign(cpu,savedCPU);
+        r.set(savedRam);
+    }
+    process.exit(0);
+}
+if(process.argv.includes('--underlay')){
+    scene(1);
+    const solo=process.argv.includes('--solo');
+    if(!solo){tick(10,4);tick(10);}
+    scene(3,16);tick(5);scene(4);
+    const word=p=>r[p]+256*r[p+1],camera=ptr('camera');
+    const tiles=ptr('rooms'),shape=ptr('shapes'),under=ptr('under');
+    const px=ptr('oldX'),py=ptr('oldY'),width=ptr('oldW'),height=ptr('oldH');
+    const offsets=[new Set(),new Set()];
+    let pixels=0,checks=0,rolls=0;
+    let prev=0;
+    onUpdate=()=>{};
+    onDraw=()=>{
+        const cam=word(camera);
+        if(cam<4||cam>126)return;
+        for(let k=solo?5:4;k<=5;k++){
+            const sx=word(px+2*k),sy=r[py+k]-8,d=word(under+2*k);
+            const w=r[width+k],h=r[height+k];
+            assert(d%256>=208 && d%256<=224 && d%256+w<=240);
+            offsets[k-4].add(d%256);
+            if(k===5){
+                if(prev-d>10)rolls++;
+                prev=d;
+            }
+            for(let j=0;j<h;j++)for(let i=0;i<w;i++){
+                const x=sx+i,y=sy+j,id=r[tiles+(x>>4)*7+(y>>4)];
+                const q=shape+id*8+((y&8)>>1)+((x&8)>>2);
+                const expected=r[32768+word(q)+(x&7)+256*(y&7)];
+                const actual=r[32768+d+256*j+i];
+                assert.equal(actual,expected,JSON.stringify({cam,k,x,y,d,id,actual,expected}));
+                pixels++;
+            }
+            checks++;
+        }
+    };
+    wait(()=>word(camera)>=128,1600,65);
+    assert(rolls>3 && offsets[1].size>=8);
+    if(!solo)assert(offsets[0].size>=8);
+    console.log('Verified',checks,'underlays',pixels,'pixels',rolls,'P1 window resets');
+    process.exit(0);
+}
+if(process.argv.includes('--masks')){
+    // Replay the same real call site for all specialized blitters.
+    // Compare the entire scratch patch, including untouched holes.
+    scene(1);scene(3,16);tick(5);scene(4);
+    const word=p=>r[p]+256*r[p+1],paint=ptr('paint'),pics=ptr('pics');
+    let budget=104200*40;
+    while(--budget && !(word(22)===paint && names[word(26)]==='actor'))cpu.tick();
+    assert(budget);
+    const save={...cpu},ram=r.slice(),dst=0x10e0;
+    let count=0;
+    for(let id=0;id<146;id++){
+        const address=word(pics+2*id);
+        if(!map.fragments.some(f=>f.name==='mask'+address))continue;
+        Object.assign(cpu,save);r.set(ram);
+        r[160]=dst&255;r[161]=dst>>8;r[162]=address&255;r[163]=address>>8;
+        const patch=new Uint8Array(1024);
+        for(let i=0;i<1024;i++)patch[i]=r[dst+(i>>5)*256+(i&31)]=64+(i&63);
+        for(let p=32768+address;r[p+2];p+=3+r[p+2])
+            patch.set(r.subarray(p+3,p+3+r[p+2]),r[p]+32*r[p+1]);
+        let left=104200;
+        while(--left && names[word(22)]!=='actor')cpu.tick();
+        assert(left,'blitter did not return '+id);
+        for(let i=0;i<1024;i++)assert.equal(r[dst+(i>>5)*256+(i&31)],patch[i],'pose '+id+' pixel '+i);
+        count++;
+    }
+    assert.equal(count,11);
+    console.log('Verified',count,'compiled masks against art bank');
+    process.exit(0);
+}
 if(process.argv.includes('--patches')){
     // Compare every rebuilt patch against the unmodified atlas, before
     // paint() adds the sprite. GLCC passes the five words in R8..R12.
@@ -313,26 +640,31 @@ if(process.argv.includes('--patches')){
     wait(()=>v('room')===2&&r[273]===44,5500,65);
     const tiles=ptr('rooms'),shape=ptr('shapes'),start=ptr('rebuild');
     const word=p=>r[p]+256*r[p+1];
-    let job=null,hits=0,pixels=0;
+    const bridgeStart=ptr('bridge_base');
+    let job=null,hits=0,pixels=0,bridges=0;
     cpu.inReg=190;
     for(let i=0;i<104200*510;i++){
         cpu.tick();
         const pc=word(22);
         if(!job&&pc===start)job=[word(160),word(162),word(164),word(166),word(168)];
-        if(job&&names[pc]==='actor'){
+        if(!job&&pc===bridgeStart&&names[word(26)]==='draw_clouds')job=[word(160),40,32,24,word(162),true];
+        if(job&&names[pc]===(job[5]?'draw_clouds':'actor')){
+            if(job[5])bridges++;
             const [sx,sy,w,h,d]=job;
             assert(w>0&&h>0&&w<=32&&h<=32);
             for(let j=0;j<h;j++)for(let k=0;k<w;k++){
                 const x=sx+k,y=sy+j,id=r[tiles+(x>>4)*7+(y>>4)];
                 const q=shape+id*8+((y&8)>>1)+((x&8)>>2);
-                assert.equal(r[d+j*256+k],r[32768+word(q)+(x&7)+256*(y&7)]);
+                const expected=r[32768+word(q)+(x&7)+256*(y&7)];
+                if(r[d+j*256+k]!==expected)
+                    assert.fail(JSON.stringify({job,j,k,id,q,expected,actual:r[d+j*256+k],hits}));
                 pixels++;
             }
             hits++;job=null;
         }
     }
-    console.log('Rebuilt',hits,'patches',pixels,'pixels');
-    assert(hits>20);process.exit(0);
+    console.log('Rebuilt',hits,'patches',pixels,'pixels',bridges,'bridge backgrounds');
+    assert(bridges>0);assert(hits>20);process.exit(0);
 }
 if(process.argv.includes('--raster')||process.argv.includes('--river')){
     // Sample OUT during scanout. Reading VRAM only after a logical update
@@ -343,7 +675,7 @@ if(process.argv.includes('--raster')||process.argv.includes('--river')){
     scene(3,16);tick(5);scene(4);
     let cam=river?44:8;
     wait(()=>v('room')===(river?2:0)&&r[273]===cam,7600,65);
-    const tiles=ptr('rooms'),shape=ptr('shapes'),foe=ptr('shotAddr')+10;
+    const tiles=ptr('rooms'),shape=ptr('shapes'),foe=ptr('shotAddr')+6;
     function pixel(x,y){
         const ty=y-8,id=r[tiles+(x>>4)*7+(ty>>4)];
         const q=shape+id*8+((ty&8)>>1)+((x&8)>>2);
@@ -404,6 +736,52 @@ if(process.argv.includes('--raster')||process.argv.includes('--river')){
     assert.equal(bad,0);assert.equal(empty,0);
     process.exit(0);
 }
+if(process.argv.includes('--capsule')){
+    // Match the real seven-row ROM mask on VGA, not the logical X.
+    // Stop before it reaches P1 and the silhouettes can overlap.
+    scene(1);scene(3,16);tick(5);scene(4);
+    const w=i=>r[i]+256*r[i+1],camera=ptr('camera'),item=ptr('drop'),cam=()=>w(camera);
+    wait(()=>cam()>=108,1200,65);
+    const cells=[];
+    for(let p=32768+w(ptr('pics')+109*2);r[p+2]&&cells.length<128;p+=3+r[p+2])
+        for(let i=0;i<r[p+2];i++)cells.push([r[p]+i,r[p+1],r[p+3+i]]);
+    assert.equal(cells.length,56);
+    let scans=0,prevX=-1,back=0,missing=0,bad=0,passes=0;
+    const sample=new Uint8Array(160*120);
+    cpu.inReg=254;
+    for(let i=0;i<104200*940;i++){
+        cpu.tick();
+        const val=cpu.out,fall=last&~val;
+        if(fall&128){
+            if(scans&&r[item+11]&&r[item+8]>=29&&r[item+8]<=56){
+                let best=0,x0;
+                for(let x=r[item+8]-10;x<=r[item+8]+10;x++)for(let y=r[item+9]-10;y<=r[item+9]+10;y++){
+                    let good=0;
+                    const p=160*(y-3)+x-6;
+                    for(const [dx,dy,color] of cells)if(sample[p+dy*160+dx]===color)good++;
+                    if(good>best){best=good;x0=x;}
+                }
+                if(best<cells.length*0.8){if(bad++<4)console.log('partial',scans,r[item+8],best);}
+                if(best<cells.length/2)missing++;
+                if(x0<prevX)back++;
+                prevX=x0;passes++;
+            }
+            if(cam()>=204)break;
+            scans++;line=-1;
+        }
+        if(fall&64){line++;col=0;}
+        if(line>=35&&line<515&&((line-35)&3)===0&&col>=36&&col<196)
+            sample[((line-35)>>2)*160+col-36]=val&63;
+        col++;last=val;
+    }
+    console.log('capsule',scans,passes,back,missing,bad,cam());
+    assert(passes>50);
+    assert.equal(missing,0);
+    assert.equal(back,0);
+    assert.equal(bad,0);
+    process.exit(0);
+}
+
 if(process.argv.includes('--motion')){
     scene(1);scene(3,16);tick(5);scene(4);
     wait(()=>r[273]===8,2400,65);
@@ -443,6 +821,82 @@ if(process.argv.includes('--motion')){
     assert(steps>6);assert.equal(backward,0);
     process.exit(0);
 }
+if(process.argv.includes('--muzzle')){
+    scene(1);scene(3,16);tick(4);scene(4);
+    const word=p=>r[p]+256*r[p+1];
+    const pose=ptr('oldPose')+5,shot=ptr('shotAddr'),checked=new Set();
+    wait(()=>v('heroY')===56 && r[pose]===4,240);
+    tick(8);
+    const saved={...cpu},ram=r.slice();
+    // Distance from P1's rendered centre and foot to the upper-left
+    // of the 2x2 volley, measured on the half-resolution cel.
+    const tips=[[7,-8,12],[7,-8,11],[6,-8,12],
+                [5,-7,19],[5,-7,18],[4,-6,19],
+                [6,-7,9],[6,-7,8],[5,-7,9],[1,-3,25],[8,-10,5]];
+    for(const left of [0,1])for(const aim of [0,4,8,1,9,5])
+    for(const lead of (aim&1?[0,8,16,24,32,40]:[0])){
+        Object.assign(cpu,saved);r.set(ram);
+        if(left && lead){
+            // Leave enough ledge to run through the entire left stride.
+            r[addr.enemyHP]=0;
+            wait(()=>v('heroX')>=66,240,1);
+        }
+        if(left){tick(5,2);tick(12);}
+        assert.equal(r[pose],left?30:4);
+        const keys=(aim&12)|64|((aim&1)?(left?2:1):0);
+        if(lead)tick(lead,keys&3);
+        wait(()=>word(shot)!==0,60,keys);
+        const cel=r[pose]-(left?26:0);
+        if(!(aim&1))assert.equal(cel,aim===8?22:aim===4?23:15);
+        else assert.equal(Math.floor((cel-13)/3),aim===9?1:aim===5?2:0);
+        const [right,mirror,h]=tips[cel-13];
+        const foot=r[ptr('oldY')+5]+r[ptr('oldH')+5];
+        const center=16+word(ptr('oldX')+10)+(r[ptr('oldW')+5]>>1);
+        const expected=((foot-h+8)<<8)+((center+(left?mirror:right))&255);
+        checked.add(r[pose]);
+        console.log('muzzle',left,aim,cel,word(shot),expected);
+        assert.equal(word(shot),expected);
+        wait(()=>[0,1,256,257].every(off=>r[expected+off]===47),5,keys);
+        if(!aim){
+            capture(left?'gun-left':'gun-right');
+            wait(()=>r[pose]===(left?30:4),90);
+        }
+    }
+    assert.equal(checked.size,22);
+    console.log('Verified muzzle on',checked.size,'facing/pose combinations');
+    process.exit(0);
+}
+if(process.argv.includes('--reward')){
+    // Inject a falling M behind P1 on the opening ledge. From here
+    // the stock collision, compositor, pad and weapon code do all work.
+    scene(1);scene(3,16);tick(4);scene(4);
+    const read=n=>r[ptr(n)],w=p=>r[p]+256*r[p+1];
+    wait(()=>!read('inAir') && v('heroY')===56,260);tick(16);
+    const p=ptr('drop'),x=34,y=53;
+    r[addr.enemyHP]=0;
+    r.set([0,2*(x-16),0,104,0,0,0,1,x,52,1,0,0,0,0],p);
+    const cells=[];
+    for(let q=32768+w(ptr('pics')+2*129);r[q+2];q+=3+r[q+2])
+        for(let j=0;j<r[q+2];j++)cells.push([r[q]+j-6,r[q+1]-4,r[q+3+j]]);
+    const shown=()=>cells.filter(([dx,dy,c])=>r[(y+dy+8)*256+x+dx]===c).length;
+    wait(()=>r[p+14]===1 && r[ptr('oldPose')+1]===129,90);
+    tick(14);
+    assert.equal(r[p+9],y);
+    assert.equal(read('weapon'),0);
+    wait(()=>v('heroX')>=55,150,1);tick(15);
+    assert.equal(r[p+8],x);
+    assert.equal(cells.length,60);
+    assert.equal(shown(),cells.length);
+    capture('reward-behind');
+    wait(()=>read('weapon')===1,180,2);
+    tick(16);
+    assert.equal(r[p+8],0);
+    assert.equal(r[ptr('oldW')+1],0);
+    assert.equal(read('fxReq'),0);
+    wait(()=>read('fired')>0,60,64);
+    console.log('Recovered M after retreat',v('heroX'),cells.length,'pixels');
+    process.exit(0);
+}
 if(process.argv.includes('--shots')){
     scene(1);scene(3,16);tick(4);scene(4);
     const levels=new Set(),head=ptr('fxTracks');
@@ -458,7 +912,11 @@ if(process.argv.includes('--shots')){
         pulse ||= r[head+11]>0;
         noise ||= r[head+27]>0;
     }
-    assert.equal(r[ptr('fired')],4);
+    // Two flight slots. Remaining taps fire only when a slot is free.
+    const slots=ptr('shots');
+    assert.equal(map.fragments.find(f=>f.name==='shots').end-slots,8);
+    wait(()=>r[ptr('fired')]===4,170);
+    assert.equal(r[ptr('pending')],0);
     assert(pulse&&noise);
     assert(levels.size>=3);
     console.log('4 taps, 4 shots, both effect lanes,',levels.size,'OUTX levels');
@@ -526,6 +984,7 @@ console.log('scroll',simFrames-panStart,'frames for 110 pixels',samples*cpu.hz/1
 assert.equal(v('state'),4);
 console.log('Second screen',status());
 if(process.argv.includes('--long')){
+    profiling=profile;
     const lookup=Object.fromEntries(map.fragments.map(f=>[f.name,f.start]));
     const get=n=>r[lookup[n]];
     const bridges=[[],[]],tunnel=[],exit=[];
@@ -536,7 +995,7 @@ if(process.argv.includes('--long')){
     onUpdate=()=>{
         const t=get('finish')+256*r[lookup.finish+1]-1;
         if(t>0){
-            playing=false;
+            playing=profiling=false;
             if(t===199)jumpY=r[lookup.bodyY]+256*r[lookup.bodyY+1];
             if(t>=200&&t<=252){
                 jumpY+=-1040+35*(t-199);
@@ -562,7 +1021,7 @@ if(process.argv.includes('--long')){
         }
     };
     let peakClouds=0;
-    const jumps=[375,406,519,550,669,910,1005,1096,1136,1170,1217,1249,1276,1370,1402,1449,1494];
+    const jumps=[375,406,519,550,669,910,1005,1063,1134,1170,1217,1249,1276,1363,1402,1449,1494];
     let goal=0;
     let prev=v('ticks'),jump=0,lastRoom=1,lastLives=3,gate=false;
     for(let f=0;f<18000 && v('state')===4;f++){
@@ -592,6 +1051,18 @@ if(process.argv.includes('--long')){
     }
     gaps.sort((a,b)=>a-b);
     console.log('field',samples,'updates',stamp-panStart,'VGA frames', (samples*cpu.hz/104200/(stamp-panStart)).toFixed(2),'Hz, p95/max gap',gaps[Math.floor(gaps.length*.95)],gaps.at(-1),'room Hz',areas.map(a=>(a.ticks*cpu.hz/104200/a.frames).toFixed(1)).join(' '));
+    if(profile){
+        const clocks=(stamp-panStart)*104200;
+        const budget=cpu.hz/30;
+        const grouped={};
+        for(const [name,t] of Object.entries(cycles)){
+            const k=/^mask[0-9]+$/.test(name)?'compiled masks':name;
+            grouped[k]=(grouped[k]||0)+t;
+        }
+        console.log('field clocks/draw',Math.round(clocks/samples),'30 Hz budget',Math.floor(budget));
+        console.log('field vPC samples',Object.entries(grouped).sort((a,b)=>b[1]-a[1]).slice(0,24)
+            .map(([name,t])=>name+' '+(t*100/clocks).toFixed(1)+'%').join(', '));
+    }
     console.log('end',status(),get('gateHP'),get('tunnelStep'),get('broken'),bridges.map(b=>b.length));
     console.log('peak bridge clouds',peakClouds);assert(peakClouds>=2);
     assert(gate);
