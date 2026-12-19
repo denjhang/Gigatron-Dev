@@ -1,9 +1,14 @@
 """Link compressed US score commands and shared envelopes, without playback traces."""
 from math import log2
 
+# $400E low nibble -> 15-bit GT phase step, fitted by tests/contra-noise.py.
+# A noise period clocks the NES shift register, not a pitched oscillator.
+NOISE_STEPS=(3535,3527,3204,3190,3182,3166,2876,2866,
+             2670,2642,348,238,152,113,58,26)
+
 SONGS={0x26:'TITLE',0x2a:'JUNGLE',0x46:'CLEAR',0x4e:'OVER'}
 EFFECTS={0x0a:'SHOT',0x19:'KILL',0x52:'DEATH',0x54:'PAUSE',0x24:'BLAST',
-         0x25:'INTRO',3:'LAND',0x20:'POWER',0x0c:'MACHINE',0x12:'SPREAD'}
+         0x25:'INTRO',3:'LAND',0x1f:'POWER',0x0c:'MACHINE',0x12:'SPREAD'}
 
 
 def read_tracks(b,heads):
@@ -105,7 +110,7 @@ def compile_music(rom,array):
     # Keep the ROM noise table in slot zero. Each drum step encodes
     # noise period (high nibble) and gain (low nibble), zero ends a hit.
     kit=bytearray([0])
-    data={2:bytes([0x36,0x11]),0x25:bytes([0xef,0xff])*4,
+    data={2:bytes([0x36,0x11]),
           0x5a:bytes([0x1e,0x25]),
           0x5b:bytes([0x5f,0x6e,0x7b,0x89,0x87,0x95,0xa4,0xa3,0xb2])}
     instruments=[]
@@ -129,8 +134,7 @@ def compile_music(rom,array):
         k=round(hz*32768/7812.5)
         return (k&127)+((k>>7)<<8)
     keys=[0]+[timer_key(n) for n in range(1,96)]
-    for n in range(16):
-        k=round(3200*2**(-n/3)*4.194304)
+    for k in NOISE_STEPS:
         keys.append((k&127)+((k>>7)<<8))
     keys.append(0)  # reserved index before detuned pitches
     # Use compact ranges for the notes present in these four songs.
@@ -149,7 +153,9 @@ def compile_music(rom,array):
     # notes share their pitch/volume pair. Preserve repeats as backreferences.
     fx=bytearray([0])
     runs={}
-    tones=[(0,0)]
+    # Command 0 ends an effect. A rest needs its own nonzero token
+    # so the next note and repeat command remain reachable.
+    tones=[None]
     def effect(addr,noise):
         if addr in runs:return runs[addr]
         start=runs[addr]=len(fx)
@@ -177,8 +183,8 @@ def compile_music(rom,array):
                 if c==248:c=b[addr];addr+=1
                 timer=(c&15)*256+b[addr];addr+=1
                 vol=c>>4 if config&16 else 10
-                if not vol or not timer:pitch=0
-                elif noise:pitch=96+(timer&15)
+                if noise:pitch=96+(timer&15)
+                elif not vol or not timer:pitch=0
                 else:
                     hz=1789773/(16*(timer+1))
                     pitch=max(1,min(95,round(58+12*log2(hz/440))))
@@ -196,7 +202,9 @@ def compile_music(rom,array):
         starts.extend('effects+'+str(i) for i in slots)
     assert len(tones)<254
     emit('effects',fx)
+    out.append('const byte *intro_noise=effects+'+str(runs[entry(0x25)])+';')
     out.append('const byte *fx_heads[]='+array(starts)+';')
+    tones[0]=(0,0)
     emit('fxnotes',[p+256*v for p,v in tones],'unsigned')
     print('Packed score incl. phrase pointers',len(score)+2*len(phrases),'envelopes',len(env),'kit',len(kit),'effects',len(fx),'shared notes',len(tones))
     return '\n'.join(out)+'\n'

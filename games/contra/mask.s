@@ -17,7 +17,21 @@ def scope():
     def show():
         nohop();label('show_art');enter()
         MOVIW(0x8000,T3);MOVIW(0x0810,T2);MOVQB(120,R12)
-        label('.show');COPYN(128);ADDSV(64,T2);ADDSV(64,T2);DBNE(R12,'.show')
+        label('.show')
+        PEEKV(T3);INCV(T3);STW(R13);ANDI(127);ADDI(1);STW(R14)
+        LD(R13);ANDI(128);BEQ('.literal')
+        MOVW(T2,R16);MOVW(T3,R15);PEEKV(T3);STW(T3)
+        LDW(R14);ADDHI(1);FILL()
+        LDW(R16);ADDW(R14);STW(T2);MOVW(R15,T3);INCV(T3);BRA('.end')
+        label('.literal');LDW(R14)
+        label('.copy');COPY();BNE('.copy')
+        label('.end');LD(T2);XORI(144);BNE('.show')
+        ADDSV(64,T2);ADDSV(64,T2);DBNE(R12,'.show')
+        leave()
+
+    def tile():
+        nohop();label('write_tile');enter()
+        LDW(R8);ADDWI(0xc200);POKEA(R9)
         leave()
 
     def paint():
@@ -31,7 +45,7 @@ def scope():
         label('.done');leave()
 
     exports=[]
-    for name,fn in [('load_art',load),('show_art',show),('paint',paint)]:
+    for name,fn in [('load_art',load),('show_art',show),('paint',paint),('write_tile',tile)]:
         exports.extend([('EXPORT',name),('CODE',name,fn),('PLACE',name,0x0200,0x6ff)])
     module(name='mask.s',code=exports)
 scope()

@@ -158,6 +158,7 @@ def jungle(parts,bank):
     updates=[]
     bridge_starts=[]
     collision=[]
+    water=[]
     def pack(index):
         rows=[bytearray(32) for _ in range(32)]
         for n in range(16):
@@ -187,16 +188,18 @@ def jungle(parts,bank):
             if column[3]==3 and screen[25+c:28+c]==[0x29,0x29,0x37]:
                 bridge_starts.append(i*128+c*16)
             for side in (0,2):
-                floor=104;mask=0
+                floor=120;mask=0;wet=0
                 for y,index in enumerate(column):
                     for row in (0,8):
                         tile=tiles[16*index+row+side]
+                        if 0xf9<=tile<0xff and 8+16*y+row==104:wet=1
                         if 1<=tile<6 or tile>=0xf9:
                             floor=min(floor,8+16*y+row)
                             mask|=1<<(2*y+row//8)
-                floors.append(floor)
+                floors.append(min(104,floor))
+                water.append(wet)
                 collision.append(mask)
             for index in column:
                 layout.append(pack(index))
     updates.extend(pack(0x3b+n) for n in range(0x1e,0x2c))
-    return atlas,layout,floors,updates,bridge_starts,collision
+    return atlas,layout,floors,updates,bridge_starts,collision,water

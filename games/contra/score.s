@@ -4,7 +4,7 @@
 def scope():
     def workspace():
         label('irqzp');space(2)
-        label('gameFrame');space(1);label('pad');space(1);label('fireSerial');space(1)
+        label('gameFrame');space(1);label('pad');space(1);label('fireSerial');space(1);label('jumpSerial');space(1)
 
     def install():
         nohop();label('audio_start')
@@ -18,9 +18,14 @@ def scope():
         z=v('irqzp')
         LDI(255);ST('frameCount');ST('soundTimer')
         INC('gameFrame')
+        # Permute only the six table-index bits, even on sustained
+        # notes or when the main loop catches up multiple music ticks.
+        LDWI(0x4fb);PEEK();ADDI(4);ST(z);LDWI(0x4fb);POKEA(z)
         LD('buttonState');XORI(255);STW(z)
-        LD('pad');XORI(255);ANDW(z);ANDI(64);BEQ('.pad')
+        LD('pad');XORI(255);ANDW(z);ST(z+1);ANDI(64);BEQ('.jump')
         INC('fireSerial')
+        label('.jump');LD(z+1);ANDI(128);BEQ('.pad')
+        INC('jumpSerial')
         label('.pad');LD(z);ST('pad')
         LDWI(0x400);LUP(0)
 
@@ -29,6 +34,7 @@ def scope():
         LDWI('songReq');PEEK();BEQ('.nosong')
         SUBI(1);LSLW(3);ADDWI('song_heads');STW(R18)
         LDWI('songReq');POKEQ(0)
+        LDWI(0x4fb);POKEQ(17*4)
         MOVIW('tracks',T2);MOVQW(0,T3);LDWI(0x0140);FILL()
         MOVIW('fxTracks',T2);MOVQW(0,T3);LDWI(0x0120);FILL()
         MOVIW('tracks',R16);MOVQB(4,R19)
@@ -173,7 +179,7 @@ def scope():
         label('.off');MOVQB(0,R13+1);RET()
 
     def note():
-        tryhop(196);label('music_note');PUSH()
+        tryhop(239);label('music_note');PUSH()
         label('.parse')
         PEEKV(R8);INCV(R8);STW(R18);SUBI(0xf0);_BGE('.control')
         LD(R18);ANDI(240);XORI(208);_BEQ('.config')
@@ -197,7 +203,12 @@ def scope():
         CALLI('volume_tick');POP();RET()
         label('.bass');LD(R13);ADDI(125);ST(R13);MOVQB(15,R13+1);LD(R11+1);ST(R14);POP();RET()
         label('.kit')
-        LD(R19+1);ADDWI('drumkit');PEEK();ST(R12+1);CALLI('sample_tick');POP();RET()
+        # Bank 1 $82cd index 5 dispatches the full $25 effect on
+        # slot 5. It can outlast the percussion note that starts it.
+        LD(R19+1);XORI(5);BNE('.drum')
+        MOVIW(v('fxTracks')+16,T2);MOVQW(0,T3);LDWI(0x0110);FILL()
+        LDWI('intro_noise');DEEK();STW(R20);LDWI(v('fxTracks')+16);DOKEA(R20)
+        label('.drum');LD(R19+1);ADDWI('drumkit');PEEK();ST(R12+1);CALLI('sample_tick');POP();RET()
         label('.rest');MOVQB(0,R12+1);MOVQW(0,R13);POP();RET()
         tryhop(138);label('.config')
         LD(R18);ANDI(15);ST(R9+1);LD(R17);SUBI(3);_BEQ('.parse')
@@ -253,10 +264,10 @@ def scope():
     def voices():
         label('tracks');space(64)
 
-    code=[('BSS','tracks',voices,64,2),('PLACE','tracks',0,127),('EXPORT','audio_start'),('EXPORT','play_tick'),('BSS','irqzp',workspace,5,1),('PLACE','irqzp',0,255)]
-    for name in ('gameFrame','fireSerial','pad'):code.append(('EXPORT',name))
+    code=[('BSS','tracks',voices,64,2),('PLACE','tracks',0,127),('EXPORT','audio_start'),('EXPORT','play_tick'),('BSS','irqzp',workspace,6,1),('PLACE','irqzp',0,255)]
+    for name in ('gameFrame','fireSerial','jumpSerial','pad'):code.append(('EXPORT',name))
     for name in ('songReq','fxReq','muted','fxTracks',
-                 'song_heads','fx_heads','effects','envdata','envindex','tonekeys','volume',
+                 'song_heads','intro_noise','fx_heads','effects','envdata','envindex','tonekeys','volume',
                  'fxnotes','drumkit','kitdata','score','resume','phrases','waveCache','duties'):
         code.append(('IMPORT',name))
     for name,fn in [('audio_start',install),('music_irq',irq),('play_tick',play),

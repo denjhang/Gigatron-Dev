@@ -2,13 +2,17 @@
 
 Only the addressing modes used by the reference routines are implemented.
 No system calls, disk access or host code execution. Peripheral writes stay
-in private RAM. Explicit hooks stand in for bank changes and PPU services.
+in private RAM. PRG writes select the switchable bank.
+Tests can intercept individual services such as controller reads.
 """
 class Reference:
     def __init__(self,rom,bank):
         self.m=bytearray(65536)
         self.m[0x8000:0xc000]=rom[16+bank*16384:16+(bank+1)*16384]
         self.m[0xc000:]=rom[16+7*16384:]
+        self.bank=bank
+        self.banks=[rom[16+i*16384:16+(i+1)*16384] for i in range(8)]
+        self.visits=None
         self.hooks={}
         self.writes=[]
         self.calls=[]
@@ -16,11 +20,13 @@ class Reference:
     def run(self,pc,a=0,x=0,y=0,carry=0):
         m=self.m
         stack=[]
-        n=z=False
+        n=z=overflow=False
         c=carry
         self.writes.clear()
         self.calls.clear()
-        for _ in range(24000):
+        for _ in range(300000):
+            if self.visits is not None:
+                self.visits[7 if pc>=0xc000 else self.bank][pc&16383]=1
             if pc in self.hooks:
                 self.calls.append((pc,a,x,y))
                 a,x,y,c=self.hooks[pc](a,x,y,c)
@@ -28,22 +34,29 @@ class Reference:
                 op=0x60
             else:
                 op=m[pc];pc+=1
+            if op==0x40:return a,x,y,c
             if op==0x60:
                 if not stack:return a,x,y,c
-                pc=stack.pop()
+                pc=1+stack.pop()+256*stack.pop()
                 continue
             if op in (0x20,0x4c,0x6c):
                 dest=m[pc]+256*m[pc+1]
-                if op==0x20:stack.append(pc+2)
+                if op==0x20:stack.extend(((pc+1)>>8,(pc+1)&255))
                 if op==0x6c:dest=m[dest]+256*m[dest+1]
                 pc=dest
                 continue
             if op&31==16:
                 rel=m[pc];pc+=1
-                if (not n,n,False,False,not c,c,not z,z)[op>>5]:
+                if (not n,n,not overflow,overflow,not c,c,not z,z)[op>>5]:
                     pc+=rel if rel<128 else rel-256
                 continue
-            if op==0xea:continue
+            if op in (0xea,0xd8,0x78,0x58):continue
+            if op==0x9a:
+                if x!=255:raise ValueError('unexpected stack reset')
+                stack.clear()
+                continue
+            if op==0x08:stack.append((n,overflow,z,c));continue
+            if op==0x28:n,overflow,z,c=stack.pop();continue
             if op==0x48:stack.append(a);continue
             if op in (0x18,0x38):c=op>>5;continue
             if op==0x68:a=q=stack.pop()
@@ -73,9 +86,13 @@ class Reference:
                     elif mode not in (4,5,6):raise ValueError((hex(pc-2),hex(op)))
                     v=m[adr]
                 if op in (0x24,0x2c):
-                    n=v>=128;z=not (a&v);continue
+                    n=v>=128;overflow=bool(v&64);z=not (a&v);continue
                 if kind==4:
-                    if adr>=0x8000:raise ValueError('PRG write')
+                    if adr>=0x8000:
+                        if not 0xffd0<=adr<=0xffd7:raise ValueError(('PRG write',hex(adr)))
+                        self.bank=(y,a,x)[group]&7
+                        m[0x8000:0xc000]=self.banks[self.bank]
+                        continue
                     m[adr]=(y,a,x)[group]
                     if 0x4000<=adr<=0x4017:self.writes.append((adr,m[adr]))
                     continue
@@ -93,6 +110,7 @@ class Reference:
                     elif kind==2:a^=v
                     elif kind in (3,7):
                         total=a+(v if kind==3 else 255-v)+c
+                        overflow=bool((a^total)&(a^(v if kind==7 else 255-v))&128)
                         a=total&255;c=total>>8
                     else:raise ValueError(hex(op))
                     q=a

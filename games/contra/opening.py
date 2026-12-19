@@ -23,7 +23,7 @@ cartridge=runpy.run_path(str(HERE/'extract.py'))['cartridge']
 
 
 def scenery(parts,bank):
-    atlas,layout,floors,updates,bridges,collision=graphics['jungle'](parts,bank)
+    atlas,layout,floors,updates,bridges,collision,water=graphics['jungle'](parts,bank)
     # Share identical 8x8 quadrants between supertiles to fit the direct bank.
     cells=[]
     shapes=[]
@@ -40,7 +40,7 @@ def scenery(parts,bank):
     for n,cell in enumerate(cells):
         x=n%26*8
         for j,row in enumerate(cell):pages[n//26*8+j][x:x+8]=row
-    return pages,shapes,layout,floors,updates,bridges,collision
+    return pages,shapes,layout,floors,updates,bridges,collision,water
 
 
 def mask(im, flip, upside):
@@ -68,9 +68,23 @@ def mask(im, flip, upside):
 def make(archive,prefix,parts):
     def bank(i):return archive.read(prefix+f'src/bank{i}.asm').decode('utf-8-sig')
     b=bank(2)
-    pages,shapes,terrain,floors,updates,bridges,collision=scenery(parts,bank)
+    pages,shapes,terrain,floors,updates,bridges,collision,water=scenery(parts,bank)
     title,font,_=graphics['intro'](parts,bank)
-    packed=bytearray(b"".join(title))
+    # Literal runs and repeated colors share a one-byte count. Each
+    # row ends at x=144, so no transfer can cross a video page.
+    packed=bytearray()
+    for line in title:
+        x=0
+        while x<128:
+            y=x+1
+            while y<128 and line[x]==line[y]:y+=1
+            if y-x>=3:
+                packed.extend([y-x-1+128,line[x]])
+            else:
+                while y<128 and not (y+2<128 and line[y]==line[y+1]==line[y+2]):y+=1
+                packed.append(y-x-1)
+                packed.extend(line[x:y])
+            x=y
     groups=[read_table(b,'player_frame_sprite_tbl_0'+str(n),6) for n in range(4)]
     still=read_table(b,'player_small_seq_sprite_tbl',3)
     curl=read_table(b,'player_curled_sprite_code_tbl',4)
@@ -81,6 +95,8 @@ def make(archive,prefix,parts):
          'static const byte stand[]='+array(still)+';',
          'static const byte spinseq[]='+array(curl)+';',
          'byte rooms[]='+array(terrain)+';',
+         'static const unsigned levels[]='+array(collision)+';',
+         'static const byte lake[]='+array(water)+';',
          'static byte land[]='+array(floors)+';',
          'static const byte decks[]='+array(list(floors[48:56])+list(floors[66:74]))+';',
          'static const unsigned bridges[]='+array(bridges)+';',
@@ -159,9 +175,20 @@ def make(archive,prefix,parts):
     for i,n in enumerate((0x19,0x1d,0x1b,0x1c)):
         add(133+i,n)
         add(137+i,n,False,True)
-    if len(packed)>0x7800:raise ValueError('Sprite bank overflow')
+    add(141,0x73)
+    add(142,0x73,False,True)
+    add(143,0x1a)
+    add(144,0x1a,False,True)
+    if len(packed)>0x3a00:raise ValueError(f'Sprite bank overflow {len(packed)}')
     print('Title and masks',len(packed))
-    packed.extend(bytes(0x7800-len(packed)))
+    packed.extend(bytes(0x4200-len(packed)))
+    packed.extend(terrain)
+    packed.extend(bytes(0x4500-len(packed)))
+    for p in shapes:packed.extend(p.to_bytes(2,'little'))
+    if len(packed)>0x4800:raise ValueError('Shape bank overflow')
+    packed.extend(bytes(0x4800-len(packed)))
+    for row in pages:packed.extend(row+bytes(48))
+    assert len(packed)==0x7800
     out+=['static const unsigned pics[]='+array(sprites)+';',
           'static const byte widths[]='+array(widths)+';',
           'static const byte heights[]='+array(heights)+';']
@@ -199,7 +226,6 @@ def build(out,header,pages,packed,cc,compile_gt1,mode,name):
         for f in ['opening.c','stage.h','mask.s','rect.s','score.s']:shutil.copyfile(HERE/f,work/f)
         (work/'fast.s').write_text(f'VIDEO_MODE={mode}\n'+(HERE/'fast.s').read_text(encoding='utf8'),encoding='utf8')
         overlay=(ROOT/'games/block-shooter/game.ovl').read_text(encoding='utf8')
-        overlay+='\nsegments[-1:] = [(0x45c0,0x8240,None,None,0),(0x3000,0xc800,None,None,7),(0x7fc,0xf800,None,None,0)]\n'
         (work/'game.ovl').write_text(overlay,encoding='ascii')
         compile_gt1.__globals__['BUILD']=work
         compile_gt1(cc,work,'contra','game.ovl',['opening.c','mask.s','rect.s','score.s','fast.s'])
@@ -210,10 +236,8 @@ def build(out,header,pages,packed,cc,compile_gt1,mode,name):
             start=int.from_bytes(gt[off:off+2],'big')
             size=gt[off+2] or 256
             if start<0x8000 and start+size>0x800:raise ValueError('video page overlap')
-            if start<0xf800 and start+size>0xc800:raise ValueError('tile page overlap')
             off+=size+3
         if len(gt)!=off+3:raise ValueError('GT1 entry missing')
-        gt=gt[:off]+b''.join(bytes((0xc8+y,0,208))+row for y,row in enumerate(pages))+gt[off:]
         # Video RAM is temporary staging space until boot copies it to bank 2.
         gt=gt[:-3]+b''.join(bytes((8+y,0,0))+packed[256*y:256*y+256] for y in range(120))+gt[-3:]
         binary.write_bytes(gt)
