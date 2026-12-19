@@ -110,7 +110,7 @@ for(let frame=0;frame<450&&stage<3;frame++){
    if(cpu.ram[256*(8+y)+x]!==screen[y*160+x])diff++;
  if(frame>=32 && frame<112){
   const title=(frame>=33 && ((frame-33)&8)===0)?blink:screens[0];
-  const startRow=92;
+  const startRow=72;
   for(let y=startRow;y<startRow+5;y++)for(let x=0;x<160;x++)
    assert.equal(cpu.ram[256*(8+y)+x],title[y*160+x],'start prompt F'+frame);
  }

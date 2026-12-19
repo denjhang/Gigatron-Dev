@@ -17,6 +17,7 @@ extern void bank_copy(unsigned dst,unsigned src,unsigned size);
 extern void effects(void);
 static byte played,enabled,out;
 byte demo,demoPC;
+static byte hard,startStage,noDemo;
 static void audio(void) {
     while (played!=ticks) {
         played++;
@@ -57,7 +58,7 @@ static void show(const byte *screen) {
         }
 #endif
         fetch_row(page<<8, (136+screen[y])<<8);
-        videoTable[2*y]=page;
+        if (VIDEO_MODE!=1 || screen!=title) videoTable[2*y]=page;
         if (enabled && played!=ticks) {
             audio();
             /* The NES polls movement during the last four ticks of the
@@ -653,6 +654,12 @@ static void fight(void) {
     t=ticks;
     for (;;) {
         while (ticks==t) {}
+#if VIDEO_MODE == 2
+        /* Limit attract playback to one command per refresh even when a
+           mirrored draw used the remainder of the previous tick. */
+        if (demo) t=ticks;
+        else
+#endif
         t++;
         audio();
 #if VIDEO_MODE == 1
@@ -883,7 +890,7 @@ static void fight(void) {
                range $E533 can start a strike before the delay expires.
                Use the GT entropy byte in place of the NES idle counter. */
             if (timer==24 || (!(timer&1) && (!jump || level==2) && !turn &&
-                (chain==4 || (entropy[0]>=wangChance[0] &&
+                (chain==4 || (entropy[0]>=wangChance[hard?4:0] &&
                 abs((int)enemy-next)<=ranges[1]) ||
                 (level==2 && abs((int)enemy-next)<=ranges[0])))) {
                 byte distance=abs((int)enemy-next);
@@ -1160,22 +1167,100 @@ rendered:
     }
 }
 
+static void label(unsigned dst,byte color,const char *text) {
+    while (*text) {
+        byte c=*text++,w=c=='&'?5:3;
+        const byte *p=w==5?amp:menuFont+3*(c-32);
+        do { SYS_VDrawBits((unsigned)color<<8,*p++,(char*)dst++); } while (--w);
+        ++dst;
+    }
+}
+
+static void options(void) {
+    static const char *sounds[]={"SWING","HIT","HURT"};
+    byte row=0,last=255,fx=0,song=0;
+    unsigned pos;
+    audio_start();
+    played=0;
+    out=1;
+    black(0x0800,0x78a0);
+    label(0x1442,15,"OPTIONS");
+    label(0x2422,63,"SOUND FX");
+    label(0x3222,63,"MUSIC");
+    label(0x4022,63,"DEMO MODE");
+    label(0x4e22,63,"STAGE");
+    label(0x5c22,63,"BACK");
+    label(0x701e,63,"A PLAY OR SET    B BACK");
+    for (;;) {
+        byte key,pad;
+        pos=0x2416+((unsigned)(14*row)<<8);
+        blit(pos,(const byte*)UNDER,0x0407);
+        black(0x245c,0x2f18);
+        label(0x245c,60,sounds[fx]);
+        label(0x325c,60,song?"WIN":"FIGHT");
+        label(0x405c,60,noDemo?"OFF":"ON");
+        glyph(0x4e5c,startStage+1);
+        do {
+            audio();
+            pad=~buttonState;
+            key=pad&~last;
+            last=pad;
+        } while (!key);
+        if ((key&buttonB) || (row==4 && (key&(buttonA|buttonStart)))) return;
+        black(pos,0x0407);
+        if (key&buttonUp) row=row?row-1:4;
+        else if (key&(buttonDown|buttonSelect)) row=row==4?0:row+1;
+        else if (row==2) noDemo^=1;
+        else if (row==3) startStage=(startStage+(key&buttonLeft?2:1))%3;
+        else if (key&(buttonLeft|buttonRight)) {
+            if (row==0) fx=(fx+(key&buttonLeft?2:1))%3;
+            if (row==1) song^=1;
+        } else if (row==0) {
+            effect=fx==2?6:fx+1;
+            demo=1;play_tick();demo=0;
+        } else if (row==1) {
+            audio_start();played=0;out=0;
+            if (song) win_music();
+        }
+    }
+}
+
 static byte idle_title(void) {
     static byte irqActive;
     /* Discard the partial scan at power-on before counting 300 full ticks. */
-    unsigned idle=irqActive?0:65535u;
+    unsigned idle=irqActive||VIDEO_MODE==2?0:65535u;
     /* The game IRQ owns frameCount after the first start. Until then
        keep the boot-time ROM clock and its normal input timing. */
     volatile byte *clock=irqActive?&ticks:&frameCount;
+    byte selection=0,last=~buttonState;
+    unsigned hand=0x503e;
     irqActive=1;
-    buttonState|=buttonStart;
-    while (buttonState&buttonStart) {
+    for (;;) {
         byte now=*clock;
-        while (*clock==now && (buttonState&buttonStart)) {}
-        if (buttonState!=255) idle=0;
-        else if (++idle==300) return 1;
+        byte pad,key;
+        while (*clock==now && buttonState==255) {}
+        pad=~buttonState;
+        key=pad&~last;last=pad;
+        if (pad) idle=0;
+        else if (!noDemo && ++idle==300) return 1;
+        if (key&(buttonDown|buttonSelect|buttonUp)) {
+            unsigned next;
+            selection=(selection+(key&buttonUp?2:1))%3;
+            next=0x503e + ((unsigned)selection*2560);
+            blit(next,(const byte*)hand,0x0407);
+            black(hand,0x0407);
+            hand=next;
+        }
+        if (key&(buttonStart|buttonA)) {
+            if (selection==2) {
+                blit(UNDER,(const byte*)hand,0x0407);
+                options();
+                return 2;
+            }
+            hard=selection;
+            return 0;
+        }
     }
-    return 0;
 }
 
 int main(void) {
@@ -1187,9 +1272,6 @@ int main(void) {
 #endif
     SYS_SetMode(VIDEO_MODE==1?3:2);
     load_rows();
-#if VIDEO_MODE == 1
-    SYS_SetMode(1);
-#endif
     init_sound();
 title_loop:
     enabled=demo=0;
@@ -1199,7 +1281,15 @@ title_loop:
     level=1;
     lives=2;
     show(title);
-    if (idle_title()) {
+    label(0x7625,63,"DENJHANG & CODEX 2026");
+#if VIDEO_MODE == 1
+    SYS_SetMode(1);
+    for (t=0;t<120;t++) videoTable[2*t]=8+t;
+#endif
+    t=idle_title();
+    if (t==2) goto title_loop;
+    if (t) {
+        hard=0;
         demo=1;
         demoPC=0;
         show(arena);
@@ -1219,10 +1309,10 @@ title_loop:
         audio();
         if ((played&7)==3 && played<=75) {
             t=played;
-            if (!(t&8)) black(0x6448,0x051c);
+            if (!(t&8)) black(hard?0x5a48:0x5048,0x051c);
             else {
                 byte row;
-                for (row=92;row<97;row++) fetch_row((8+row)<<8,(136+title[row])<<8);
+                for (row=hard?82:72;row<(hard?87:77);row++) fetch_row((8+row)<<8,(136+title[row])<<8);
             }
             while (ticks==t) {}
         }
@@ -1232,9 +1322,19 @@ title_loop:
     while (ticks==81) {}
     played++;
     show(intro);
+    if (startStage) {
+        set_actor(2);
+        level=startStage+1;
+        if (level==3) set_actor(3);
+        glyph(0x385c,level);
+    }
     while (ticks<(VIDEO_MODE==1?184:196)) audio();
     show(arena);
     for (;;) {
+        if (level>=2) {
+            glyph(0x1980,level);
+            for (t=0;t<5;t++) memcpy(&screenMemory[109+t][104],(level==3?chenName:taoName)+16*t,16);
+        }
         fight();
         if (loss==9) {
             if (level<3) {
@@ -1252,10 +1352,6 @@ title_loop:
         if (level>=2) glyph(0x385c,level);
         while (ticks<(VIDEO_MODE==1?102:114)) audio();
         show(arena);
-        if (level>=2) {
-            glyph(0x1980,level);
-            for (t=0;t<5;t++) memcpy(&screenMemory[109+t][104],(level==3?chenName:taoName)+16*t,16);
-        }
         if (lives<2) black(lives?0x2068:0x2064,lives?0x0404:0x0408);
         for (t=0;t<4;t++) {
             if (score[t]) glyph(0x1f1c+4*t,score[t]);

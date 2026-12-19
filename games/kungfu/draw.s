@@ -94,6 +94,20 @@ def atlas_spans():
     label('.atcopy');COPY();BNE('.atcopy');BRA('.atspan')
     label('.done');RET()
 
+def reversed_spans():
+    # Reverse a resident cell. R9 holds the exclusive right edge minus
+    # one page, so adding the complemented column gives width-1-x.
+    nohop();label('reversed_spans')
+    label('.s');PEEKV(R23);XORI(255);BEQ('.rev_end')
+    XORI(255);ST(R10);INCV(R23)
+    PEEKV(R23);ST(R10+1);INCV(R23)
+    LDW(R10);ADDW(R8);STW(T2)
+    LD(R10);XORI(255);ST(R10)
+    LDW(R10);ADDW(R9);STW(T3)
+    PEEKV(R23);ST(R10);INCV(R23)
+    label('.pixel');PEEKV(T3);POKE(T2);DEC(T3);INC(T2);DBNE(R10,'.pixel')
+    BRA('.s');label('.rev_end');RET()
+
 def generate(i, runs):
     name='pose_mask%d'%i
     data=name+'_data'
@@ -104,6 +118,20 @@ def generate(i, runs):
     # The two animated fireballs can coincide with a full opponent
     # redraw. Emit their four spans inline to finish in the same tick.
     fx=i-len(MASKS)-len(MIRRORS)
+    idx=i-len(MASKS)
+    edge=0
+    if 0<=idx<len(ORIGINS):edge=ORIGINS[idx]+26
+    for start in (14,30,37):
+        if 0<=idx-start<3:
+            edge=(0x4cdc,0x5da0,0x5dbe)[idx-start]+(30 if start==14 else 24)
+    if edge:
+        encoded=[v for d,row in runs for v in [d&255,d>>8,len(row)]]+[255]
+        def compact():
+            nohop();label(name)
+            MOVIW(edge-256,R9);MOVIW(data,R23);LDI(0);JEQ('reversed_spans')
+        def record():
+            label(data);bytes(*encoded)
+        return [('CODE',name,compact),('DATA',data,record,len(encoded),1)]
     # Keep stack space above the final mask. Use shared span code for
     # odd-X jump variants and retain inline code for common hit phases.
     compact_pose=i in (4,5,6,7,10,11,12,13,15,17,19,21,22,23,24)
@@ -137,6 +165,7 @@ def generate(i, runs):
 items=[('EXPORT','erase'),('CODE','erase',clear),('EXPORT','blit'),('CODE','blit',draw),('EXPORT','paint'),('CODE','paint',paint)]
 items.append(('CODE','unpack',unpack))
 items.append(('CODE','atlas_spans',atlas_spans))
+items.append(('CODE','reversed_spans',reversed_spans))
 for name,fn in [('load_rows',load_rows),('fetch_row',fetch_row),('bank_copy',bank_copy),('black',black),('mirror',mirror)]:
     items.extend([('EXPORT',name),('CODE',name,fn)])
     if name in ('load_rows','fetch_row','bank_copy'): items.append(('PLACE',name,0x200,0x6ff))

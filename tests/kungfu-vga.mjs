@@ -21,6 +21,44 @@ const fragments=JSON.parse(read(binary+'.map.json')).fragments;
 const vars=Object.fromEntries(fragments.map(v=>[v.name,v.start]));
 const v=n=>cpu.ram[vars[n]];
 const dir='build/kungfu/',scene=process.argv[3]||'match';
+if(scene==='options'){
+ const tick=(n,key=0)=>{
+  cpu.inReg=255^key;
+  while(n--)for(let i=0;i<104200;i++)cpu.tick();
+ };
+ const tap=(key,delay=10)=>{tick(4,key);tick(delay);};
+ const picture=()=>Buffer.concat(Array.from({length:120},(_,y)=>{
+  const a=cpu.ram[256+2*y]*256;
+  return cpu.ram.slice(a,a+160);
+ }));
+ const snap=name=>write(dir+name+'.raw',picture());
+ tick(40);
+ assert(picture().equals(read(dir+'title.gtpixels')));
+ snap('main');
+ tap(8);tap(16,50);snap('options');
+ tap(1);tick(3,128);
+ assert(cpu.ram[0x3fa]<127||cpu.ram[0x4fa]<127,'hit preview');
+ tick(10);tap(4);tap(128);
+ assert(cpu.ram[0x1fa]<127||cpu.ram[0x2fa]<127,'music preview');
+ tap(4);tap(1);
+ assert.equal(v('noDemo'),1);
+ tap(4);
+ const stage=Number(process.argv[4]||3);
+ for(let i=1;i<stage;i++)tap(1);
+ assert.equal(v('startStage'),stage-1);
+ snap('options-'+stage);
+ tap(64,45);
+ assert(picture().equals(read(dir+'title.gtpixels')));
+ tick(320);
+ assert.equal(v('demo'),0);
+ tap(16,208);
+ assert.equal(v('level'),stage);
+ snap('stage-'+stage);
+ tick(480);
+ assert(v('enemy')>0&&v('enemy')<240);
+ console.log('Title, FX, music, demo disable and stage selection passed',stage,v('enemy'),v('damage'));
+ process.exit(0);
+}
 const trace=JSON.parse(read(dir+scene+'/trace.json'));
 // As in Contra's bridge test, sample the ROM's VGA OUT, including the
 // time spent in the middle of a BLIT. A logical screen has four passes.

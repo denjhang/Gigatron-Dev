@@ -3,6 +3,7 @@ from functools import lru_cache
 import hashlib, zipfile, json, runpy, shutil, subprocess
 from PIL import Image
 import sample
+import menu
 import argparse
 args=argparse.ArgumentParser()
 args.add_argument('--mode',type=int,choices=(1,2),default=1)
@@ -276,7 +277,10 @@ def screen(frame, source=MATCH, shift=0):
     if shift:
         image.paste(image.copy(),(shift,0))
     rows=quantize(image)
-    return rows if shift else sample.display(image,rows)
+    if shift:return rows
+    rows=sample.display(image,rows)
+    if source==MATCH and frame in (25,33):return menu.title(rows)
+    return rows
 
 def scored_screen(frame, source):
     rows=screen(frame,source)
@@ -410,6 +414,7 @@ unique = {}
 # on either side. Their other half holds Tao's eight 20x20 actor cells.
 for f in (25,140,240):
     for y,row in enumerate(screen(f)):
+        if f==25 and y>=110:continue
         if f==240 and 76<=y<96:
             row=row[:20]+bytes(120)+row[140:]
         if not any(row[:40]+row[120:]) and row not in unique and len(unique)<40:
@@ -418,12 +423,16 @@ narrow=len(unique)
 assert narrow>=39
 with (OUT/'screens.h').open('w') as h:
     tables(h)
+    encode(h,'menuFont',[menu.font])
+    encode(h,'amp',[bytes(sum(128>>j for j,b in enumerate((12,18,12,21,18,13))
+                                 if b&(16>>i)) for i in range(5))])
     for source,f in [(MATCH,335),(HIT,310)]:
         (source/'bar.bin').write_bytes(b''.join(r[36:124] for r in screen(f,source)[105:107]))
     (OUT/'blink.gtpixels').write_bytes(b''.join(screen(33)))
     for name,frame in [('title',25),('intro',140),('arena',240)]:
         rows = screen(frame)
         (OUT/f'{name}.gtpixels').write_bytes(b''.join(rows))
+        if name=='title':rows[110:]=[bytes(160)]*10
         if name=='arena':
             poses = [(MATCH,240,48),(MATCH,289,50),(ACTIONS,311,48),
                      (ACTIONS,242,48),(ACTIONS,277,48),(LOW,242,48),(LOW,272,48)]
