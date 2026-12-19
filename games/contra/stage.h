@@ -15,15 +15,15 @@ static unsigned origin[4];
 /* Each explosion has its own world anchor and 4-frame sprite sequence.
    The original holds each cel for ten display frames. */
 extern unsigned bridgeCache;
-extern void bridge_base(unsigned,unsigned,unsigned);
+extern void bridge_base(unsigned,unsigned,unsigned,unsigned);
+extern void paint_smoke(unsigned,unsigned);
 static void draw_clouds(void)
 {
-    static const byte smoke[]={0,108,120,107};
     static byte previousPose;
     byte age=logicFrame-started;
     byte mask=age<sizeof(plume)?plume[age]:0;
-    int i,x=origin[0]-8;
-    byte skip=0,changed=dirtyActors||!oldW[2];
+    int x=origin[0]-8;
+    byte skip,left,width,delta=previousPose^mask;
     /* All four bursts fit a single tile-aligned 32x24 patch. Restore
        the terrain once instead of erasing each overlapping sprite. */
     /* An update can cross the end of one burst and the start of
@@ -31,34 +31,35 @@ static void draw_clouds(void)
     if(oldW[2] && oldX[2]!=x){
         int old=oldX[2];
         clip_shots(old+16,32);
-        bridge_base(old,scratch,0);
+        bridge_base(old,scratch,0,32);
         protect(old,48,old+32,72);
         commit(old,48,32,24);
         dirtyActors=3;
-        changed=1;
     }
-    if(!changed && previousPose==mask)return;
-    /* Only burst 1 reaches the first eight rows. Its lower edge
-       overlaps the other bursts, so keep painting it in z order. */
-    if(!changed && !((previousPose^mask)&12))skip=8;
+    /* Each two-bit field covers one 16x16 envelope. On a cache
+       miss or a terrain edit the entire deck must be published. */
+    if(dirtyActors||!oldW[2])delta=255;
+    if(!delta)return;
+    skip=(delta&12)?0:8;
+    left=(delta&3)?0:(delta&204)?8:16;
+    width=((delta&48)?32:(delta&204)?24:16)-left;
     previousPose=mask;
     if(age>=40)clouds=age<44?14:age<48?12:age<54?8:0;
-    clip_shots(16+x,32);
-    bridge_base(x,scratch,skip);
-    for(i=0;mask;i+=4,mask>>=2){
-        byte id=mask&3;
-        if(id)paint(scratch+cloudOffset[i+id],pics[smoke[id]]);
-    }
-    scratch+=makew(skip,0);
-    protect(x,48+skip,x+32,72);
-    commit(x,48+skip,32,24-skip);
-    scratch-=makew(skip,0);
+    clip_shots(16+x+left,width);
+    bridge_base(x,scratch,makew(skip,left),width);
+    /* The opposite outside burst cannot touch a one-sided patch. */
+    if(left==16)mask&=252;
+    else if(width==16 && !left)mask&=207;
+    paint_smoke(scratch,mask);
+    scratch+=makew(skip,left);
+    protect(x+left,48+skip,x+left+width,72);
+    commit(x+left,48+skip,width,24-skip);
+    scratch-=makew(skip,left);
     oldX[2]=x;oldY[2]=48;oldW[2]=clouds?32:0;oldH[2]=24;
     /* The pickup can remain on the bank for several seconds. A burst
        on a different section must not invalidate its saved pixels. */
-    if(oldW[0]||oldW[3]||oldW[6]||
-       (oldW[1] && oldX[1]<x+32 && oldX[1]+oldW[1]>x &&
-        oldY[1]<72 && oldY[1]+oldH[1]>48))dirtyActors=3;
+    if((oldW[0]||oldW[1]||oldW[3]||oldW[6]) &&
+       !isolated(x+left,48+skip,x+left+width,72,2))dirtyActors=3;
 }
 
 static void reset_stage(void)
@@ -67,7 +68,7 @@ static void reset_stage(void)
     for(i=0;i<sizeof(original);i++){
         write_tile(sites[i],original[i]);
     }
-    for(i=0;i<8;i++){land[48+i]=decks[i];land[66+i]=decks[8+i];}
+    for(i=0;i<4;i++)land[24+i]=land[33+i]=56;
     nextWave=at_scroll[0];
     bridgeCache=0;
     bridgeCel=clouds=bridge=section=phase=delay=broken=blast=0;
@@ -137,8 +138,7 @@ static void bridge_tick(void)
         update=bridge_tiles[section*2+phase];
         if(update){
             byte pos=bridge*4+section+phase-1;
-            int col=(pos<4?48:58)+pos*2;
-            land[col]=land[col+1]=104;
+            land[(pos<4?24:29)+pos]=104;
             broken|=1<<pos;
             /* The second write lies entirely inside the new burst.
                draw_clouds will publish terrain and smoke together. */

@@ -298,7 +298,19 @@ def scope():
         # Most slots are empty. Test their widths before calculating
         # any addresses in the other three arrays.
         nohop();label('isolated')
-        MOVQW(7,R13)
+        # Solo runner with no other visible slots except the bridge.
+        # Reject vertically separated smoke before the full slot walk.
+        LD(R12);XORI(5);BNE('.walk')
+        LDWI('oldW');DEEK();BNE('.walk')
+        LDWI(v('oldW')+3);DEEK();BNE('.walk')
+        LDWI(v('oldW')+6);PEEK();BNE('.walk')
+        LDWI(v('oldW')+2);PEEK();BEQ('.alone')
+        LDW(R11);SUBI(48);BLE('.alone')
+        LDW(R9);SUBI(72);BGE('.alone')
+        LDWI(v('oldX')+4);DEEK();STW(R15);SUBW(R10);BGE('.alone')
+        LDW(R15);ADDI(32);SUBW(R8);BLE('.alone')
+        LDI(0);RET()
+        label('.walk');MOVQW(7,R13)
         label('.slot');DEC(R13)
         LDW(R13);ADDWI('oldW');PEEK();BEQ('.next');STW(R14)
         LDW(R13);XORW(R12);BEQ('.next')
@@ -307,7 +319,7 @@ def scope():
         LDW(R13);ADDWI('oldY');PEEK();STW(R15);SUBW(R11);BGE('.next')
         LDW(R13);ADDWI('oldH');PEEK();ADDW(R15);SUBW(R9);BLE('.next')
         LDI(0);RET()
-        label('.next');LD(R13);BNE('.slot');LDI(1);RET()
+        label('.next');LD(R13);BNE('.slot');label('.alone');LDI(1);RET()
 
     def advance():
         tryhop(96);label('advance');PUSH()
@@ -419,12 +431,13 @@ def scope():
         # Cache three 32x8 bands in the unused top eight art pages.
         # A deck write or a new burst origin invalidates the snapshot.
         MOVW(R9,R15);LDWI('bridgeCache');DEEK();XORW(R8);BNE('.miss')
-        # For a partial refresh R10 is the number of top rows
-        # skipped. Both cached strips and video pages advance together.
-        MOVIW(0xf800,R16);MOVQB(3,R17)
-        LD(R10);BEQ('.fetch')
-        ADDSV(32,R16);LDW(R15);ADDHI(8);STW(R15);DEC(R17)
-        label('.fetch');MOVW(R15,T2);MOVW(R16,T3);LDWI(0x0820);BLIT()
+        # R10 = top:left, R11 = width. The scratch rows are linear
+        # while adjacent 8-row cache bands are 32 bytes apart.
+        LDW(R9);ADDW(R10);STW(R15)
+        LD(R10);ADDHI(0xf8);STW(R16);MOVQB(3,R17);MOVQB(8,R11+1)
+        LD(R10+1);BEQ('.fetch')
+        ADDSV(32,R16);DEC(R17)
+        label('.fetch');MOVW(R15,T2);MOVW(R16,T3);LDW(R11);BLIT()
         LDW(R15);ADDHI(8);STW(R15);ADDSV(32,R16);DBNE(R17,'.fetch')
         restore();RET()
         label('.miss');LDWI('bridgeCache');DOKEA(R8)
@@ -480,15 +493,55 @@ def scope():
         LDW(R11);SUBW(R18);STW(R11);BGT('.strip');restore();RET()
 
     def move_badge():
-        # Only isolated, fixed-size badges in a stationary
-        # viewport. Keep all three copies away from the scanning beam.
-        nohop();label('move_badge');PUSH()
+        # R8 slot, R9/R10 screen centre, R11 sprite id. Fast path for
+        # a stationary viewport and an unchanged, fully visible mask.
+        tryhop(190);label('move_badge');PUSH()
+        MOVW(R8,R12);MOVW(R11,R16)
+        LDW(R12);ADDWI('oldPose');PEEK();XORW(R16);BNE('.missItem')
+        LDW(R12);ADDWI('oldW');PEEK();BEQ('.missItem')
+        LDW(R9);SUBI(22);STW(R18);SUBI(117);BGE('.missItem')
+        LDW(R18);BLT('.missItem');ADDW('camera');STW(R18)
+        LDW(R10);SUBI(4);STW(R19);MOVIW(0x080c,R20)
+        LD(R16);XORI(109);BNE('.badge')
+        LD(R18);ADDI(16);ANDI(255);SUBI(245);BGE('.missItem')
+        INC(R19);DEC(R20+1)
+        label('.badge')
+        LDW(R12);LSLW();ADDWI('oldX');STW(R21);DEEK();STW(R8)
+        SUBW('camera');SUBI(117);BGE('.missItem')
+        LDW(R8);SUBW('camera');BLT('.missItem')
+        LDW(R12);ADDWI('oldY');STW(R22);PEEK();STW(R9)
+        LD(R8);ADDI(16);ST(R11);LD(R9);ADDI(8);ST(R11+1)
+        MOVW(R11,R17)
+        LDW(R8);SUBW(R18);JNE('.bounds')
+        LDW(R9);SUBW(R19);JNE('.bounds')
+        LDI(1);POP();RET()
+        label('.missItem');LDI(0);POP();RET()
+        tryhop(142);label('.bounds')
+        # Union of both footprints, including a direction reversal.
+        for a,b,out in ((R8,R18,R10),(R9,R19,R11)):
+            suffix=str(a)
+            LDW(a);SUBW(b);BLT('.smaller'+suffix)
+            MOVW(a,out);MOVW(b,a);BRA('.max'+suffix)
+            label('.smaller'+suffix);MOVW(b,out)
+            label('.max'+suffix)
+        ADDSV(12,R10);LD(R20+1);ADDW(R11);STW(R11)
+        CALLI('isolated');BEQ('.itemSkip')
+        LDW(R10);SUBW(R8);STW(R9);ADDSV(16,R8)
+        MOVW(R17,R15);CALLI('clip_shots')
+        LDW(R21);DOKEA(R18);LDW(R22);POKEA(R19)
+        LD(R18);ADDI(16);ST(R13);LD(R19);ADDI(8);ST(R13+1)
+        MOVW(R15,R8);LDW(R12);LSLW();LDXW(vAC,'under');STW(R9)
+        MOVW(R20,R10);LDI(0);JEQ('.copyItem')
+        label('.itemSkip');LDI(0);POP();RET()
+        tryhop(89);label('.copyItem')
         LD(R8+1);LSLW();SUBI(41);STW(R12)
         label('.wait');LD('videoY');SUBW(R12);ANDI(255);SUBI(65);BLT('.wait')
-        MOVW(R9,R13);MOVW(R11,R14)
-        MOVW(R10,R9);MOVIW(0x080c,R10);CALLI('rect_copy')
-        MOVW(R9,R8);MOVW(R13,R9);CALLI('rect_copy')
-        MOVW(R13,R8);MOVW(R14,R9);CALLI('stamp_badge');POP();RET()
+        CALLI('rect_copy');MOVW(R9,R8);MOVW(R13,R9);CALLI('rect_copy')
+        MOVW(R13,R8);LD(R16);XORI(109);BEQ('.fly')
+        LD(R16);SUBI(124);LSLW();LDXW(vAC,'badgeAddr');STW(R9)
+        CALLI('stamp_badge');BRA('.itemDone')
+        label('.fly');LDWI(v('pics')+218);DEEK();STW(R9);CALLI('paint')
+        label('.itemDone');LDI(1);POP();RET()
 
     def stamp_badge():
         # Copy the four opaque bands of BADGE_FRAME. Only the low byte
@@ -570,6 +623,7 @@ def scope():
         ('IMPORT','bolt'),('IMPORT','born'),('IMPORT','paint'),
         ('EXPORT','rebuild'),('CODE','rebuild',rebuild),
         ('EXPORT','stamp_badge'),('CODE','stamp_badge',stamp_badge),
+        ('IMPORT','pics'),('IMPORT','oldPose'),('IMPORT','badgeAddr'),
         ('EXPORT','move_badge'),('CODE','move_badge',move_badge),
         ('EXPORT','vram_copy'),('CODE','vram_copy',vram_copy),
         ('EXPORT','present'),('CODE','present',present),

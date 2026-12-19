@@ -19,7 +19,7 @@ extern void clip_shots(unsigned,unsigned);
 extern void compose(unsigned,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned,unsigned);
 
 extern void stamp_badge(unsigned,unsigned);
-extern void move_badge(unsigned,unsigned,unsigned,unsigned);
+extern int move_badge(unsigned,unsigned,unsigned,unsigned);
 extern void vram_copy(unsigned,unsigned,unsigned);
 extern void rect_copy(unsigned dst, unsigned src, unsigned wh);
 extern void rect_fill(unsigned dst, unsigned ink, unsigned wh);
@@ -85,7 +85,8 @@ extern unsigned mateDest,mateSize;
 extern unsigned pickupDest,pickupSize;
 extern void write_tile(unsigned,unsigned);
 extern byte bridge,broken,gateHP,tunnelStep;
-static byte oldPose[ACTORS],seenFire,seenJump,pending,deathFrame,deathHold,water;
+byte oldPose[ACTORS];
+static byte seenFire,seenJump,pending,deathFrame,deathHold,water;
 static byte recoil, flash, patrol;
 static unsigned finish;
 static byte aiLeft, aiStep, aiTimer;
@@ -265,7 +266,7 @@ byte weapon,rapid;
 static const byte drops[]={128,129,126,124,125,127};
 /* Six decoded 12x8 icons fit beside the two saved shots on the
    non-scrolling HUD rows, outside the visible 160 columns. */
-static const unsigned badgeAddr[]={0x08b8,0x08c4,0x08d0,0x08dc,0x08e8,0x08f4};
+const unsigned badgeAddr[]={0x08b8,0x08c4,0x08d0,0x08dc,0x08e8,0x08f4};
 #define BADGE(id) badgeAddr[(id)-124]
 static void weapon_hud(void)
 {
@@ -285,11 +286,12 @@ static void hud(void)
     }
 }
 
+#define FLOOR_Y(col) ((col)==201 ? GATE_LEDGE : land[(col)>>1])
 static byte ground(int x)
 {
     int col=(camera+x-16)>>3;
     if(col>=200&&tunnelStep)return 96;
-    return land[col];
+    return FLOOR_Y(col);
 }
 
 static const unsigned floorBit[]={0,1,2,4,8,16,32,64,128,256,512,1024,2048,4096,8192};
@@ -299,7 +301,7 @@ static unsigned surfaces(byte col)
 {
     unsigned mask=LAYERS(col);
     if((col>=48&&col<56)||(col>=66&&col<74)){
-        if(land[col]==104)mask&=0xffbf;
+        if(land[col>>1]==104)mask&=0xffbf;
     }
     if(col>=200&&tunnelStep)mask|=2048;
     return mask;
@@ -348,43 +350,41 @@ static void actor(int id,int x,int foot,int k)
 {
     int w=widths[id],h=heights[id],y=foot-h;
     int l,t,r,b,alone;
-    unsigned pos,retire=0,retireSize;
+    unsigned pos,retire=0,retireSize,dest,size,visible;
+    int ox=oldX[k],oy=oldY[k],ow=oldW[k],oh=oldH[k];
     x+=camera-16-(w>>1);
     l=x;t=y;r=x+w;b=foot;
-    if(oldW[k]){
-        if(oldX[k]==x && oldY[k]==y && oldPose[k]==id && !dirtyActors && !(k==5&&scrolled))return;
-        if(oldX[k]<l)l=oldX[k];
-        if(oldY[k]<t)t=oldY[k];
-        if(oldX[k]+oldW[k]>r)r=oldX[k]+oldW[k];
-        if(oldY[k]+oldH[k]>b)b=oldY[k]+oldH[k];
+    if(ow){
+        if(ox==x && oy==y && oldPose[k]==id && !dirtyActors && !(k==5&&scrolled))return;
+        if(ox<l)l=ox;
+        if(oy<t)t=oy;
+        if(ox+ow>r)r=ox+ow;
+        if(oy+oh>b)b=oy+oh;
         if(r-l>32 || b-t>32){
-            if(k==5 && (oldY[k]>=foot || oldY[k]+oldH[k]<=y)){
+            if(k==5 && (oy>=foot || oy+oh<=y)){
                 /* Emerging from deep water can move more than 32 rows.
                    Keep the swimming pose visible until the landing. */
-                clip_shots(16+oldX[k],oldW[k]);
-                retire=AT((byte)(16+oldX[k]),oldY[k]);
-                retireSize=WH(oldW[k],oldH[k]);
+                clip_shots(16+ox,ow);
+                retire=AT((byte)(16+ox),oy);
+                retireSize=WH(ow,oh);
                 wideScratch=66;
                 rect_copy(scratch+0x4000,under[k],retireSize);
                 oldW[k]=0;
             }else clear_slot(k);
-            l=x;t=y;r=x+w;b=foot;
+            ow=0;l=x;t=y;r=x+w;b=foot;
         }
     }
     /* Isolated actors can reuse the framebuffer plus the previous
        underlay. Rebuild from tiles when crossing another actor. */
     alone=isolated(l,t,r,b,k);
     clip_shots(16+l,r-l);
+    dest=AT((byte)(16+l),t);
+    size=WH(r-l,b-t);
+    visible=l>=camera && r<=camera+128;
     pos=scratch+makew(y-t,x-l);
-    if(alone && !dirtyActors && oldW[k] && l>=camera && r<=camera+128){
-        if(!scrolled && id>=124 && id<=129 && oldPose[k]==id){
-            move_badge(AT((byte)(16+oldX[k]),oldY[k]),AT((byte)(16+x),y),
-                       under[k],BADGE(id));
-            oldX[k]=x;oldY[k]=y;
-            return;
-        }
-        compose(scratch,AT((byte)(16+l),t),WH(r-l,b-t),
-                scratch+makew(oldY[k]-t,oldX[k]-l),pos,under[k],WH(oldW[k],oldH[k]),WH(w,h));
+    if(alone && !dirtyActors && ow && visible){
+        compose(scratch,dest,size,
+                scratch+makew(oy-t,ox-l),pos,under[k],WH(ow,oh),WH(w,h));
     }else{
         if(!alone)dirtyActors|=1;
         rebuild(l,t-8,r-l,b-t,scratch);
@@ -402,16 +402,17 @@ static void actor(int id,int x,int foot,int k)
     }
     if(k==5 && scrolled){
         /* Commit P1 in the same scan interval as the ring offset. */
-        edge(AT((byte)(16+l),t),scratch,WH(r-l,b-t));
+        edge(dest,scratch,size);
         scrolled=0;
-    }else if(k==1 && scrolled && alone && !water && l>=camera && r<=camera+128 &&
+    }else if(k==1 && scrolled && alone && !water && visible &&
              b-t<=24 && (!partner || l>camera+60||r<camera+32)){
-        pickupDest=AT((byte)(16+l),t);pickupSize=WH(r-l,b-t);
-    }else if((k==4||(k==6&&!partner&&alone)) && scrolled && l>=camera && r<=camera+128){
-        mateDest=AT((byte)(16+l),t);mateSize=WH(r-l,b-t);
-    }else if(k==5 && l>=camera && r<=camera+128){
-        present(AT((byte)(16+l),t),scratch,WH(r-l,b-t));
-    }else commit(l,t,r-l,b-t);
+        pickupDest=dest;pickupSize=size;
+    }else if((k==4||(k==6&&!partner&&alone)) && scrolled && visible){
+        mateDest=dest;mateSize=size;
+    }else if(k==5 && visible){
+        present(dest,scratch,size);
+    }else if(visible)vram_copy(dest,scratch,size);
+    else commit(l,t,r-l,b-t);
     if(retire)rect_copy(retire,scratch+0x4000,retireSize);
     oldX[k]=x;oldY[k]=y;oldW[k]=w;oldH[k]=h;
 }
@@ -430,11 +431,15 @@ static void draw_item(struct Item *p,int slot,unsigned offset)
         p->late=1;
         /* Refresh a stationary pose before saving its overlap. Otherwise
            the previous badge can remain inside the player's rectangle. */
-        if(!p->rest && !scrolled)dirtyActors=3;
+        if(!p->rest && !scrolled && oldW[slot] &&
+           (unsigned)(oldX[slot]+11-oldX[5])<oldW[5]+11 &&
+           (byte)(oldY[slot]+7-oldY[5])<oldH[5]+7)dirtyActors=3;
     }else{
+        byte id=p->fly?109:drops[p->type];
+        if(!scrolled && !dirtyActors && move_badge(slot,p->x,p->y,id))return;
         wideScratch=66;
         scratch+=offset;
-        actor(p->fly?109:drops[p->type],p->x,p->y+4,slot);
+        actor(id,p->x,p->y+4,slot);
         scratch-=offset;
     }
 }
@@ -486,7 +491,7 @@ static void draw(void)
         /* Same displayed pixel and pose. */
     }else if(scrolled && !(dirtyActors&(partner?3:2)) && oldW[5] && oldW[5]==widths[heroPose] && oldH[5]==heights[heroPose] &&
        oldY[5]+oldH[5]==heroY && (!clouds || oldY[5]>=72 || heroY<=48 || oldX[5]>=oldX[2]+32) && !blast &&
-       !drop[1].x&&(!drop[0].x||drop[0].x>99||drop[0].x<61) && ((!enemyHP&&!flash)||enemyX>94||enemyX<56) &&
+       (!drop[1].x||drop[1].x>99||drop[1].x<61)&&(!drop[0].x||drop[0].x>99||drop[0].x<61) && ((!enemyHP&&!flash)||enemyX>94||enemyX<56) &&
        (!partner||mateX<=63)){
         slide(AT((byte)(16+oldX[5]),oldY[5]),scratch,WH(oldW[5],oldH[5]),pics[heroPose]);
         oldX[5]+=scrolled;oldPose[5]=heroPose;
@@ -639,7 +644,7 @@ static void hero(byte keys,byte press)
             }
         }
         if(!inAir&&!edgeFall){
-            if((land[col]!=heroY||heroY==104) && !(surfaces(col)&floorBit[heroY>>3])){
+            if((FLOOR_Y(col)!=heroY||heroY==104) && !(surfaces(col)&floorBit[heroY>>3])){
                 edgeFall=1;fallTo=heroY*2+8;
             }else if(heroY==104&&lake[col>>1]){
                 water=0x91|(left<<1);waterTimer=16;
@@ -754,7 +759,7 @@ static void assist(void)
     if(mateX<goal)mateX++;
     else if(mateX>goal)mateX--;
     else moved=scrolled || (pad&3);
-    aim=(mateX==63 && room<12)?land[(camera+47)>>3]:ground(mateX);
+    aim=(mateX==63 && room<12)?land[(camera+47)>>4]:ground(mateX);
     if(mateY<aim)mateY++;
     else if(mateY>aim)mateY--;
     aiLeft=enemyHP?(mateX>enemyX):left;
@@ -975,7 +980,7 @@ static void step(byte keys,byte press)
         }else if(keys==65 && !press && heroX==80 && !halfX && room<12 && !water &&
            !inAir && !edgeFall && !dying &&
            heroY!=104 && (room<2 || bridge>=2 || (!phase&&!section&&!delay) || delay>=2) &&
-           land[(camera+64)>>3]==heroY){
+           land[(camera+64)>>4]==heroY){
             panNES=1;left=0;halfX=1;
             heroPose=runPose[stroll];
             if(++stroll==48)stroll=0;

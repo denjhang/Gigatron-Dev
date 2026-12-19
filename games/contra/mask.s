@@ -40,11 +40,11 @@ def scope():
         # points into a non-wrapping composition patch on this path.
         nohop();label('paint')
         for address in HOT:
-            LDWI(address);XORW(R9);JEQ('mask%d'%address)
+            if address!='torso':LDWI(address);XORW(R9);JEQ('mask%d'%address)
         PUSH();CALLI('masked');POP();RET()
 
     def compile_mask(address,runs):
-        name='mask%d'%address
+        name='mask%s'%address
         data=name+'_pixels'
         pixels=[c for _,row in runs if len(row)>2 for c in row]
         def body():
@@ -54,7 +54,11 @@ def scope():
                 if len(row)==1:POKEQ(row[0])
                 elif len(row)==2:DOKEI(row[0]+256*row[1])
                 else:STW(T2);COPYN(len(row))
-            RET()
+            if address in STRIDE:
+                if STRIDE[address]:
+                    LDW(R8);ADDWI(STRIDE[address]);STW(R8)
+                LDI(0);JEQ('masktorso')
+            else:RET()
         def literals():
             label(data);bytes(*pixels)
         return [('CODE',name,body),('DATA',data,literals,len(pixels),1)]
@@ -69,7 +73,20 @@ def scope():
         BRA('.run')
         label('.done');leave()
 
-    exports=[('EXPORT','paint'),('CODE','paint',paint)]
+    def smoke():
+        # R8 scratch, R9 four packed poses. The compiled masks only
+        # touch T2/T3, so all four anchors can share the same base.
+        nohop();label('paint_smoke');PUSH();MOVW(R8,R10);MOVIW('cloudOffset',R11)
+        label('.next');LD(R9);ANDI(3);BEQ('.skip');STW(R12)
+        LSLW();ADDW(R11);DEEK();ADDW(R10);STW(R8)
+        LD(R12);XORI(1);BNE('.large');CALLI('mask%d'%BURSTS[0]);BRA('.skip')
+        label('.large');XORI(3);BNE('.last');CALLI('mask%d'%BURSTS[1]);BRA('.skip')
+        label('.last');CALLI('mask%d'%BURSTS[2])
+        label('.skip');ADDSV(8,R11);LD(R9);LSLW(6);STW(R12);LD(R12+1);ST(R9);BNE('.next')
+        POP();RET()
+
+    exports=[('IMPORT','cloudOffset'),('EXPORT','paint_smoke'),('CODE','paint_smoke',smoke),
+             ('EXPORT','paint'),('CODE','paint',paint)]
     for address,runs in HOT.items():
         exports.extend(compile_mask(address,runs))
     for name,fn in [('load_art',load),('show_art',show),('masked',masked),('write_tile',tile)]:

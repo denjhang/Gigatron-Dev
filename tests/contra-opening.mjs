@@ -301,12 +301,14 @@ if(process.argv.includes('--options')||process.argv.includes('--demo')||process.
         const item=ptr('drop'),stride=map.fragments.find(f=>f.name==='drop').end-item;
         const starts=[null,null],sections={};
         const measure=(name,dt,dd)=>{
-            const s=sections[name]??={frames:0,draws:0,ticks:0,stall:0,gap:0};
+            const s=sections[name]??={frames:0,draws:0,ticks:0,stall:0,gap:0,slow:0};
             s.frames++;s.draws+=dd;s.ticks+=dt;
+            // Attribute the whole interval to the scene at presentation.
+            if(dd && frames-lastDraw>=5)s.slow++;
             s.gap=dd?0:s.gap+1;
             s.stall=Math.max(s.stall,s.gap);
         };
-        let started=false,prev=0,last=0,draws=0,ticks=0,frames=0,air=0;
+        let started=false,prev=0,last=0,draws=0,ticks=0,frames=0,air=0,lastDraw=0;
         onScan=n=>{
             if(v('state')!==4||v('busy'))return;
             if(!started){started=true;prev=v('ticks');last=r[logic];return;}
@@ -328,16 +330,18 @@ if(process.argv.includes('--options')||process.argv.includes('--demo')||process.
                 }
             }
             const cam=word('camera');
+            measure('all',dt,dd);
             if(falling){air++;measure('air',dt,dd);}
             if(read('clouds'))measure('blast',dt,dd);
             if(cam>=320&&cam<576)measure('bridges',dt,dd);
             if(cam>=1161&&cam<1175)measure('crossing',dt,dd);
             if(r[item+8]&&r[item+stride/2+8])measure('two',dt,dd);
+            if(dd)lastDraw=frames;
             if(word('finish')){
                 for(const [name,s] of Object.entries(sections)){
                     const hz=cpu.hz/104200/s.frames;
                     console.log('section',name,s.frames,'scans',s.draws,'draws',
-                        (s.ticks*hz).toFixed(2),'logic Hz',(s.draws*hz).toFixed(2),'draw Hz',s.stall,'max gap');
+                        (s.ticks*hz).toFixed(2),'logic Hz',(s.draws*hz).toFixed(2),'draw Hz',s.stall,'max gap',s.slow,'intervals >=5 scans');
                 }
                 const rate=cpu.hz/104200/frames;
                 console.log('showcase performance',frames,'scans',ticks,'ticks',draws,'draws',
@@ -799,20 +803,42 @@ if(process.argv.includes('--patches')){
     // fast.s groups these low-memory descriptors under mateDest.
     // The cache tag occupies the first word of that BSS fragment.
     const cache=ptr('mateDest');
-    let job=null,hits=0,pixels=0,bridges=0,shortened=0;
+    const smoke=ptr('paint_smoke'),offsets=ptr('cloudOffset'),pics=ptr('pics');
+    let job=null,hits=0,pixels=0,bridges=0,shortened=0,narrow=0,bursts=0,painting=null;
     cpu.inReg=190;
     for(let i=0;i<104200*510;i++){
         cpu.tick();
         const pc=word(22);
         if(!job&&pc===start&&names[word(26)]==='actor')job=[word(160),word(162),word(164),word(166),word(168)];
         if(!job&&pc===bridgeStart&&names[word(26)]==='draw_clouds'){
-            const skip=word(164);
+            const skip=r[165],left=r[164],width=word(166);
             assert(skip===0||skip===8);
-            if(skip){
-                assert.equal(word(cache),word(160),'partial restore on a cold bridge cache');
-                shortened++;
+            assert([0,8,16].includes(left)&&[16,24,32].includes(width)&&left+width<=32);
+            if(skip||width<32)assert.equal(word(cache),word(160),'partial restore on a cold bridge cache');
+            if(skip)shortened++;
+            if(width<32)narrow++;
+            job=[word(160)+left,40+skip,width,24-skip,word(162)+word(164),true];
+        }
+        if(!painting&&pc===smoke){
+            // Overlay the original run lists independently of the new
+            // assembly dispatch. Include holes and all patch margins.
+            const base=word(160),expected=r.slice(base,base+24*256);
+            for(let mask=word(162),i=0;mask;mask>>=2,i+=4){
+                const cel=mask&3;
+                if(!cel)continue;
+                const at=word(offsets+2*(i+cel));
+                for(let p=32768+word(pics+2*[0,108,120,107][cel]);r[p+2];p+=3+r[p+2])
+                    expected.set(r.subarray(p+3,p+3+r[p+2]),at+word(p));
             }
-            job=[word(160),40+skip,32,24-skip,word(162)+skip*256,true];
+            painting={base,expected};
+        }
+        if(painting&&names[pc]==='draw_clouds'){
+            const {base,expected}=painting;
+            for(let y=0;y<24;y++)for(let x=0;x<32;x++){
+                const i=y*256+x;
+                assert.equal(r[base+i],expected[i],'smoke pixel '+i);
+            }
+            bursts++;painting=null;
         }
         if(job&&names[pc]===(job[5]?'draw_clouds':'actor')){
             if(job[5])bridges++;
@@ -829,7 +855,8 @@ if(process.argv.includes('--patches')){
             hits++;job=null;
         }
     }
-    console.log('Rebuilt',hits,'patches',pixels,'pixels',bridges,'bridge backgrounds',shortened,'partial');
+    console.log('Rebuilt',hits,'patches',pixels,'pixels',bridges,'bridge backgrounds',shortened,'partial',narrow,'narrow',bursts,'smoke overlays');
+    assert(narrow>0&&bursts>0);
     assert(shortened>0&&shortened<bridges);assert(hits>20);process.exit(0);
 }
 if(process.argv.includes('--raster')||process.argv.includes('--river')||process.argv.includes('--bridge-vga')){
@@ -1144,6 +1171,56 @@ if(process.argv.includes('--reward')){
         badgeMask.push(mask);
     }
 
+    // Exercise both moving slots at the real assembly entry. The old
+    // and new rectangles overlap. Verify the restored background too.
+    const landing={...cpu},landingRam=r.slice();
+    // Start away from P1. A near catch deliberately takes the late path.
+    r[p+1]=128;r[p+8]=80;r[p+3]=64;r[p+9]=32;
+    const move=ptr('move_badge');
+    let seek=104200*80;
+    while(--seek && w(22)!==move)cpu.tick();
+    assert(seek,'no stationary item call');
+    const initial={...cpu},snapshot=r.slice();
+    for(const slot of [1,6])for(const id of [109,124,128,129])for(const dst of [92,250]){
+        Object.assign(cpu,initial);r.set(snapshot);
+        const write=(p,x)=>{r[p]=x;r[p+1]=x>>8;};
+        const h=id===109?7:8,top=48,cam=dst-74,old=dst-2;
+        const save=w(ptr('under')+2*slot);
+        write(ptr('camera'),cam);
+        r.fill(0,ptr('oldW'),ptr('oldW')+7);
+        r.fill(0,ptr('shotAddr'),ptr('shotAddr')+8);
+        r[ptr('oldPose')+slot]=id;r[ptr('oldW')+slot]=12;r[ptr('oldH')+slot]=h;
+        write(ptr('oldX')+2*slot,old-16);r[ptr('oldY')+slot]=top+3;
+        write(160,slot);write(162,80);write(164,top+h-4);write(166,id);
+        const addr=(x,y)=>(top+8+y)*256+((dst+x)&255);
+        const bg=(x,y)=>64+((x+13*y)&63);
+        for(let y=0;y<h+3;y++)for(let x=-2;x<12;x++){
+            r[addr(x,y)]=bg(x,y);
+            if(y>=3&&x<10){
+                r[32768+save+(y-3)*256+x+2]=bg(x,y);
+                r[addr(x,y)]=222;
+            }
+        }
+        let left=104200;
+        while(--left && names[w(22)]!=='draw_item')cpu.tick();
+        assert(left,'item did not return');
+        if(id===109&&dst>244){
+            assert.equal(w(24),0,'capsule seam must use scratch');
+            continue;
+        }
+        assert.equal(w(24),1);
+        assert.equal(w(ptr('oldX')+2*slot),dst-16);
+        assert.equal(r[ptr('oldY')+slot],top);
+        const mask=new Int16Array(h*12).fill(-1);
+        for(let q=32768+w(ptr('pics')+2*id);r[q+2];q+=3+r[q+2])
+            mask.set(r.subarray(q+3,q+3+r[q+2]),r[q]+12*r[q+1]);
+        for(let y=0;y<h+3;y++)for(let x=-2;x<12;x++){
+            const inside=x>=0&&y<h,ink=inside?mask[12*y+x]:-1;
+            assert.equal(r[addr(x,y)],ink<0?bg(x,y):ink,'slot '+slot+' sprite '+id+' at '+x+','+y);
+            if(inside)assert.equal(r[32768+save+y*256+x],bg(x,y),'item underlay');
+        }
+    }
+    Object.assign(cpu,landing);r.set(landingRam);
     // Replay a real vCPU call across the ring seam. Sentinel pixels
     // outside the wing outline must survive every one of the six poses.
     const stamp=ptr('stamp_badge');

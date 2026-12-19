@@ -139,6 +139,10 @@ def make(archive,prefix,parts):
     curl[2:]=[n+16 for n in curl[2:]]
     # Adjacent jungle columns have identical collision layers until the gate.
     assert collision[:200:2]==collision[1:200:2] and water[::2]==water[1::2]
+    # Floor heights repeat in each 16-pixel tile, except for the
+    # right half of the gate ledge. Keep its original 8-pixel probe.
+    assert len(floors)==208 and [i for i in range(1,208,2) if floors[i]!=floors[i-1]]==[201]
+    assert all(floors[i]==56 for start in (48,66) for i in range(start,start+8))
     out=[f'#define TITLE_TAIL {tail}u',
          'static const byte font[]='+array(font)+';',
          'static const byte runPose[]='+array([pose for pose in groups[1] for _ in range(8)])+';',
@@ -147,8 +151,8 @@ def make(archive,prefix,parts):
          'const byte spinseq[]='+array([pose for pose in curl for _ in range(5)])+';',
          'static const unsigned levels[]='+array(collision[:200:2]+collision[200:])+';',
          'static const byte lake[]='+array(water[::2])+';',
-         'static byte land[]='+array(floors)+';',
-         'static const byte decks[]='+array(list(floors[48:56])+list(floors[66:74]))+';',
+         'static byte land[]='+array(floors[::2])+';',
+         f'#define GATE_LEDGE {floors[201]}',
          'static const unsigned bridges[]='+array(bridges)+';',
          'static const byte changes[]='+array(updates)+';',
          'static const byte bridge_tiles[]='+array(graphics['block'](bank(0),'exploding_bridge_destroyed_supertile_tbl')+bytes([0x1d]))+';',
@@ -251,7 +255,7 @@ def make(archive,prefix,parts):
         for id in (108,120,107):
             dx=cx-widths[id]//2
             dy=cy-(heights[id]+1)//2
-            assert 0<=dx<=32-widths[id] and 0<=dy<=24-heights[id]
+            assert cx-8<=dx<=cx+8-widths[id] and cy-8<=dy<=cy+8-heights[id]
             offsets.append(dy*256+dx)
     # One byte holds all four 2-bit explosion poses. Phase 1, 2, 3
     # and the final deck burst start at ticks 0, 4, 8 and 14.
@@ -260,11 +264,12 @@ def make(archive,prefix,parts):
     smoke=[sum(plume(t-start)<<(2*i) for i,start in enumerate((0,4,8,14)))
            for t in range(60)]
     out.append('static const byte plume[]='+array(smoke)+';')
-    out.append('static const unsigned cloudOffset[]='+array(offsets)+';')
+    out.append('const unsigned cloudOffset[]='+array(offsets)+';')
     if len(packed)>0x3a00:raise ValueError(f'Sprite bank overflow {len(packed)}')
     print('Title and masks',len(packed))
     # Two 12x8 item underlays occupy the first 24 bytes of these pages.
-    assert max(widths[124:130]+[widths[109]])<=12 and max(heights[124:130]+[heights[109]])<=8
+    assert widths[124:130]==[12]*6 and heights[124:130]==[8]*6
+    assert (widths[109],heights[109])==(12,7)
     packed.extend(bytes(0x3a00-len(packed)))
     for row in pages[48:]:packed.extend(bytes(24)+row)
     assert len(packed)==0x4200
@@ -275,7 +280,7 @@ def make(archive,prefix,parts):
     packed.extend(bytes(0x4800-len(packed)))
     for row in pages[:48]:packed.extend(row+bytes(48))
     assert len(packed)==0x7800
-    out+=['static const unsigned pics[]='+array(sprites)+';',
+    out+=['const unsigned pics[]='+array(sprites)+';',
           'static const byte widths[]='+array(widths)+';',
           'static const byte heights[]='+array(heights)+';']
     return '\n'.join(out)+'\n',pages,packed
@@ -351,7 +356,16 @@ def build(out,header,pages,packed,bolts,cc,compile_gt1,mode,name):
                 runs.append((offset,list(packed[k+3:k+3+length])))
                 k+=3+length
             hot[address]=runs
-        (work/'mask.s').write_text(f'HOT={hot!r}\n'+(HERE/'mask.s').read_text(encoding='utf8'),encoding='utf8')
+        # The three firing strides share the first seven opaque spans.
+        # Normalize to the leftmost pose so scratch never underflows.
+        stride={int(pics[i]):dx for i,dx in ((13,1),(14,257),(15,0))}
+        torso=hot[int(pics[15])][:7]
+        for address,delta in stride.items():
+            assert hot[address][:7]==[(off+delta,row) for off,row in torso]
+            hot[address]=hot[address][7:]
+        hot['torso']=torso
+        bursts=[int(pics[i]) for i in (108,120,107)]
+        (work/'mask.s').write_text(f'STRIDE={stride!r}\nBURSTS={bursts!r}\nHOT={hot!r}\n'+(HERE/'mask.s').read_text(encoding='utf8'),encoding='utf8')
         (work/'fast.s').write_text(f'VIDEO_MODE={mode}\nBOLTS={bolts}\n'+(HERE/'fast.s').read_text(encoding='utf8'),encoding='utf8')
         overlay=(ROOT/'games/block-shooter/game.ovl').read_text(encoding='utf8')
         (work/'game.ovl').write_text(overlay,encoding='ascii')
