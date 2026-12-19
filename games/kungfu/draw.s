@@ -1,7 +1,7 @@
-# Never use the C stack or code above $8000 while bank 2 is selected.
-def enter():
+# Keep the stack and program bank untouched during expansion access.
+def enter(bits=128):
     MOVIW('SYS_ExpanderControl_v4_40','sysFn')
-    LDWI('ctrlBits_v5');PEEK();STW(R23);ANDI(60);ORI(128);SYS(40)
+    LDWI('ctrlBits_v5');PEEK();STW(R23);ANDI(60);ORI(bits);SYS(40)
 
 def leave():
     LDW(R23);SYS(40);RET()
@@ -30,6 +30,30 @@ def fetch_row():
 def bank_copy():
     nohop();label('bank_copy');enter()
     MOVW(R8,T2);MOVW(R9,T3);LDW(R10);BLIT()
+    leave()
+
+def actor_copy():
+    nohop();label('actor_copy');enter(192)
+    MOVW(R8,T2);MOVW(R9,T3);LDW(R10);BLIT()
+    leave()
+
+def expand_actor():
+    # R8 points at the first pixel in the forward cell, R9 at its
+    # reflection. Each 64-column slot contains two 30-pixel cells.
+    nohop();label('expand_actor');enter(192)
+    LD(R8);ANDI(192);ST(T2)
+    LD(R8+1);STW(R12);LD(R11+1);ADDW(R12);SUBI(20);ST(T2+1)
+    MOVIW(0,T3);LDWI(0x1440);FILL()
+    MOVIW('SYS_LSRW4_50','sysFn')
+    label('.row');MOVW(R8,T2);MOVW(R9,T3);MOVW(R10,R12)
+    LD(R11);ST(R13)
+    label('.pair');PEEKV(R12);ST(R14);ANDI(15)
+    for j in range(2):
+        if j:LD(R14);SYS(50)
+        ADDWI(0x2490);PEEK();POKE(T2);POKE(T3);INC(T2);DEC(T3)
+    INC(R12);DBNE(R13,'.pair')
+    INC(R8+1);INC(R9+1);INC(R10+1);DBNE(R11+1,'.row')
+    MOVIW('SYS_ExpanderControl_v4_40','sysFn')
     leave()
 
 def black():
@@ -120,10 +144,8 @@ def generate(i, runs):
     fx=i-len(MASKS)-len(MIRRORS)
     idx=i-len(MASKS)
     edge=0
-    if 0<=idx<len(ORIGINS):edge=ORIGINS[idx]+26
-    for start in (14,30,37):
-        if 0<=idx-start<3:
-            edge=(0x4cdc,0x5da0,0x5dbe)[idx-start]+(30 if start==14 else 24)
+    if (0 if VIDEO_MODE==1 else 2)<=idx<len(ORIGINS):edge=ORIGINS[idx]+26
+    if VIDEO_MODE==1 and 14<=idx<17:edge=(0x4cdc,0x5da0,0x5dbe)[idx-14]+30
     if edge:
         encoded=[v for d,row in runs for v in [d&255,d>>8,len(row)]]+[255]
         def compact():
@@ -135,7 +157,7 @@ def generate(i, runs):
     # Keep stack space above the final mask. Use shared span code for
     # odd-X jump variants and retain inline code for common hit phases.
     compact_pose=i in (4,5,6,7,10,11,12,13,15,17,19,21,22,23,24)
-    compact_mirror=28<=i<70 and i not in (40,41,42,55)
+    compact_mirror=28<=i and fx<0 and i not in (40,41,42,55)
     if VIDEO_MODE==1 and i in (2,3,25,26,27,40,41,42,55):compact_pose=True
     if compact_pose or compact_mirror or (fx>=0 and fx not in (0,2,3,4,15,16)):
         atlas=i<len(ORIGINS)
@@ -166,9 +188,9 @@ items=[('EXPORT','erase'),('CODE','erase',clear),('EXPORT','blit'),('CODE','blit
 items.append(('CODE','unpack',unpack))
 items.append(('CODE','atlas_spans',atlas_spans))
 items.append(('CODE','reversed_spans',reversed_spans))
-for name,fn in [('load_rows',load_rows),('fetch_row',fetch_row),('bank_copy',bank_copy),('black',black),('mirror',mirror)]:
+for name,fn in [('load_rows',load_rows),('fetch_row',fetch_row),('bank_copy',bank_copy),('actor_copy',actor_copy),('expand_actor',expand_actor),('black',black),('mirror',mirror)]:
     items.extend([('EXPORT',name),('CODE',name,fn)])
-    if name in ('load_rows','fetch_row','bank_copy'): items.append(('PLACE',name,0x200,0x6ff))
+    if name in ('load_rows','fetch_row','bank_copy','actor_copy','expand_actor'): items.append(('PLACE',name,0x200,0x6ff))
 items.extend([('EXPORT','spark'),('CODE','spark',spark)])
 for i,runs in enumerate(MASKS+MIRRORS+SPARKS):
     items+=generate(i,runs)

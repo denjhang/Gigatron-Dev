@@ -7,7 +7,9 @@ import menu
 import argparse
 args=argparse.ArgumentParser()
 args.add_argument('--mode',type=int,choices=(1,2),default=1)
-mode=args.parse_args().mode
+args.add_argument('--trial',action='store_true',help='leave the watched browser build unchanged')
+opts=args.parse_args()
+mode=opts.mode
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -68,6 +70,12 @@ if not (IDLE/'1660.rgba').exists():
     buttons.write_text(json.dumps([8 if 30<=f<34 else 0 for f in range(1700)]))
     subprocess.run(['node',HERE/'reference.mjs','1700',buttons,IDLE,'--ram-only',
                     '--pixels=1348,1404,1443,1550,1660'],check=True)
+for actor in (4,5):
+    dest=OUT/f'late{actor}'
+    if not (dest/'308.rgba').exists():
+        subprocess.run(['node',HERE/'reference.mjs','311',OUT/'idle.json',dest,
+                        '--ram-only','--hide-lee','--late-atlas',f'--stage={actor}',
+                        '--pixels='+','.join(str(244+8*i) for i in range(9))],check=True)
 WANG=OUT/'poses'
 if not (WANG/'308.rgba').exists():
     subprocess.run(['node',HERE/'reference.mjs','310','wang',WANG,'--hide-lee','--wang-atlas'],check=True)
@@ -220,6 +228,12 @@ def tables(h):
                 shifted=pic.crop((1,0,w+1,hgt))
                 extra_kicks.append([(256*j+m.start(),list(m.group())) for j,r in enumerate(quantize(shifted))
                                   for m in re.finditer(rb'[^\x00]+',r[16:-16])])
+    for i in (3,4):
+        for key,base,n in [('Ranges',0x247e,6),('Strike',0x235d,27),('Body',0x21f5,72)]:
+            encode(h,'actor'+key+str(i+1),[prg[base+i*n:base+(i+1)*n]])
+        move={3:6,4:3,5:2,2:4,1:8,7:0} if i==3 else {5:4,2:6,1:3,3:5,4:2}
+        encode(h,'actorMoves'+str(i+1),[bytes(move[prg[0x2d57+4*i+prg[0x2bce+j]]] for j in range(9))])
+    encode(h,'lateTiming',[prg[0x2a88:0x2a8e]])
     encode(h,'taoRanges',[prg[0x2484:0x248a]])
     encode(h,'taoStrike',[prg[0x2378:0x2393]])
     encode(h,'taoBody',[prg[0x223d:0x2285]])
@@ -411,7 +425,7 @@ for source in (JUMP,FLY):
 unique = {}
 # Store two 80-pixel strips side by side in the boot framebuffer. The
 # first 40 rows are centred backgrounds with at least 40 blank columns
-# on either side. Their other half holds Tao's eight 20x20 actor cells.
+# on either side. Their other half holds packed fighter data.
 for f in (25,140,240):
     for y,row in enumerate(screen(f)):
         if f==25 and y>=110:continue
@@ -486,23 +500,80 @@ for state in (3,4,5,6):
                     for m in re.finditer(rb'[^\x00]+',r[::-1] if flip else r)])
 print(len(unique),'unique rows')
 assert max(unique.values())<112
-extra=[bytearray() for _ in range(20)]
-for i in range(8):
-    f=1966+8*i if i<7 else 1413
-    pic=screen(f,TAO)
-    start=84 if i<6 else 80 if i==6 else 61
-    rows=[r[start:start+20] for r in pic[76:96]]
-    if i==7:
-        rows[:8]=[bytes(20)]*8
-    for dst,r in zip(extra,rows):dst.extend(r)
-    if i<7:
-        mirrors.append([(256*j+m.start(),list(m.group())) for j,r in enumerate(rows)
-                        for m in re.finditer(rb'[^\x00]+',r[::-1])])
-# $EC77 selects the short high strike, animation 8.
-rows=[r[84:104] for r in screen(2030,TAO)[76:96]]
-for flip in (False,True):
-    sparks.append([(256*j+m.start(),list(m.group())) for j,r in enumerate(rows)
-                   for m in re.finditer(rb'[^\x00]+',r[::-1] if flip else r)])
+# Capture both fighters independently, without forcing a pose or hiding Lee.
+for k in (4,5):
+    dest=OUT/f'open{k}'
+    if not (dest/'240.rgba').exists():
+        subprocess.run(['node',HERE/'reference.mjs','242',OUT/'idle.json',dest,
+                        '--ram-only',f'--stage={k}','--pixels=240'],check=True)
+    (dest/'240.gtpixels').write_bytes(b''.join(screen(240,dest)))
+
+# Store two palette indices per byte. Expand both orientations once per
+# stage in bank 3. The original anchor (NES X=152) maps to column 12.
+palette=bytes((0,3,5,6,8,19,26,27,39,47,54,63))
+blocks={k:[bytearray(80) for _ in range(18)] for k in range(2,6)}
+spec=[]
+for k in range(2,6):
+    col=0
+    for i in range(9):
+        if k==3 and i==8:
+            spec.append(bytes(4))
+            continue
+        if k==2:pic=screen(1966+8*i,TAO)
+        elif k==3:pic=screen(3742+8*i,CHAIN)
+        else:pic=screen(244+i*8,OUT/f'late{k}')
+        x=76 if (k,i)==(5,8) else 80
+        rows=[r[x:x+30] for r in pic[76:96]]
+        if k==5:
+            # Mu has a one-pixel black seam at the arm and a white belt.
+            # Preserve thin enclosed ink and make the skin edge distinct
+            # where the original meets the white trousers.
+            src=Image.frombytes('RGBA',(256,240),(OUT/f'late5/{244+i*8}.rgba').read_bytes())
+            px=src.convert('RGB').load()
+            rows=list(map(bytearray,rows))
+            for y,row in enumerate(rows):
+                for u,v in enumerate(row):
+                    if v not in (27,47):continue
+                    a,b=2*(x+u-16),152+2*y
+                    if any(px[m,n]==sample.BLACK and
+                           (px[m-1,n] in sample.SKIN and px[m+1,n] in sample.SKIN or
+                            px[m,n-1] in sample.SKIN and px[m,n+1] in sample.SKIN)
+                           for m in (a,a+1) for n in (b,b+1)):
+                        row[u]=5
+                    elif y<19 and rows[y+1][u]==63:row[u]=27
+        if k==3:
+            # The spinning chain is a separate background pattern.
+            rows[2:4]=[r.replace(b'\x3f',b'\0') for r in rows[2:4]]
+            if i!=7:
+                left=0 if i==6 else 4
+                rows=[bytes(left)+r[left:left+20]+bytes(10-left) for r in rows]
+        assert not any(b''.join(rows[:2]))
+        top=next(j for j,r in enumerate(rows) if any(r))
+        cols=[j for r in rows for j,v in enumerate(r) if v]
+        left=min(cols)
+        width=(max(cols)-left+2)//2
+        assert left+2*width<=30
+        # Mu's flying attack shares the unused end of Lang's block.
+        spill=(k,i)==(5,8)
+        if spill: col=64
+        assert col+width<=(64 if k==4 else 80),(k,i,col,width)
+        block=blocks[4 if spill else k]
+        for j,r in enumerate(rows[top:]):
+            for p in range(width):
+                a,b=r[left+2*p:left+2*p+2]
+                block[j][col+p]=palette.index(a)+16*palette.index(b)
+        spec.append(bytes((left,top,80 if spill else col,width)))
+        col+=width
+        (OUT/f'actor-{k}-{i}.raw').write_bytes(b''.join(rows))
+with (OUT/'screens.h').open('a') as h:
+    encode(h,'actorPalette',[palette])
+    encode(h,'actorSpec',spec)
+    for k in (4,5):
+        encode(h,'actorName'+str(k),[r[104:120] for r in screen(244,OUT/f'late{k}')[109:114]])
+extra=[a+b for a,b in zip(blocks[2],blocks[4])]+[bytes(160)]*2
+chen_rows=blocks[3]+blocks[5]
+# Preserve the effect IDs used by game.c. Tao's high strike is a cell now.
+sparks.extend(([],[]))
 assert len(sparks)==15 and len(flames)==2
 sparks.extend(flames)
 sparks.append(punch_flash)
@@ -511,19 +582,20 @@ for i in (0,2):
 sparks.append(chain_flash)
 assert len(sparks)==21 and len(extra_kicks)==2
 sparks.extend(extra_kicks)
-chen_rows=[bytearray() for _ in range(36)]
-for i in range(8):
-    frame=3742+i*8
-    pic=screen(frame,CHAIN)
-    start=80 if i==6 else 82 if i==7 else 84
-    rows=[r[start:start+20] for r in pic[78:96]]
-    # The spinning chain is a background pattern, animated separately.
-    rows[:2]=[r.replace(b'\x3f',b'\x00') for r in rows[:2]]
-    for dst,r in zip(chen_rows[(i//4)*18:],rows):dst.extend(r)
-    if i!=7:
-        mirrors.append([(256*(j+2)+m.start(),list(m.group())) for j,r in enumerate(rows)
-                        for m in re.finditer(rb'[^\x00]+',r[::-1])])
-assert all(len(row)==80 for row in chen_rows)
+rows=[r[61:81] for r in screen(1413,TAO)[84:96]]
+sparks.append([(256*j+m.start(),list(m.group())) for j,r in enumerate(rows)
+               for m in re.finditer(rb'[^\x00]+',r)])
+# OAM $D0/$D1 use palette entry 3 (white) at odd Y. Keep single
+# points at reduced intensity so the two spokes remain distinguishable.
+with zipfile.ZipFile(next((PROJECT/'games').glob('Yie*Japan*1.4*.zip'))) as z:
+    chr_data=z.read(z.namelist()[0])[16400:]
+for tile in (0xd0,0xd1):
+    k=4096+tile*16
+    bits=bytes([0])+chr_data[k:k+8]+bytes([0])
+    rows=[bytes((0,42,63,63,63)[sum(((v>>x)&3).bit_count() for v in bits[y:y+2])]
+                for x in (6,4,2,0)) for y in range(0,10,2)]
+    sparks.append([(256*j+m.start(),list(m.group())) for j,r in enumerate(rows)
+                   for m in re.finditer(rb'[^\x00]+',r)])
 (OUT/'game.c').write_text(f'#define VIDEO_MODE {mode}\n'+(HERE/'game.c').read_text())
 (OUT/'audio.s').write_text(f'VIDEO_MODE={mode}\n'+(HERE/'audio.s').read_text())
 (OUT/'draw.s').write_text(f'VIDEO_MODE={mode}\nORIGINS={origins!r}\nMASKS={masks!r}\nMIRRORS={mirrors!r}\nSPARKS={sparks!r}\n'+(HERE/'draw.s').read_text())
@@ -564,7 +636,7 @@ sidecar.replace(OUT.parent/(name+'.map.json'))
 live=OUT.parent/name
 if not live.exists() or live.read_bytes()!=target.read_bytes():
     target.replace(live)
-if mode==1:
+if mode==1 and not opts.trial:
     # Publish a complete pair for the browser's watch endpoint.
     for ext in ('.map.json',''):
         src=OUT.parent/(name+ext)

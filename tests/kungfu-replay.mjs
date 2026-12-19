@@ -610,7 +610,11 @@ function replayChen(cpu,ram,vars,inputs){
   }
   if(existsSync(dir+ref+'.gtpixels')){
    samples++;
-   const screen=Buffer.concat(Array.from({length:120},(_,y)=>cpu.ram.slice(256*(8+y),256*(8+y)+160)));
+   // The stage card aliases blank rows while the hidden pages unpack poses.
+   const screen=Buffer.concat(Array.from({length:120},(_,y)=>{
+    const addr=256*cpu.ram[256+2*y];
+    return cpu.ram.slice(addr,addr+160);
+   }));
    const target=read(dir+ref+'.gtpixels');
    write(dir+ref+'.gt',screen);
    let diff=0;

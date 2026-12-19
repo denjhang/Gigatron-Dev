@@ -43,6 +43,10 @@ board.apu.writeToRegister=function(addr,value){
  return write.call(this,addr,value);
 };
 const frames=Number(process.argv[2]??600);
+// Stage-select captures are for art extraction and isolated stage tests.
+// Normal input-only recordings never enter this branch.
+const stage=Number(process.argv.find(a=>a.startsWith('--stage='))?.slice(8)||1);
+if(!Number.isInteger(stage)||stage<1||stage>5)throw Error('stage 1..5');
 const spar=process.argv[3]==='spar'||process.argv[3]==='spar2';
 const opponents=process.argv[3]==='spar2'?2:1;
 const inputs=spar?[]:process.argv[3]==='wang'?Array.from({length:frames},(_,f)=>f>=30&&f<34?8:f>=285?128:0):process.argv[3]?JSON.parse(fs.readFileSync(process.argv[3],'utf8')):[];
@@ -62,13 +66,22 @@ for(let f=0;f<frames;f++){
  board.renderBuffer.clearBuffer();
  priority.fill(0);
  events.length=0;
+ if(f===113&&stage>1){
+  const ram=board.memory.ramPage;
+  ram[0x61]=stage;
+  ram[0x63]=ram[0x68]=stage-1;
+ }
  // Isolated graphics extraction only. Never use this mode for input comparisons.
  const atlasStart=process.argv.includes('--chen-atlas')?3736:process.argv.includes('--tao-atlas')?1960:238;
- if(['--wang-atlas','--tao-atlas','--chen-atlas'].some(k=>process.argv.includes(k)) && f>=atlasStart){
+ if(['--wang-atlas','--tao-atlas','--chen-atlas','--late-atlas'].some(k=>process.argv.includes(k)) && f>=atlasStart){
   const ram=board.memory.ramPage;
   ram[0xce]=Math.floor((f-atlasStart)/8)%9;
   ram[0x71]=152; ram[0x72]=0;
   ram[0xc2]=12; ram[0xdd]=0;
+  if(process.argv.includes('--late-atlas')){
+   ram[0xcb]=152;ram[0xca]=191;ram[0xcf]=0;
+   ram[0xc3]=0;
+  }
  }
  board.doFrame();
  const ram=Buffer.from(board.memory.ramPage);

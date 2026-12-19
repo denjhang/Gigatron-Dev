@@ -529,3 +529,11 @@ PLAY 右侧按 50 Hz 乐曲拍数显示当前时间、总时间和进度，循�
 复用 GT 魂斗罗的 Gigatron 标识、菜单字形与底部署名，增加声音试听、自动演示开关和一至三关起始选择。原作标题及版权行保留。LEVEL 2 目前只调高近身出招概率。镜像动作复用常驻图集，Mode 2 演示避免一次刷新连续推进两条指令。
 
 Mode 1 实测从标题进入设置、试听、关闭演示、等待 320 帧及选关通过。演示读到 40 条指令，两名角色均无整帧消失。命中闪光 39 帧，得分显示 29 帧。Mode 2 的 --demo、--pictures 和设置操作通过。音序两声道 1792 拍及 tests/verify.py 的四项检查通过。网页及随库 GT1 的 SHA-256 为 0e1da1c234a49f16f6ee0f4bfe526281414500ada4c19df98eacfb49e9bbe91c。
+
+## 2026-12-20 GT 功夫后两关、关卡循环和命中特效
+
+在 codex/kung-fu 上使用本地 WebNES 采集 Lang、Mu 和原版飞镖，35 个后续关卡动作压缩为每字节两个调色板索引。关卡介绍时在隐藏页解压，缓存两种朝向。OPTIONS 增加第四、五关。Mu 胜利结算后回到 Wang，计分与关卡号继续。修正飞镖擦写间隙和 Wang 出腿时的绘制耗时。网页及仓库 GT1 为 Mode 1，63,422 字节，SHA-256 为 d9abce196408d7689bc7b2fdd84227aa2a8ee099834b6c3986e01d060aadd3f1。未加入 NES ROM。
+
+运行 python games/kungfu/build.py 和 node tests/kungfu-loops.mjs m1 50，50 次第一关冷启动加整段演示共 82,560 帧，4 胜 46 负，5,178 次倒地扫描样本，未触发裤色整帧消失、奖励残字和图集损坏检查。演示 40 条指令。node tests/kungfu-vga.mjs m1 的 hit 和 match 均连续显示 39 帧特效，得分 29 帧。options 2 至 5 验证菜单和 70 张正反姿势，第四、五关 special 和 win 检查受击与过关，第四关 retry 在 5,304 拍后回到标题。对照 WebNES F240，第四关开场像素差 0，第五关有 9 个刻意保留的细节差异。
+
+Mode 2 重建与已测试版本 SHA-256 相同，kungfu-replay.mjs 默认动作及 --demo、--pictures、--parry、--tao、--win、--dodge、--round、--noise、--chen 均通过。陈的 38 帧图像检查通过，读取 videoTable 避免把解压中的隐藏页当成显示内容。kungfu-audio.mjs 两路 1,792 拍和 64 种噪声读序通过。tests/verify.py 四项通过。确认网页本地 GT1 与发布版本逐字节相同。尚缺奖励关和后续轮次难度递增，Lang 同屏仅一枚飞镖，Mu 飞扑高度及决策简化，后两关尚未做整局逐帧同输入对拍。

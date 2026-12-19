@@ -54,7 +54,76 @@ if(scene==='options'){
  tap(16,208);
  assert.equal(v('level'),stage);
  snap('stage-'+stage);
- tick(480);
+ if(stage>=4){
+  const ref=read(dir+'open'+stage+'/240.gtpixels'),screen=picture();
+  const delta=[];
+  for(let i=0;i<ref.length;i++)if(ref[i]!==screen[i])delta.push(i);
+  // Mu's arm seam and trouser edge preserve nine enclosed source details.
+  assert.deepEqual(delta,stage===4?[]:[85*160+90,85*160+98,
+   ...[93,94,95,96,97,99,100].map(x=>87*160+x)],'WebNES opening frame');
+ }
+ if(stage>1){
+  for(let i=0;i<(stage===3?8:9);i++){
+   const ref=read(dir+'actor-'+stage+'-'+i+'.raw');
+   const addr=0x18000+(i%4)*0x1400+64*(i>>2);
+   for(let y=0;y<20;y++){
+    const row=ref.subarray(30*y,30*y+30),a=addr+256*y;
+    assert(cpu.ram.slice(a,a+30).every((v,x)=>v===row[x]),'pose '+i+' row '+y);
+    assert(cpu.ram.slice(a+32,a+62).every((v,x)=>v===row[29-x]),'mirror '+i+' row '+y);
+   }
+  }
+ }
+ const route=process.argv[5];
+ if(route==='special' || route==='win'){
+  assert(stage===4||stage===5);
+  const win=route==='win';
+  let special=0,first=0,finished=false,visible=0;
+  for(let f=0;f<2700;f++){
+   const dx=v('enemy')-v('leeX');
+   const step=dx>0?1:2;
+   // Approach Lang for a kick. Use the directional high kick against Mu.
+   const spar=Math.abs(dx)>(stage===4?28:32)?step:f%2?(stage===4?64:65):0;
+   tick(1,win?spar:f<75?2:0);
+   if(!win && (stage===4?v('zone'):v('state')===8)){
+    special++;
+    if(stage===4){
+     const star=picture().subarray(160*78,160*83);
+     if(star.includes(42)){
+      if(++visible===12)snap('shot-4');
+     }
+    }else if(special===6)snap('fly-5');
+   }
+   if(!win && v('damage')){first=f;break;}
+   if(win && v('level')!==stage){
+    assert.equal(v('level'),stage===4?5:1);
+    assert.equal(v('stageNumber'),stage+1);
+    tick(180);
+    assert.equal(v('damage')+v('loss'),0);
+    snap('next-'+stage);
+    finished=true;
+    break;
+   }
+  }
+  if(win)assert(finished,'stage transition');
+  else {
+   assert(special>5&&first>0,'special attack and impact');
+   if(stage===4)assert(visible>=12,'shuriken visible');
+  }
+  console.log({stage,route,first,special,visible,finished});
+ }else if(route==='retry'){
+  assert.equal(stage,4);
+  const lives=[v('lives')];
+  let f=0;
+  for(;f<11500 && v('level')===4;f++){
+   tick(1,f%230<75?2:0);
+   if(v('lives')!==lives.at(-1))lives.push(v('lives'));
+  }
+  assert.deepEqual(lives,[2,1,0,2]);
+  tick(45);
+  assert(picture().equals(read(dir+'title.gtpixels')),'title after game over');
+  console.log('Returned to title after',f,'ticks',lives);
+  process.exit(0);
+ }else tick(480);
  assert(v('enemy')>0&&v('enemy')<240);
  console.log('Title, FX, music, demo disable and stage selection passed',stage,v('enemy'),v('damage'));
  process.exit(0);
