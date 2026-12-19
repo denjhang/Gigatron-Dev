@@ -482,3 +482,44 @@ PLAY 右侧按 50 Hz 乐曲拍数显示当前时间、总时间和进度，循�
 - Rewrote the root README with download options, GLCC setup, single-track and catalog builds, the controls and all twelve settings, display and sound behavior, emulator setup, tests and other programs. Distinguished the pinned pt3-2026.12.15-scope binaries from the current player branch. Left the separate manual unchanged.
 - Checked the five release assets against GitHub metadata and all four local ZIPs against SHA256SUMS.txt. Verified Markdown links against tracked paths and all eleven section anchors. In an isolated source tree without the optional ZXTune helper, both documented builders produced the same 49,905-byte GT1 from Spleen.pt3. Verified the local server index and GT1 response and ran a 600-frame mode 2 replay.
 - Passed tests/verify.py, all 20 Node tests, tests/pt3-settings.py and git diff --check. The Windows release UI was not retested. No player binaries or release assets were changed.
+
+## 2026-12-19 GT 功夫 128K7 Mode 2
+
+- 在 codex/kung-fu 工作树用本地 Rev 1.4 和 WebNES 生成对拍资料，加入王的胜负演出、剩余体力计分、胜利音乐、第二关换图与陶的首发火球。沿用魂斗罗的 GT 噪声表和轮换方式。未修改系统 ROM。
+- 修复绘制分派代码跨页覆盖返回地址导致第 646 帧重开的问题。最新 GT1 为 59,467 字节，网页服务返回内容与本地一致。
+- 运行 games/kungfu/build.py、tests/kungfu-audio.mjs 和 tests/kungfu-replay.mjs 默认及 --noise、--round、--win、--tao。胜利后 304 帧音频控制值通过，陶的首发中段火球第 2090 帧命中。相同输入的首关第二次交锋仍有分歧，详细帧号、复现步骤及未完成项见 games/kungfu/README.md。
+
+## 2026-12-19 功夫第二关火球与近战
+
+- 按 $DECE 和 $DF4F 实现击破火球加 100 分、陶短暂停步与命中音效。按 $EC75 区分陶的步进和近身出招，加入上段打击和连续后撤。绘制使用前一帧 OAM 位置，碰撞使用当前坐标。
+- 提前解码棍招，去掉受击重画时重复的重叠区域复制。GT 模拟器每帧 104200 周期，命中王的第 305 帧在周期 102226 回到战斗函数，调整前在下一帧周期 8826 才完成同一段火花绘制。
+- 重建 GT1，运行默认回放、--win、--round、--noise、--tao、--parry、--dodge 和音乐回放。--parry 的 45 帧 160×22 采样全部一致。各自通过首关后使用相同按键，陶的空闲回放第 2179 帧首次出现位置或姿势分歧。后三名对手、循环、演示及 AI 对齐仍未完成。详见 [功夫测试说明](../games/kungfu/README.md)。
+
+## 2026-12-19 功夫标题演示与第三关
+
+- 标题连续空闲 300 帧后，按本地原版 40 条指令驱动李与王交手。演示保留音效，禁用背景音乐、计分和扣血。GT 冷启动第 18 帧标题完整，第 318 帧触发演示。验证了自动返回、方向键重置计时、A 退出和 Start 手动开局。方向高踢按横坐标奇偶分别缩图，83 帧局部画面与 WebNES 一致。
+- 新增打赢陶后进入陈的流程、链击和格挡。复用显存图块并将陈的图像放入扩展内存。手柄回放在第 3147 帧进入第三关，按关卡切换对齐 WebNES，两轮链击命中帧一致，38 帧采样扣除不同过关分数区域后无像素差。
+- 运行构建、默认回放、--demo、--chen、--parry、--dodge、--tao、--win、--round、--noise 和音序回放。GT1 共 65,071 字节，网页服务返回内容与构建逐字节相同。首跳有 4 帧位置或姿势偏差，整段演示时长、AI、后续关卡与循环仍需完善。详见 [功夫测试说明](../games/kungfu/README.md)。
+
+## 2026-12-19 功夫原版图形采样和人物肤色
+
+- 对照本库魂斗罗的 graphics.py 和 WebNES 实际输出，删除手绘预览试稿。sample.py 从原版图块选择笔画采样点，按覆盖率转换标题和牌匾，保留字距和牌匾大小。窗格及砖瓦按原图重复周期取样。启动显存分为 40 条窄行和 72 条普通行，重排陶和陈的图集。
+- 人物从原版动作提取，按局部明暗保留眼睛、手臂和腰带细节。李和王的肤色采用浅暖色和金棕色，弱化原先的粉红偏色。GT 色阶有限，结果略偏黄。修复站姿和移动姿势间双眼粘连、转身时侧脸暗点偏移及锁链火花交界偏色。人物尺寸、碰撞、128K7 ROM 和网页模拟器未改。
+- 运行构建、默认回放、--pictures、--chen、--parry、--round、--demo、--tao、--win、--dodge、--noise 和音序回放，均通过。第 19 帧标题完整，第 319 帧触发演示。逐帧核对普通攻击、高踢和蹲攻各 83 帧，7 张原图的正向与镜像转换在角色区一致。最新 GT1 为 64,765 字节，网页返回内容已核对。跳跃、叠图和 AI 时序仍有差异，见 [图像对照与实测](../games/kungfu/README.md)。
+
+## 2026-12-20 功夫贴身打击火花
+
+- 对照 WebNES 精灵表和 GT 实际显存，确认王击中李时第 330 帧蓝白火花整帧漏画。旧版在第 331 帧第 16424 个时钟才从绘制返回。缩小步行和出腿重叠时的重绘区域，优化李命中时王从防守切换到出腿的复制顺序，并按原版 CHR 的各象限保留火花尖角。新版本在第 330 帧第 97018 个时钟返回，每帧预算 104200。
+- --pictures 逐帧核对两条轨迹的 OAM、火花位置和亮点，比较第 300 至 338 帧的红色火花以及第 330 至 368 帧的蓝白火花，前后各多查一帧。两组各 39 帧通过。新增 tests/kungfu-pictures.py 的 impact-comparison.png 对照图。原版 8×8 图块缩小后仍有细节损失，整体对战区保留独立误差统计。
+- 将奇数横坐标的跳跃图案改用共享绘制代码，复查高踢和自动演示后图案数据仍完整。本轮构建为 64,493 字节，与网页返回值一致。默认、--pictures、--demo、--parry、--chen、--round、--dodge、--win、--tao、--noise 和音序测试通过。其他姿势和对手尚未逐一核对火花，复现方法见 [功夫测试说明](../games/kungfu/README.md)。
+
+## 2026-12-20 功夫转为 Mode 1，检查人物闪烁和打击计分
+
+- 对照魂斗罗分支 185b1f5 和当前工作区的屏外合成、VGA 采集。用擂台重复行腾出 20 页，合成跳跃、越身和受击区域。对战按键按中断采集，王关中断更新旋律时保护 vCPU7 BLIT 的 sysArgs7。按 WebNES 原始精灵边缘修正王的眉眼，分开采样原卡得分图块中的两个零。
+- 默认构建 64,664 字节，SHA-256 为 3f9fe8a6ee442bf0a2032daa8fb955d340b53de59e18378245d2f41f31453c49。本机 8767 网页、ROM、映射和 GT1 均返回 200，下载字节与本地相同。运行 tests/kungfu-vga.mjs 的 m1 demo、hit、match 和 m2 demo，以及 tests/kungfu-audio.mjs。Mode 1 演示 40 条指令、1051 帧均保留双方裤色，两帧粉裤偏少。切换前的 Mode 2 对照有 33 帧无粉裤。两种打击火花各连续 39 帧，浮字 29 帧。双脉冲 1792 拍和噪声顺序通过。
+- Mode 2 默认、pictures、demo、parry、chen、round、dodge、win、tao、noise 回归通过，陶反击取样扩大到 160×23。Mode 1 脚本从第五次交手起与 Mode 2 分歧，后续关卡、局部撕裂和火花的 1–2 帧延迟仍需继续核对。详见[功夫实测和复现命令](../games/kungfu/README.md)。
+
+## 2026-12-20 功夫倒地、残字与循环测试
+
+- 首次倒地先在屏外准备腿姿，此后每次只换 20×8。原版两张倒地图、六次抬腿逐帧复核。胜利动作也先合成再送显。演示中跳跃缓存错误地带回分数字形，原先 F754 的 (80,73) 和 (81,73) 仍有亮点，已清理。提前登记浮字生命周期，避免显示与计时错位。
+- tests/kungfu-loops.mjs m1 50 两轮各 85,187 帧，每轮 50 次第一关交手加完整演示。第一轮 13 局浮字告警，第二轮 45 次倒地、5 次过关、5,085 帧倒地期采样，全部断言通过。Mode 1 打击、挨打、演示和 1792 拍音序通过。按工作树实际路径设置 GLCC_ROOT 后 python -I tests/verify.py 四项通过。随源码发布 games/kungfu/kungfu.gt1，SHA-256 为 a1f6ea371e8811817c11d559d7c4f27427de0c7933c757d1ed2c8622a3c3a59c。批测尚未覆盖后续关卡。

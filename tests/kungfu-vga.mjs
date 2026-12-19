@@ -1,0 +1,136 @@
+import {readFileSync as read,writeFileSync as write} from 'node:fs';
+import {Gigatron} from '../emulator/runjs/resources/gigatron.js';
+import {findSysExec,loadGt1} from '../emulator/runjs/resources/gt1.js';
+import assert from 'node:assert/strict';
+
+const binary='build/kungfu-'+(process.argv[2]||'m1')+'.gt1';
+const cpu=new Gigatron({ramAddressWidth:17});
+cpu.ram.fill(0);
+const rom=read('../../../build/emulator/resources/gigatron.rom');
+for(let i=0;i<cpu.rom.length;i++)cpu.rom[i]=rom.readUInt16BE(2*i);
+const exec=findSysExec(cpu);
+let boots=0;
+for(let i=0;i<cpu.hz && boots<2;i++){
+ cpu.tick();
+ if(cpu.pc===0xaf||cpu.nextpc===exec) boots++;
+}
+assert.equal(boots,2);
+const gt=read(binary);
+loadGt1(cpu,new DataView(gt.buffer,gt.byteOffset,gt.byteLength));
+const fragments=JSON.parse(read(binary+'.map.json')).fragments;
+const vars=Object.fromEntries(fragments.map(v=>[v.name,v.start]));
+const v=n=>cpu.ram[vars[n]];
+const dir='build/kungfu/',scene=process.argv[3]||'match';
+const trace=JSON.parse(read(dir+scene+'/trace.json'));
+// As in Contra's bridge test, sample the ROM's VGA OUT, including the
+// time spent in the middle of a BLIT. A logical screen has four passes.
+let line=-1,col=0,last=0,vsync=-1;
+const images=Array.from({length:4},()=>Buffer.alloc(19200));
+const bg=read(dir+'arena.gtpixels'),title=read(dir+'title.gtpixels');
+const passes=process.argv[2]==='m2'?[0,2]:[0,1,2];
+const masks=fragments.filter(r=>r.kind==='DATA'&&r.name.startsWith('pose_mask'))
+ .map(r=>[r.start,cpu.ram.slice(r.start,r.end)]);
+let start=-1,firstTitle=-1,attract=-1,commands=0,minPink=Infinity,minBlue=Infinity;
+let frames=0,noPink=0,noBlue=0,thin=0,changes=0,prev;
+const missing=[],flash=[],popup=[];
+const demo=scene==='demo',scored=scene==='hit',strike=scored?300:330;
+const oam=demo?null:read(dir+scene+'/'+(strike-1)+'.ram');
+const anchor=demo?0:16+(oam[0x21b]>>1)+160*((1+oam[0x218])>>1);
+const tips=scored?[0,3,160,163,480,481,483]:[3,160,323,483,640,644];
+const core=scored?[161,162,322]:[162,321,322,481,482];
+function measure(f){
+ const pic=images[0];
+ if(firstTitle<0 && pic.equals(title))firstTitle=f;
+ if(demo&&attract<0&&v('demo'))attract=f;
+ if(start<0){
+  if(f<180||!pic.subarray(80*160,96*160).includes(39)||!pic.subarray(80*160,96*160).includes(52))return;
+  start=f;
+ }
+ if(demo&&!v('demo'))return;
+ commands=Math.max(commands,v('demoPC'));
+ if(f===start+3){
+  assert.deepEqual(images.map(p=>p.some(Boolean)),[true,passes.length===3,true,false]);
+  if(!demo){
+   assert(pic.equals(bg),'VGA arena');
+   assert.equal(pic[81*160+93],0);
+   assert.equal(pic[81*160+95],5);
+  }
+ }
+ let pink=Infinity,blue=Infinity;
+ for(const n of passes){
+  const p=images[n];let a=0,b=0;
+  for(let i=160*48;i<160*96;i++){
+   const c=p[i];
+   if(i<160*76&&c===bg[i])continue;
+   if(c===19||c===39)a++;
+   if(c===52)b++;
+  }
+  pink=Math.min(pink,a);blue=Math.min(blue,b);
+ }
+ if(!pink)noPink++;
+ if(!blue)noBlue++;
+ if(!pink||!blue)missing.push(f);
+ if(pink<16)thin++;
+ minPink=Math.min(pink,minPink);minBlue=Math.min(blue,minBlue);
+ const area=pic.subarray(48*160,96*160);
+ if(prev&&!prev.equals(area))changes++;
+ prev=Buffer.from(area);
+ if(!demo){
+  if(f<strike+50&&tips.every(i=>pic[anchor+i]===(scored?3:52))&&core.every(i=>pic[anchor+i]===(scored?47:63)))flash.push(f);
+  if(scored && pic[73*160+84]===47 && pic[73*160+88]===47 && pic[73*160+92]===47){
+   popup.push(f);
+   if(f===345){
+    const ref=read(dir+scene+'/scores.bin').subarray((345-337)*300+240,(346-337)*300);
+    for(let y=0;y<5;y++){
+     const at=(73+y)*160+83;
+     assert.deepEqual(pic.subarray(at,at+12),ref.subarray(y*12,y*12+12));
+    }
+   }
+  }
+ }
+ if(process.argv.includes('--log')&&(!pink||!blue||pink<16||f%50===0))console.log(f,pink,blue,v('leeX'),v('enemy'),v('state'),v('jump'),v('demoPC'));
+ if(process.argv.includes('--save'))write(dir+scene+'/'+f+'.scan',pic);
+ frames++;
+}
+for(let f=0;f<(demo?1850:trace.length);f++){
+ const b=demo?0:trace[f].buttons;
+ cpu.inReg=255^((b&8?16:0)|(b&128?1:0)|(b&64?2:0)|(b&2?64:0)|(b&1?128:0)|(b&16?8:0)|(b&32?4:0));
+ for(let c=0;c<104200;c++){
+  cpu.tick();
+  const val=cpu.out,fall=last&~val;
+  if(fall&128){
+   const now=f*104200+c;
+   if(vsync>=0&&f>2)assert.equal(now-vsync,104200,'VGA period at '+f);
+   vsync=now;
+   line=-1;
+  }
+  if(fall&64){line++;col=0;}
+  if(line>=35&&line<515&&col>=36&&col<196)
+   images[(line-35)&3][160*((line-35)>>2)+col-36]=val&63;
+  if(line===514&&col===196)measure(f);
+  last=val;col++;
+ }
+ if(demo&&start>=0&&!v('demo'))break;
+}
+console.log(binary,scene,{firstTitle,attract,start,frames,commands,minPink,minBlue,noPink,noBlue,thin,changes},'missing',missing.slice(0,12));
+if(!demo)console.log('spark',flash.length,flash[0],flash.at(-1),'popup',popup.length,popup[0],popup.at(-1));
+assert(frames>=130);
+if(binary==='build/kungfu-m1.gt1'){
+ assert.deepEqual(missing,[],'a fighter lost all trouser pixels during scanout');
+ if(demo){
+  assert.equal(commands,40);
+  assert.equal(v('demo'),0);
+  assert(firstTitle>0&&attract-firstTitle>=300&&attract-firstTitle<=305);
+ }else{
+  assert.equal(start,238);
+  assert.equal(flash.length,39);
+  assert.equal(flash.at(-1)-flash[0],38,'missing intermediate spark');
+  assert(Math.abs(flash[0]-strike)<=2);
+  if(scored){
+   assert.equal(popup.length,29);
+   assert.equal(popup.at(-1)-popup[0],28);
+   assert.equal(v('loss'),1,'one-frame kick');
+  }else assert(v('damage')>0);
+ }
+}
+for(const [a,b] of masks)assert.deepEqual(cpu.ram.slice(a,a+b.length),b,'mask overwritten at '+a);

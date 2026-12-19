@@ -1,0 +1,567 @@
+from pathlib import Path
+from functools import lru_cache
+import hashlib, zipfile, json, runpy, shutil, subprocess
+from PIL import Image
+import sample
+import argparse
+args=argparse.ArgumentParser()
+args.add_argument('--mode',type=int,choices=(1,2),default=1)
+mode=args.parse_args().mode
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+PROJECT = ROOT.parents[2]
+OUT = ROOT / 'build/kungfu'
+OUT.mkdir(parents=True, exist_ok=True)
+MATCH = OUT / 'match'
+if not all((MATCH / f'{f}.rgba').exists() for f in (25, 140, 240)):
+    subprocess.run(['node', HERE/'reference.mjs', '420', 'wang', MATCH], check=True)
+
+def action_reference(name, buttons, count=350):
+    folder = OUT/name
+    script = OUT/(name+'.json')
+    values = [8 if 30<=i<34 else buttons(i) for i in range(count)]
+    if not script.exists() or json.loads(script.read_text()) != values or not (folder/f'{count-1}.rgba').exists():
+        script.write_text(json.dumps(values))
+        subprocess.run(['node', HERE/'reference.mjs', str(count), script, folder], check=True)
+    return folder
+
+ACTIONS = action_reference('actions',lambda i:
+    1 if 240<=i<265 else 2 if 275<=i<300 else 32 if i>=310 else 0)
+HIGH = action_reference('high',lambda i:
+    130 if i in (240,272) else 128 if i==267 else 0)
+LOW = action_reference('low',lambda i:
+    33 if i==240 else 34 if i==270 else 32 if 238<=i<260 or 265<=i<290
+    else 1 if i==295 else 128 if i>=296 else 0)
+
+HIT = action_reference('hit',lambda i:128 if 240<=i<291 else 2 if i==291 else 0, 380)
+JUMP = action_reference('jump',lambda i:16 if i==240 else 144 if i==278 else 2 if i==286 else 0)
+FLY = action_reference('fly',lambda i:144 if i==240 else 2 if 246<=i<=263 else 0)
+IDLE=OUT/'idle'
+WIN=OUT/'win'
+TAO=OUT/'tao'
+CHEN=OUT/'chen'
+CHAIN=OUT/'chen-atlas'
+DEMO=OUT/'demo'
+if not (DEMO/'330.rgba').exists() or not (DEMO/'1270.ram').exists():
+    empty=OUT/'idle-title.json'
+    empty.write_text('[]')
+    subprocess.run(['node',HERE/'reference.mjs','1272',empty,DEMO,'--ram-only','--pixels=330'],check=True)
+if not (CHEN/'3790.rgba').exists() or not (CHEN/'inputs.json').exists():
+    frames=[3177,3630,3731,3732,3735,3740,3750,3756,*range(3760,3791),3800,3900]
+    subprocess.run(['node',HERE/'reference.mjs','4200','spar2',CHEN,'--ram-only',
+                    '--pixels='+','.join(map(str,frames))],check=True)
+if not (CHAIN/'3806.rgba').exists():
+    subprocess.run(['node',HERE/'reference.mjs','3810',CHEN/'inputs.json',CHAIN,
+                    '--ram-only','--hide-lee','--chen-atlas',
+                    '--pixels=3177,3742,3750,3758,3766,3774,3782,3790,3798,3806'],check=True)
+if not (WIN/'2100.rgba').exists() or not (WIN/'inputs.json').exists() or any(json.loads((WIN/'inputs.json').read_text())[1828:]):
+    subprocess.run(['node',HERE/'reference.mjs','2200','spar',WIN,'--ram-only',
+                    '--pixels=1413,1445,1475,1505,1535,1565,1595,1625,1721,1850,1955,1956,1960,1980,1990,2020,2050,2100'],check=True)
+if not (TAO/'2030.rgba').exists():
+    subprocess.run(['node',HERE/'reference.mjs','2034',WIN/'inputs.json',TAO,
+                    '--ram-only','--hide-lee','--tao-atlas',
+                    '--pixels=1413,1966,1974,1982,1990,1998,2006,2014,2022,2030'],check=True)
+if not (IDLE/'1660.rgba').exists():
+    buttons=OUT/'idle.json'
+    buttons.write_text(json.dumps([8 if 30<=f<34 else 0 for f in range(1700)]))
+    subprocess.run(['node',HERE/'reference.mjs','1700',buttons,IDLE,'--ram-only',
+                    '--pixels=1348,1404,1443,1550,1660'],check=True)
+WANG=OUT/'poses'
+if not (WANG/'308.rgba').exists():
+    subprocess.run(['node',HERE/'reference.mjs','310','wang',WANG,'--hide-lee','--wang-atlas'],check=True)
+SOLO = OUT/'solo'
+if not (SOLO/'323.rgba').exists():
+    subprocess.run(['node', HERE/'reference.mjs', '324', 'wang', SOLO, '--hide-lee'],check=True)
+
+def tables(h):
+    with zipfile.ZipFile(next((PROJECT/'games').glob('Yie*Japan*1.4*.zip'))) as z:
+        rom=z.read(z.namelist()[0])
+        prg=rom[16:16400]
+        chr_data=rom[16400:]
+    runpy.run_path(str(HERE/"music.py"))["generate"](prg,OUT)
+    # $D6BE interprets these 40 commands, including approach ($30) and
+    # end ($FF). The idle screen uses the original DEMO legend.
+    script=prg[0x170a:0x1733]
+    assert script[-1]==255 and script.count(255)==1
+    encode(h,'demoScript',[script])
+    demo=screen(330,DEMO)
+    encode(h,'demoLabel',[r[72:88] for r in demo[104:109]])
+    (DEMO/'hud.bin').write_bytes(b''.join(demo[:73]+demo[96:]))
+    encode(h,'impactY',[bytes(y+1 for y in prg[0x1dc8:0x1dcc])])
+    # Two OAM impact tiles, with all four subpixel alignments. Transparent
+    # pixels leave the existing fighter or staff visible below the spark.
+    import re
+    for number,palette in [(239,[0,0,0x34,63]),(241,[0,3,0,47])]:
+        start=4096+number*16
+        tile=chr_data[start:start+16]
+        # Each diagonal ray ends in a single coloured pixel. Preserve its
+        # farthest opaque sample per quadrant even in a mostly empty cell.
+        rays={}
+        ink=2 if number==239 else 1
+        source=Image.new('RGB',(8,8))
+        for y in range(8):
+            for x in range(8):
+                v=(tile[y]>>(7-x)&1)+2*(tile[y+8]>>(7-x)&1)
+                if v==ink:
+                    key=(x//4,y//4)
+                    rays[key]=max(rays.get(key,()),((2*x-7)**2+(2*y-7)**2,x,y))
+                if number==241:
+                    source.putpixel((x,y),((5,5,5),(255,34,0),(5,5,5),(255,210,176))[v])
+        assert len(rays)==4
+        for dy in (0,1):
+            for dx in (0,1):
+                cells=[[[] for x in range(5)] for y in range(5)]
+                for y in range(8):
+                    for x in range(8):
+                        v=(tile[y]>>(7-x)&1)+2*(tile[y+8]>>(7-x)&1)
+                        cells[(y+dy)//2][(x+dx)//2].append(v)
+                def reduce_cell(c):
+                    # Outside an odd-aligned sprite the other samples are
+                    # background too. Count each palette entry separately.
+                    visible=max(range(1,4),key=lambda v:(c.count(v),v))
+                    if c.count(visible)<4-len(c)+c.count(0):return 0
+                    if number==241 and visible==3 and c.count(3)<3:return 27
+                    return palette[visible]
+                if number==241:
+                    # Use the same warm highlights as the rest of palette 1.
+                    im=Image.new('RGB',(10,10),(5,5,5))
+                    im.paste(source,(dx,dy))
+                    rows=[bytearray(r[16:-16]) for r in quantize(im)]
+                    # Only extend the bright core above the lowest ray.
+                    # Filling the last scanline joins its two red tips into
+                    # a solid bar on top of the fighter's foot.
+                    bottom=(7+dy)//2
+                    for row,blocks in zip(rows[:bottom],cells):
+                        for i,block in enumerate(blocks):
+                            if not row[i] and block.count(0)==1 and 3 in block:
+                                row[i]=reduce_cell(block)
+                else:
+                    rows=[bytearray(map(reduce_cell,r)) for r in cells]
+                for _,x,y in rays.values():
+                    rows[(y+dy)//2][(x+dx)//2]=palette[ink]
+                sparks.append([(256*j+m.start(),list(m.group())) for j,r in enumerate(rows)
+                               for m in re.finditer(rb'[^\x00]+',r)])
+    # For a straight punch at a projectile, the only underlying sprite
+    # is Lee's fist. Composite $F1 at NES resolution before downsampling.
+    hand=Image.frombytes('RGBA',(256,240),(ACTIONS/'244.rgba').read_bytes())
+    hand=hand.crop((84,172,92,182)).convert('RGB')
+    colors=[None,(255,34,0),(5,5,5),(255,210,176)]
+    tile=chr_data[4096+241*16:4096+242*16]
+    for y in range(8):
+        for x in range(8):
+            c=((tile[y]>>(7-x))&1)+2*((tile[y+8]>>(7-x))&1)
+            if c:hand.putpixel((x,y+1),colors[c])
+    punch_flash.extend((256*j,list(r[16:20])) for j,r in enumerate(quantize(hand)))
+    # Chen's palette 0 uses green in place of Wang's blue. Composite
+    # the mid-height impact against the normal standing pose.
+    torso=Image.frombytes('RGBA',(256,240),(MATCH/'240.rgba').read_bytes())
+    # Include a row pair above the flash for the stroke neighbourhood.
+    torso=torso.crop((64,170,80,182)).convert('RGB')
+    # Tile $29 continues behind the forearm as the chain reaches Lee.
+    # Preserve opaque black sprite pixels using the OAM coverage mask.
+    covered=set()
+    oam=(MATCH/'239.ram').read_bytes()[0x224:0x254]
+    for y,t,a,x in zip(*[oam[i::4] for i in range(4)]):
+        for j in range(8):
+            k=4096+16*t+(7-j if a&128 else j)
+            for i in range(8):
+                if (chr_data[k]|chr_data[k+8])&(1<<i if a&64 else 128>>i):
+                    covered.add((x+i-64,y+j+1-172))
+    for y in range(4):
+        bits=chr_data[16*0x29+4+y]
+        for x in range(16):
+            if (x,y) not in covered and bits&(128>>(x&7)):
+                torso.putpixel((x,y+2),(255,255,255))
+    tile=chr_data[4096+239*16:4096+240*16]
+    for y in range(8):
+        for x in range(8):
+            c=((tile[y]>>(7-x))&1)+2*((tile[y+8]>>(7-x))&1)
+            if c:torso.putpixel((x,y+3),(5,143,0) if c==2 else (255,255,255))
+    chain_flash.extend((256*j,list(r[16:24])) for j,r in enumerate(quantize(torso)[1:]))
+    # OAM coverage separates the grounded player from the staff underneath.
+    for f in (1404,1443):
+        oam=(IDLE/f'{f-1}.ram').read_bytes()[548:596]
+        im=Image.frombytes('RGBA',(256,240),(IDLE/f'{f}.rgba').read_bytes())
+        down=Image.new('RGB',(40,16),(5,5,5))
+        for y,t,a,x in zip(*[oam[i::4] for i in range(4)]):
+            if y>=191:continue
+            start=4096+16*t
+            for j in range(8):
+                k=start+(7-j if a&128 else j)
+                bits=chr_data[k]|chr_data[k+8]
+                for i in range(8):
+                    if bits & (1<<i if a&64 else 128>>i) and y+1+j<192:
+                        down.putpixel((x+i-44,y+1+j-176),im.getpixel((x+i,y+1+j))[:3])
+        sparks.append([(256*j+m.start(),list(m.group())) for j,r in enumerate(quantize(down))
+                       for m in re.finditer(rb'[^\x00]+',r[16:-16])])
+        (IDLE/f'down{f}.bin').write_bytes(b''.join(screen(f,IDLE)[76:96]))
+    (IDLE/'retry.bin').write_bytes(b''.join(screen(1660,IDLE)))
+    encode(h,'wangChance',[prg[0x2583:0x2589]])
+    # The high kick is shared with the victory dance. Isolate Lee's OAM
+    # from the defeated opponent. Here x=125, so the crop has odd phase.
+    for f,first,end,x0,y0,w,hgt in [(1475,9,21,90,156,36,36),(1625,7,8,120,164,8,8)]:
+        oam=(WIN/f'{f-1}.ram').read_bytes()[512+first*4:512+end*4]
+        im=Image.frombytes('RGBA',(256,240),(WIN/f'{f}.rgba').read_bytes())
+        tile=Image.new('RGB',(w,hgt),(5,5,5))
+        for y,t,a,x in zip(*[oam[i::4] for i in range(4)]):
+            for j in range(8):
+                for i in range(8):
+                    u,v=x+i-x0,y+1+j-y0
+                    if not (0<=u<w and 0<=v<hgt):continue
+                    k=4096+t*16+(7-j if a&128 else j)
+                    if (chr_data[k]|chr_data[k+8])&(1<<i if a&64 else 128>>i):
+                        tile.putpixel((u,v),im.getpixel((x+i,y+1+j))[:3])
+        for pic in ([tile,tile.transpose(Image.Transpose.FLIP_LEFT_RIGHT)] if w>8 else [tile]):
+            sparks.append([(256*j+m.start(),list(m.group())) for j,r in enumerate(quantize(pic))
+                           for m in re.finditer(rb'[^\x00]+',r[16:-16])])
+            if w>8:
+                shifted=pic.crop((1,0,w+1,hgt))
+                extra_kicks.append([(256*j+m.start(),list(m.group())) for j,r in enumerate(quantize(shifted))
+                                  for m in re.finditer(rb'[^\x00]+',r[16:-16])])
+    encode(h,'taoRanges',[prg[0x2484:0x248a]])
+    encode(h,'taoStrike',[prg[0x2378:0x2393]])
+    encode(h,'taoBody',[prg[0x223d:0x2285]])
+    # Tao's $CA and $CB fireballs occupy odd Y coordinates in OAM.
+    for t in (0xca,0xcb):
+        k=4096+16*t
+        image=Image.new('RGB',(8,10),(5,5,5))
+        colors=[(5,5,5),(33,85,255),(255,97,139),(255,41,80)]
+        for j in range(8):
+            for x in range(8):
+                i=7-x
+                v=((chr_data[k+j]>>i)&1)+2*((chr_data[k+8+j]>>i)&1)
+                image.putpixel((x,j+1),colors[v])
+        flames.append([(256*j+m.start(),list(m.group())) for j,r in enumerate(quantize(image))
+                       for m in re.finditer(rb'[^\x00]+',r[16:20])])
+    second=screen(1956,WIN)
+    encode(h,'taoName',[r[104:120] for r in second[109:114]])
+    encode(h,'chenName',[r[104:120] for r in screen(3731,CHEN)[109:114]])
+    encode(h,'chenRanges',[prg[0x248a:0x2490]])
+    encode(h,'chenStrike',[prg[0x2393:0x23ae]])
+    encode(h,'chenBody',[prg[0x2285:0x22cd]])
+    encode(h,'chenMoves',[bytes(prg[0x2d57+8+prg[0x2bce+i]+prg[0x2175+16]]+2 for i in range(9))])
+    for f in (3630,3731,3732,3735,3740,3750,3756,*range(3760,3791)):
+        (CHEN/f'{f}.gtpixels').write_bytes(b''.join(screen(f,CHEN)))
+    for f in (1850,1956,1721):
+        (WIN/f'{f}.gtpixels').write_bytes(b''.join(screen(f,WIN)))
+    # Background digits $65..$6E and floating point sprites $D2..$D5.
+    for n in range(14):
+        start=(0x65+n)*16
+        rows=sample.sample_cell(chr_data[start:start+8]) if n<10 else sample.popups[n-10]
+        for y,row in enumerate(rows):
+            atlas[5*n+y][90:94]=row
+    # Rev 1.2 and 1.4 are offset differently. $EC29 indexes the level
+    # sequence with Y=$10. $EBCE and $ED57 then select a response to Lee.
+    moves=[prg[0x2d57+prg[0x2bce+i]+prg[0x2175+16]] for i in range(9)]
+    encode(h,'wangMoves',[bytes(moves)])
+    # Tao's command table at $EC75 uses 4 for a step and 1/2 for
+    # the two close strikes. Resolve these through the original jump table.
+    moves=[prg[0x2d57+4+prg[0x2bce+i]+prg[0x2175+16]] for i in range(9)]
+    encode(h,'taoMoves',[bytes({4:0,1:8,2:6}[v] for v in moves)])
+    encode(h,'wangRanges',[prg[0x247e:0x2484]])
+    encode(h,'wangTiming',[prg[0x2a7f:0x2a82]])
+    encode(h,'jumpDelta',[prg[0x11d9:0x11f2]])
+    encode(h,'rewards',[prg[0x1af1:0x1afa]])
+    for name,address,size in [('leeStrike',0xe42c,27),('leeBody',0xe3e4,72),
+                              ('wangStrike',0xe35d,27),('wangBody',0xe1f5,72)]:
+        encode(h,name,[prg[address-0xc000:address-0xc000+size]])
+
+with zipfile.ZipFile(next((PROJECT/'games').glob('Yie*Japan*1.4*.zip'))) as z:
+    sample.load_sources({f:Image.frombytes('RGBA',(256,240),(MATCH/f'{f}.rgba').read_bytes())
+                         for f in (25,240)},z.read(z.namelist()[0])[16400:])
+
+def screen(frame, source=MATCH, shift=0):
+    image = Image.frombytes('RGBA', (256,240), (source/f'{frame}.rgba').read_bytes())
+    if shift:
+        image.paste(image.copy(),(shift,0))
+    rows=quantize(image)
+    return rows if shift else sample.display(image,rows)
+
+def scored_screen(frame, source):
+    rows=screen(frame,source)
+    oam=(source/f'{frame-1}.ram').read_bytes()
+    for i in range(512,764,4):
+        y,tile,_,x,_,tail=oam[i:i+6]
+        if y!=147 or tile not in range(210,213) or tail!=213:continue
+        a=15+x//2
+        for j,(lead,zero) in enumerate(zip(sample.popups[tile-210],sample.popups[3])):
+            row=rows[73+j]
+            rows[73+j]=row[:a]+lead+zero+zero+row[a+12:]
+    return rows
+
+@lru_cache(maxsize=32768)
+def pair(top, bottom):
+    block=(top[:3],top[3:],bottom[:3],bottom[3:])
+    color=max(block,key=lambda c:(block.count(c),sum(c)))
+    return sum(round(v/85) << (2*k) for k,v in enumerate(color))
+
+def quantize(image):
+    rgb=image.convert('RGB').tobytes()
+    width=image.width*3
+    rows=[]
+    for i in range(0,len(rgb),2*width):
+        row=bytes(pair(rgb[x:x+6],rgb[x+width:x+width+6]) for x in range(i,i+width,6))
+        rows.append(bytes(16)+row+bytes(16))
+    return sample.sprite_detail(image,rows)
+
+def encode(h,name,rows):
+    data = b''.join(rows)
+    print('static const byte '+name+'[]={'+','.join(map(str,data))+'};',file=h)
+
+# Normal controller input only. Capture the punch, points and the second
+# fireball in flight, including the background uncovered by its movement.
+parry_dir=WIN/'punch'
+parry_inputs=WIN/'punch-inputs.json'
+frames=[2079,2080,2081,2082,2084,2085,2086,2090,2100,2106,*range(2118,2153)]
+buttons=json.loads((WIN/'inputs.json').read_text())
+buttons[1952:]=[64]*(len(buttons)-1952)
+buttons[2068]=65
+if (not parry_inputs.exists() or json.loads(parry_inputs.read_text())!=buttons or
+        not all((parry_dir/f'{f}.rgba').exists() for f in frames)):
+    parry_inputs.write_text(json.dumps(buttons,separators=(',',':')))
+    subprocess.run(['node',HERE/'reference.mjs','2161',parry_inputs,parry_dir,
+                    '--ram-only','--pixels='+','.join(map(str,frames))],check=True)
+with (parry_dir/'samples.bin').open('wb') as out:
+    for frame in frames:
+        out.write(frame.to_bytes(2,'little'))
+        out.write(b''.join(scored_screen(frame,parry_dir)[73:96]))
+
+# Compare NES positions directly with independent WebNES frames.
+for frame in range(286,302):
+    rows=screen(frame)
+    (OUT/f'right-{frame}.bin').write_bytes(b''.join(r[20:66] for r in rows[80:96]))
+
+for source in (ACTIONS, LOW, HIGH):
+    with (source/'lee.bin').open('wb') as crops:
+        for frame in range(238,321):
+            image = Image.frombytes('RGBA',(256,240),(source/f'{frame}.rgba').read_bytes())
+            crops.write(b''.join(r[16:-16] for r in quantize(image.crop((32,158,104,192)))))
+
+# The right 96 bytes of each video page are invisible. Store three
+# 30x20 cells per page group for the vCPU7 rectangular copy instruction.
+masks=[]
+origins=[]
+mirrors=[]
+sparks=[]
+extra_kicks=[]
+flames=[]
+punch_flash=[]
+chain_flash=[]
+atlas=[bytearray(90) for _ in range(120)]
+# Chain tiles $2A/$29/$AA. At half resolution the high row is solid,
+# the low row alternates. Keep both orientations in offscreen RAM.
+for y,row in enumerate((bytes([63])*40,bytes([63,63])+bytes([0,63])*19)):
+    atlas[110+y][24:64]=row
+    atlas[112+y][24:64]=row if not y else bytes([0,63])*18+bytes([0,0,63,63])
+def cell(h,key,index,rows):
+    x=30*(index%3)
+    y=sum(17 if k<14 else 20 for k in range(index%3,index,3))
+    for j,row in enumerate(rows):
+        atlas[y+j][x:x+len(row)]=row
+    import re
+    mirrors.append([(256*j+m.start(),list(m.group())) for j,r in enumerate(rows)
+                    for m in re.finditer(rb'[^\x00]+',r[::-1])])
+    if index<14:
+        origins.append((8+y)*256+160+x)
+        import re
+        masks.append([(256*j+m.start(),list(m.group())) for j,r in enumerate(rows)
+                      for m in re.finditer(rb'[^\x00]+',r)])
+    print(f'#define {key} ((const byte *)0x{(8+y)*256+160+x:04x})',file=h)
+
+for source in (HIT,MATCH):
+    start=300 if source==HIT else 330
+    with (source/'impact.bin').open('wb') as out:
+        for frame in range(start,start+45):
+            out.write(b''.join(scored_screen(frame,source)[76:96]))
+    with (source/'scores.bin').open('wb') as out:
+        for frame in range(337,376):
+            pic=scored_screen(frame,source)
+            for x in (28,64):
+                out.write(b''.join(r[x:x+24] for r in pic[23:28]))
+            out.write(b''.join(r[83:95] for r in pic[73:78]))
+
+def airborne_masks():
+    import re
+    for folder,frame,x,y in [(JUMP,242,64,191),(FLY,248,80,173)]:
+        image=Image.frombytes('RGBA',(256,240),(folder/f'{frame}.rgba').read_bytes())
+        pose=image.crop((x-16,y-27,x+26,y+1))
+        for dy in (0,1):
+            for dx in (0,1):
+                tile=Image.new('RGBA',(44,30),(5,5,5,255))
+                tile.paste(pose,(dx,dy))
+                rows=quantize(tile)
+                mirrors.append([(256*j+m.start(),list(m.group())) for j,r in enumerate(rows)
+                                for m in re.finditer(rb'[^\x00]+',r[16:-16][::-1])])
+                masks.append([(256*j+m.start(),list(m.group())) for j,r in enumerate(rows)
+                              for m in re.finditer(rb'[^\x00]+',r[16:-16])])
+
+for source in (JUMP,FLY):
+    with (source/'air.bin').open('wb') as out:
+        for f in range(239,340 if source==FLY else 296):
+            image=Image.frombytes('RGBA',(256,240),(source/f'{f}.rgba').read_bytes())
+            # Compare against a fresh WebNES frame, including the gong and
+            # the lattice windows behind the airborne characters.
+            out.write(b''.join(sample.display(image,quantize(image))[56:96]))
+
+unique = {}
+# Store two 80-pixel strips side by side in the boot framebuffer. The
+# first 40 rows are centred backgrounds with at least 40 blank columns
+# on either side. Their other half holds Tao's eight 20x20 actor cells.
+for f in (25,140,240):
+    for y,row in enumerate(screen(f)):
+        if f==240 and 76<=y<96:
+            row=row[:20]+bytes(120)+row[140:]
+        if not any(row[:40]+row[120:]) and row not in unique and len(unique)<40:
+            unique[row]=len(unique)
+narrow=len(unique)
+assert narrow>=39
+with (OUT/'screens.h').open('w') as h:
+    tables(h)
+    for source,f in [(MATCH,335),(HIT,310)]:
+        (source/'bar.bin').write_bytes(b''.join(r[36:124] for r in screen(f,source)[105:107]))
+    (OUT/'blink.gtpixels').write_bytes(b''.join(screen(33)))
+    for name,frame in [('title',25),('intro',140),('arena',240)]:
+        rows = screen(frame)
+        (OUT/f'{name}.gtpixels').write_bytes(b''.join(rows))
+        if name=='arena':
+            poses = [(MATCH,240,48),(MATCH,289,50),(ACTIONS,311,48),
+                     (ACTIONS,242,48),(ACTIONS,277,48),(LOW,242,48),(LOW,272,48)]
+            ids = []
+            for source, f, center in poses:
+                for shift in (0,1):
+                    key = 'pose'+str(len(ids))
+                    ids.append(key)
+                    pic = screen(f,source,shift)
+                    cell(h,key,len(ids)-1,[r[center-8:center+18] for r in pic[79:96]])
+            print('static const byte *poses[]={'+','.join(ids)+'};',file=h)
+            for key,f,x in [('wang',240,152),('advance',261,144),('guard',309,136),('staff',323,136)]:
+                start=4+x//2
+                cell(h,key,len(ids),[r[start:start+30] for r in screen(f,SOLO)[76:96]])
+                ids.append(key)
+            for y in range(76,96):
+                rows[y]=rows[y][:20]+bytes(120)+rows[y][140:]
+        for row in rows:
+            if row not in unique:
+                unique[row]=len(unique)+40-narrow
+        encode(h,name,[bytes(unique[r] for r in rows)])
+        if name=='arena':
+            assert all(not any(r[20:140]) for r in rows[73:78])
+            # Map repeated static rows to one physical page. The 20
+            # contiguous freed pages form a scratch surface during combat.
+            pages=list(range(8,128))
+            pool=iter(i for i in (*range(56),116) if not 28<=i<48 and
+                      i not in range(17,28) and rows[i] in rows[:i])
+            seen={}
+            for i in (*range(17),*range(48,56),*range(28,48)):
+                if rows[i] not in seen:
+                    seen[rows[i]]=8+(next(pool) if 28<=i<48 else i)
+                pages[i]=seen[rows[i]]
+            assert not set(pages).intersection(range(36,56))
+            assert rows[116]==rows[0]
+            encode(h,'arenaPages',[bytes(pages[:56])])
+            # The mirrored staff poses are extracted individually below.
+            mirrors[17]=[]
+airborne_masks()
+import re
+# Alternate staff strikes. Extracted from the ROM with the pose index
+# fixed for eight frames, never used as a reference for game timing.
+for state in (3,4,5,6):
+    frame=244+state*8
+    ram=(WANG/f'{frame}.ram').read_bytes()
+    assert ram[0xce]==state and ram[0xcb]==152
+    pic=screen(frame,WANG)
+    rows=[r[78:110] for r in pic[76:96]]
+    for seq,flip in [(masks,False),(mirrors,True)]:
+        seq.append([(256*j+m.start(),list(m.group())) for j,r in enumerate(rows)
+                    for m in re.finditer(rb'[^\x00]+',r[::-1] if flip else r)])
+print(len(unique),'unique rows')
+assert max(unique.values())<112
+extra=[bytearray() for _ in range(20)]
+for i in range(8):
+    f=1966+8*i if i<7 else 1413
+    pic=screen(f,TAO)
+    start=84 if i<6 else 80 if i==6 else 61
+    rows=[r[start:start+20] for r in pic[76:96]]
+    if i==7:
+        rows[:8]=[bytes(20)]*8
+    for dst,r in zip(extra,rows):dst.extend(r)
+    if i<7:
+        mirrors.append([(256*j+m.start(),list(m.group())) for j,r in enumerate(rows)
+                        for m in re.finditer(rb'[^\x00]+',r[::-1])])
+# $EC77 selects the short high strike, animation 8.
+rows=[r[84:104] for r in screen(2030,TAO)[76:96]]
+for flip in (False,True):
+    sparks.append([(256*j+m.start(),list(m.group())) for j,r in enumerate(rows)
+                   for m in re.finditer(rb'[^\x00]+',r[::-1] if flip else r)])
+assert len(sparks)==15 and len(flames)==2
+sparks.extend(flames)
+sparks.append(punch_flash)
+for i in (0,2):
+    sparks.append([(d,[8 if v==0x34 else v for v in row]) for d,row in sparks[i]])
+sparks.append(chain_flash)
+assert len(sparks)==21 and len(extra_kicks)==2
+sparks.extend(extra_kicks)
+chen_rows=[bytearray() for _ in range(36)]
+for i in range(8):
+    frame=3742+i*8
+    pic=screen(frame,CHAIN)
+    start=80 if i==6 else 82 if i==7 else 84
+    rows=[r[start:start+20] for r in pic[78:96]]
+    # The spinning chain is a background pattern, animated separately.
+    rows[:2]=[r.replace(b'\x3f',b'\x00') for r in rows[:2]]
+    for dst,r in zip(chen_rows[(i//4)*18:],rows):dst.extend(r)
+    if i!=7:
+        mirrors.append([(256*(j+2)+m.start(),list(m.group())) for j,r in enumerate(rows)
+                        for m in re.finditer(rb'[^\x00]+',r[::-1])])
+assert all(len(row)==80 for row in chen_rows)
+(OUT/'game.c').write_text(f'#define VIDEO_MODE {mode}\n'+(HERE/'game.c').read_text())
+(OUT/'audio.s').write_text(f'VIDEO_MODE={mode}\n'+(HERE/'audio.s').read_text())
+(OUT/'draw.s').write_text(f'VIDEO_MODE={mode}\nORIGINS={origins!r}\nMASKS={masks!r}\nMIRRORS={mirrors!r}\nSPARKS={sparks!r}\n'+(HERE/'draw.s').read_text())
+shutil.copy(ROOT/'games/block-shooter/game.ovl',OUT)
+compile_gt1 = runpy.run_path(str(ROOT/'scripts/build.py'))['compile_gt1']
+staging=OUT/'assembled'
+staging.mkdir(exist_ok=True)
+compile_gt1.__globals__['BUILD'] = staging
+cc = PROJECT/'toolchain/glcc-20251127-2.6.37/lib/gigatron-lcc/glcc'
+compile_gt1(cc,OUT,'kungfu','game.ovl',['game.c','draw.s','audio.s'])
+
+target=staging/'kungfu.gt1'
+gt=target.read_bytes()
+payload=b''.join(bytes([8+y,160,len(row)])+row for y,row in enumerate(atlas))
+assert len(unique)<120
+# The loader copies the 160 visible bytes on each page into expansion RAM.
+# Keep the last row blank while the GT1 is streaming over the loader.
+blank=bytes([127,0,160])+bytes(160)+bytes([1,0,240])+bytes([127,0])*120
+tao=[r[x:x+80] for x in (0,80) for r in extra]
+chen=[r[x:x+40] for base in (0,18) for x in (0,40) for r in chen_rows[base:base+18]]
+rows=[bytes(160)]*112
+for row,i in unique.items():rows[i]=row
+strips=[r[40:120]+tao[i] for i,r in enumerate(rows[:40])]
+strips.extend(r[16:144]+actor[:30] for r,actor in zip(rows[40:],chen))
+# 72 short tails, transposed in six rows of twelve 10-pixel strips.
+strips.extend(b''.join(actor[30:] for actor in chen[i::6]) for i in range(6))
+bank=b''.join(bytes([8+i,0,len(r)])+r for i,r in enumerate(strips))
+target.write_bytes(gt[:-3]+blank+bank+payload+gt[-3:])
+print('With atlas:',target.stat().st_size)
+
+sidecar=target.with_suffix('.gt1.map.json')
+layout=json.loads(sidecar.read_text())
+layout['sha256']=hashlib.sha256(target.read_bytes()).hexdigest()
+sidecar.write_text(json.dumps(layout,indent=2)+'\n')
+name=f'kungfu-m{mode}.gt1'
+sidecar.replace(OUT.parent/(name+'.map.json'))
+# Do not restart a running browser game just because the tests rebuilt it.
+live=OUT.parent/name
+if not live.exists() or live.read_bytes()!=target.read_bytes():
+    target.replace(live)
+if mode==1:
+    # Publish a complete pair for the browser's watch endpoint.
+    for ext in ('.map.json',''):
+        src=OUT.parent/(name+ext)
+        dest=OUT.parent/('kungfu.gt1'+ext)
+        if not dest.exists() or src.read_bytes()!=dest.read_bytes():
+            tmp=staging/dest.name
+            shutil.copyfile(src,tmp)
+            tmp.replace(dest)
+print('Final GT1 SHA-256:',layout['sha256'])

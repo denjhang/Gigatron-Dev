@@ -1,0 +1,1265 @@
+#include <gigatron/sys.h>
+#include <gigatron/libc.h>
+#include <string.h>
+#include <stdlib.h>
+#include "screens.h"
+#include <gigatron/sound.h>
+#include "music.h"
+extern volatile __near byte ticks,effect;
+extern volatile byte pads[];
+extern volatile __near byte musicIRQ;
+extern void audio_start(void);
+extern void play_tick(void);
+extern void hurt_sound(void);
+extern void fall_sound(unsigned feet);
+extern void win_music(void);
+extern void bank_copy(unsigned dst,unsigned src,unsigned size);
+extern void effects(void);
+static byte played,enabled,out;
+byte demo,demoPC;
+static void audio(void) {
+    while (played!=ticks) {
+        played++;
+        if (out && effect==6) hurt_sound();
+        else if (out) effects();
+        else play_tick();
+    }
+}
+static void init_sound(void) {
+    byte i;
+    sound_enable_all_channels();
+    for (i=0;i<64;i++) {
+        byte *p=(byte*)(0x700+4*i);
+        byte v=(i<32?31-i:i-32)>>1;
+        p[0]=p[0]<32?0:63;
+        p[1]=(v<<2)+(v>>2);
+        p[2]=p[3]=(i>=8 && i<16)?63:0;
+    }
+    channel1.wavX=2;channel2.wavX=3;channel3.wavX=1;channel4.wavX=0;
+    channel1.wavA=channel2.wavA=channel3.wavA=channel4.wavA=127;
+}
+
+extern void load_rows(void);
+extern void fetch_row(unsigned dst, unsigned src);
+extern void black(unsigned dst, unsigned size);
+extern void mirror(unsigned dst, unsigned id);
+extern void spark(unsigned dst, unsigned id);
+static byte entryX;
+static void show(const byte *screen) {
+    unsigned y;
+    entryX=64;
+    for (y=0;y<120;y++) {
+        unsigned page=8+y;
+#if VIDEO_MODE == 1
+        if (screen==arena) {
+            if (y<56) page=arenaPages[y];
+            if (y==116) page=8;
+        }
+#endif
+        fetch_row(page<<8, (136+screen[y])<<8);
+        videoTable[2*y]=page;
+        if (enabled && played!=ticks) {
+            audio();
+            /* The NES polls movement during the last four ticks of the
+               stage change, while GT is still copying the lower rows. */
+            if (screen==arena && played>=122 && played<=125) {
+                if (!(buttonState&buttonLeft)) entryX--;
+                if (!(buttonState&buttonRight)) entryX++;
+            }
+        }
+    }
+}
+
+extern void blit(unsigned dst,const byte *src,unsigned size);
+
+extern void erase(unsigned dst);
+extern void paint(unsigned dst,unsigned id);
+static byte anim[]={0,1,4,2,3,8,6,4,5};
+
+static void kick_at(unsigned base,byte x,byte left) {
+    spark(base+(x>>1)-(left?17:0),((x&1)?10:21)+!left);
+}
+#define high_kick(x,left) kick_at(0x5610,x,left)
+
+static void player(byte id, byte x, byte enemy, const byte *other) {
+    const byte *src=poses[id];
+    unsigned dst=0x5708+(x>>1);
+    byte split=(enemy>>1)-(x>>1)-4;
+
+    if ((id&254)==8 && anim[4]==7) {
+        if (split>=26) black(dst,0x111a);
+        else {
+            black(dst,0x1100+split);
+            if (other) blit(dst+split,other+768,0x111a-split);
+        }
+        high_kick(x,0);
+        return;
+    }
+    if (split>=26) {
+        blit(dst,src,0x111a);
+        return;
+    }
+    blit(dst,src,0x1100+split);
+    if (other) blit(dst+split,other+768,0x111a-split);
+    if (id<6 && split>=15) return;
+    paint(dst,id);
+}
+
+/* ROM $E15A interval test */
+static byte connects(const byte *attack, const byte *body, int distance) {
+    byte zone=attack[2];
+    int left=(signed char)attack[0], offset;
+    if (attack[0]==128) return 0;
+    body+=(zone-1)*2;
+    do {
+        offset=distance+(signed char)body[0]-left;
+        if (body[0]!=128 && offset<attack[1] && offset+body[1]>=0) return 1;
+        body+=2;
+    } while (zone++==3);
+    return 0;
+}
+
+static void bar(byte damage,byte right) {
+    byte x;
+    if (!damage) return;
+    x=right?124-damage*4:32+damage*4;
+    black(0x7100+x,0x0204);
+    if (damage==5) {
+        x=right?88:56;
+        memset(&screenMemory[105][x],3,16);
+        memset(&screenMemory[106][x],3,16);
+    }
+}
+
+/* Decimal hundreds. Each atlas digit occupies five rows at x=250. */
+static byte score[4],best[4],points,marker,pendingMarker,life,popup;
+
+static void glyph(unsigned dst,byte code) {
+    blit(dst,(const byte*)(0x08fa+((unsigned)(code*5)<<8)),0x0504);
+}
+
+static void floating(void) {
+    glyph(0x50ff+marker,9+popup);
+    glyph(0x5103+marker,13);
+    glyph(0x5107+marker,13);
+}
+
+static void add_score(byte carry) {
+    byte i=4;
+    do {
+        --i;
+        carry+=score[i];
+        score[i]=carry%10;
+        carry/=10;
+    } while (carry && i);
+    if (memcmp(score,best,4)>0) {
+        for (i=0;i<4;i++) if (best[i]!=score[i]) {
+            best[i]=score[i];
+            glyph(0x1f40+i*4,best[i]);
+        }
+    }
+}
+
+static void award(void) {
+#if VIDEO_MODE != 1
+    if (!demo) add_score(points);
+#endif
+    popup=points;
+    marker=pendingMarker;
+    life=29;
+    floating();
+#if VIDEO_MODE == 1
+    if (!demo) add_score(points);
+#endif
+}
+
+/* Fifteen unused rows under the first atlas column. */
+#define UNDER 0x71a0
+static unsigned saved;
+static byte jump,airY,kicking,kickAge,reverse;
+static unsigned flash;
+static byte flashId;
+static signed char dx;
+#if VIDEO_MODE == 1
+/* Arena row aliases release $2400..$37ff. Compose the union offscreen,
+   keeping the last complete pose visible even across a slow mask decode. */
+#define PATCH 0x2400
+/* Air motion needs at most 24 columns. A second surface starting in
+   column 32 holds the 120-pixel ground strip for crossing poses. */
+#define FLOOR (PATCH+12)
+static byte mixed;
+static void airborne(byte x) {
+    unsigned dst=((unsigned)(8+((airY-27)>>1))<<8)+8+(x>>1);
+    unsigned a,b,top,size,cut,area,ground;
+    if (reverse) dst=dst-6+(x&1);
+    a=saved?saved:dst;
+    top=(a<dst?a:dst)&0xff00;
+    top+=(byte)a<(byte)dst?(byte)a:(byte)dst;
+    a-=top;
+    b=dst-top;
+    size=0x0f16+a+b;
+    blit(PATCH,(const byte*)top,size);
+    if (saved) blit(PATCH+a,(const byte*)UNDER,0x0f16);
+    /* The blank band above the ring belongs to the transient score.
+       Never save a digit as part of the jumper's background. */
+    if (life && top<0x5400) {
+        unsigned start=(top<0x5100?0x5100:top&0xff00);
+        black(PATCH+start-(top&0xff00),0x5416-start+(byte)(a+b));
+    }
+    if (mixed) {
+        cut=top<0x5400?0x5400-(top&0xff00):0;
+        area=size-cut;
+        /* The last, transparent line can reach the brickwork. */
+        if (top+size>=0x6900) area-=256;
+        ground=FLOOR+(top+cut-0x5400);
+        blit(PATCH+cut,(const byte*)ground,area);
+    }
+    blit(UNDER,(const byte*)(PATCH+b),0x0f16);
+    saved=dst;
+    if (reverse) mirror(PATCH+b,18+4*kicking+2*((airY+1)&1)+(x&1));
+    else paint(PATCH+b,14+4*kicking+2*((airY+1)&1)+(x&1));
+    if (mixed) {
+        blit(ground,(const byte*)(PATCH+cut),area);
+        if (cut) blit(top,(const byte*)PATCH,cut+(byte)size);
+    } else blit(top,(const byte*)PATCH,size);
+}
+#else
+static void airborne(byte x) {
+    unsigned dst=((unsigned)(8+((airY-27)>>1))<<8)+8+(x>>1);
+    if (reverse) dst=dst-6+(x&1);
+    blit(UNDER,(const byte*)dst,0x0f16);
+    saved=dst;
+    if (reverse) mirror(dst,18+4*kicking+2*((airY+1)&1)+(x&1));
+    else paint(dst,14+4*kicking+2*((airY+1)&1)+(x&1));
+}
+#endif
+
+byte enemy,timer,state,age,retreat,facing,lives,damage,loss,level,leeX;
+byte ball,zone;
+static byte direction,flame,windup,delay,sequence,parry,usedHigh;
+static byte pendingTao;
+static unsigned underBall,drawBall;
+static byte drawFlame;
+static byte links,returning,swing,lineWidth;
+static unsigned lineAddr;
+
+/* $EE95 increments the link count at 30 Hz, holds at nine links,
+   then retracts. Collision uses $AB, eight pixels short of the tip. */
+static void extend_chain(void) {
+    if (returning) links--;
+    else if (links==9) returning=1;
+    else links++;
+    ball=enemy+(facing?24+8*links:-24-8*links);
+    if (ball<=24 || ball>=232) returning=1;
+    zone=links?windup:0;
+}
+
+/* CHR background updates follow the RAM state by two frames. Save the
+   two scanlines under each stretch of links before compositing it. */
+static void chain_picture(byte prior) {
+    byte w,right,x,skip=0;
+    unsigned y=0x5600;
+    if (links && age==9 && lineWidth) {
+        /* The chain hand appears one tick before the background links.
+           The guard's spinning links have not changed yet. */
+        blit(0x5610+((unsigned)(state-2)<<10)+(enemy>>1)+(facing?12:-12),(const byte*)0x76b9,0x0204);
+        blit(lineAddr,(const byte*)(facing?0x76b8:0x78e0-lineWidth),0x0200+lineWidth);
+        return;
+    }
+    if (links && age>=10) {
+        byte len=links;
+        right=facing;
+        if (!returning) len--;
+        w=4*len+3;
+        y=0x5600+((unsigned)(state-2)<<10);
+        x=right?28+(enemy>>1):8+(enemy>>1)-w;
+        if (!right && !jump && x<(leeX>>1)+22 && x+w>(leeX>>1)+22) {
+            skip=(leeX>>1)+22-x;
+            x+=skip;
+            w-=skip;
+        }
+    } else {
+        byte a=swing&7;
+        if (a>=4) a=7-a;
+        right=swing&8;
+        w=4*a+3;
+        x=20+(prior>>1)-(facing?4:0);
+        if (swing==11 && state>=2) x+=facing?-8:8;
+        if (!right) x-=w;
+    }
+    if (x<20 || x+w>140) return;
+    lineAddr=y+x;
+    lineWidth=w;
+    blit(0x7cb8,(const byte*)lineAddr,0x0200+w);
+    blit(lineAddr,(const byte*)(right?0x78e0-w:0x76b8+skip),0x0200+w);
+    if (right && state<2 && !facing) {
+        /* Chen's raised fist is in front of the rotating chain. */
+        screenMemory[78][x+1]=0;
+        screenMemory[79][x]=screenMemory[79][x+1]=27;
+    }
+}
+
+/* $D998 toggles the pattern from bit 1 of the old X coordinate before
+   moving the projectile two NES pixels. One projectile at a time in mode 1. */
+static void projectile(void) {
+    if (underBall) {
+        blit(underBall,(const byte*)0x58fa,0x0504);
+        underBall=0;
+    }
+    if (zone) {
+        /* The PPU displays the previous frame's OAM while collision
+           detection uses this frame's position in CPU RAM. */
+        if (ball<=248) {
+            drawBall=0x5010+((unsigned)zone*6<<8)+(ball>>1);
+            drawFlame=flame;
+        }
+        flame^=(ball>>1)&1;
+        ball+=direction?2:-2;
+        /* $DA63 removes the sprite on wrap, including the extra tick at $FE. */
+        if (direction?ball<4:ball>=250 && ball<254) zone=0;
+    }
+}
+
+static void fire(void) {
+    zone=windup;
+    if (zone==1) usedHigh=1;
+    windup=flame=0;
+    direction=facing;
+    ball=enemy+(facing?(zone==3?14:10):(zone==1?-10:-24));
+}
+
+static void render_ball(void) {
+    underBall=drawBall;
+    drawBall=0;
+    blit(0x58fa,(const byte*)underBall,0x0504);
+    spark(underBall,15+drawFlame);
+}
+
+static byte fire_hit(byte x,byte pose) {
+    const byte *box;
+    byte n=zone;
+    if (jump) {
+        if (airY>=191 || airY<(zone==1?160:zone==2?170:184)) return 0;
+        /* $E00A skips X=$F8, but the high slot starts at X=0. The
+           extra INCrement at $E03A then skips the middle slot. */
+        if (zone==2 && !usedHigh) return 0;
+        n++;
+    }
+    box=leeBody+8*anim[pose]+2*(n-1);
+    do {
+        if (box[0]!=128) {
+            int d=(signed char)box[0];
+            if (reverse) d=-d-box[1];
+            d+=x-ball;
+            if (d<11 && d+box[1]>=0) return 1;
+        }
+        box+=2;
+    } while (!jump && n++==3);
+    return 0;
+}
+
+/* $E6B8 delays the first throw, then picks middle, upper and lower
+   fireballs on the first, fourth and sixth decisions of the pattern. */
+static byte tao_throw(void) {
+    if (delay) { delay--; return 0; }
+    if (zone) return 0;
+    if (++sequence==10) sequence=0;
+    windup=sequence==1 || sequence==9?2:sequence==4?1:sequence==6?3:0;
+    return windup;
+}
+static void back_at(unsigned dst,byte state) {
+    if (level==3) mirror(dst+(state==6?10:6),37+state);
+    else if (level==2 && state==8) spark(dst+6,14);
+    else if (level==2) mirror(dst+(state==6?10:6),30+state);
+    else mirror(dst,state<3?14+state:26+state-3);
+}
+#define backwards(state,enemy) back_at(0x53fe + ((enemy)>>1),state)
+
+#if VIDEO_MODE == 1
+/* A turn can put both silhouettes in the same columns. Paint the two
+   masks together, then expose only the affected span of the stage. */
+static byte shake;
+#define FLASH_BACK 0x50fa
+#define FLASH_AREA (flash>=0x6400?0x0405:0x0505)
+static void compose(byte pose,byte x,byte wx,byte prior) {
+    int l=(prior>>1)-6,r=(prior>>1)+38;
+    int px=x>>1;
+    unsigned size,base=PATCH;
+    if (pose<7 || mixed) {
+        if (l>px-4) l=px-4;
+        if (r<px+35) r=px+35;
+    }
+    if (mixed) base=FLOOR;
+    if (l<20) l=20;
+    if (r>140) r=140;
+    size=0x1400+r-l;
+    /* The 22-tick shake alternates exactly two patches. Reuse both
+       after the first pair, before applying the foreground spark. */
+    if (shake>=23 && r-l<=64) {
+        base=PATCH+8-l+((shake&1)?80:0);
+        if (shake<43) goto publish;
+    }
+    black(base+l,size);
+    if (facing) back_at(base-2+(wx>>1),state);
+    else blit(base+4+(wx>>1),state==1?advance:state==2?guard:state>=3?staff:wang,0x141e);
+    if (mixed) airborne(x);
+    else if (pose<7) {
+        if (pose==4 && anim[4]==7) kick_at(base+0x210,x,reverse);
+        else if (reverse) mirror(base+0x2fe + ((x+1)>>1),2*pose+(x&1));
+        else paint(base+0x308+px,2*pose+(x&1));
+    }
+    if (shake==1) blit(FLASH_BACK,(const byte*)(base+flash-0x5400),FLASH_AREA);
+    if (shake) spark(base+flash-0x5400,flashId);
+publish:
+    blit(0x5400+l,(const byte*)(base+l),size);
+}
+#endif
+
+#if VIDEO_MODE != 1
+#define FLASH_BACK 0x50fa
+#endif
+
+static void impact(const byte *strike,byte origin,byte left,byte scored) {
+    int offset=(signed char)strike[0];
+    byte x=origin-4+(left?-offset-strike[1]:offset);
+    byte y=impactY[strike[2]-1];
+    flash=0x0810+((unsigned)(y>>1)<<8)+(x>>1);
+    flashId=(scored<<2)+((y&1)<<1)+(x&1);
+}
+
+/* $DECE tests Lee's active limb before testing his body. $DF4F
+   starts the hit timer at 38. The enemy keeps all its health. */
+static byte break_ball(byte x,byte pose) {
+    const byte *limb=leeStrike+3*anim[pose];
+    byte height=limb[2],hand;
+    int d;
+    if (limb[0]==128) return 0;
+    if (jump) {
+        if (airY<164 || airY>=190) return 0;
+        height=airY<170?1:airY<182?2:3;
+    }
+    if (height!=zone) return 0;
+    hand=x+(reverse?-limb[0]-limb[1]:limb[0]);
+    d=(int)ball-hand;
+    if (d>=limb[1] || d<(level==3?-8:-11)) return 0;
+    pendingMarker=12+(hand>>1);
+    flash=0x080e + ((unsigned)(impactY[height-1]>>1)<<8)+(hand>>1);
+    flashId=4+2*(impactY[height-1]&1)+(hand&1);
+    if (pose==3 && !reverse && !(hand&1)) flashId=17;
+    channel3.wavA=127;
+    effect=2;
+    parry=26;
+    if (level==3) returning=1;
+    zone=0;
+    return 1;
+}
+
+/* Recoil changes only OAM placement. Preserve both hit boxes and the
+   original positions for the next simulation tick. */
+static void recoil(byte pose,byte x,byte shift,const byte *other) {
+    byte wx=enemy+shift;
+#if VIDEO_MODE == 1
+    compose(pose,x,wx,enemy);
+#else
+    if (facing) {
+        black(0x53fe + (enemy>>1),0x1428);
+        backwards(state,wx);
+        if (pose==4 && anim[4]==7) high_kick(x,1);
+        else mirror(0x56fe + ((x+1)>>1),2*pose+(x&1));
+    } else {
+        if (points) {
+            if (!shift) black(0x5422+(enemy>>1),0x1404);
+            blit(0x5404+(wx>>1),other,0x141e);
+            /* The overlap already contains this tick's enemy pixels. */
+            other=0;
+        }
+        player(2*pose+(x&1),x,wx,other);
+    }
+#endif
+}
+/* $D5AA. After the last hit the two leg poses alternate six times,
+   synchronized to bit 3 of the NES frame counter. */
+static void fallen(byte x,byte t,const byte *other) {
+    byte n=45,feet=0,count=0,now;
+    for (;;) {
+        while (ticks==t) {}
+        t++;
+        audio();
+        n++;
+        if (n<56) continue;
+        now=n>=88 && !((t+27)&8);
+        if (n!=56 && now==feet) continue;
+        if (n==56 || now) fall_sound(now);
+        else count++;
+        feet=now;
+#if VIDEO_MODE == 1
+        /* Build both leg positions on the same clean floor. After the
+           initial fall the staff and torso stay onscreen between flips. */
+        if (n==56) {
+            unsigned pos=PATCH+0xc06+(x>>1);
+            black(PATCH+20,0x1478);
+            if (facing) back_at(PATCH-2+(enemy>>1),state);
+            else blit(PATCH+4+(enemy>>1),other,0x141e);
+            blit(UNDER,(const byte*)pos,0x0814);
+            spark(UNDER,9);
+            spark(pos,8);
+            blit(0x5414,(const byte*)(PATCH+20),0x1478);
+        } else blit(0x6006+(x>>1),(const byte*)(feet?UNDER:PATCH+0xc06+(x>>1)),0x0814);
+#else
+        black(0x5414,0x1478);
+        if (facing) backwards(state,enemy);
+        else blit(0x5404+(enemy>>1),other,0x141e);
+        spark(0x6006+(x>>1),8+feet);
+#endif
+        if (count==6) {
+            while (ticks==t) {}
+            return;
+        }
+    }
+}
+
+/* Chen has two cells per strip. Tao has four. */
+static void chen_pose(unsigned home,byte id) {
+    bank_copy(home+0x200+(id==6?0:4),0xb0c0+((unsigned)((id>>1)*18)<<8)+20*(id&1),0x1214);
+}
+
+static void set_actor(byte actor) {
+    static const byte *cells[]={wang,advance,guard,staff};
+    byte i;
+    for (i=0;i<4;i++) {
+        unsigned home=(unsigned)cells[i],backup=0xaca0+0x1400*i;
+        if (actor>1) {
+            if (actor==2) bank_copy(backup,home,0x141e);
+            black(home,0x141e);
+            if (actor==3) chen_pose(home,i);
+            else bank_copy(home+4,0x88b0+20*i,0x1414);
+        } else bank_copy(home,backup,0x141e);
+    }
+}
+
+static void show_score(void) {
+    byte i;
+    for (i=0;i<4;i++) glyph(0x1f1c+i*4,score[i]);
+}
+
+static void celebration(byte x,byte pose,byte left) {
+#if VIDEO_MODE == 1
+#define DANCE PATCH
+#else
+#define DANCE 0x5400
+#endif
+    black(DANCE+20,0x1478);
+    if (level==1) bank_copy(DANCE+5+(enemy>>1),0x9cec,0x1414);
+    else bank_copy(DANCE+0x206+(enemy>>1),0xe6d4,0x1214);
+    if (pose==7) kick_at(DANCE+0x210,x,left);
+    else if (left) mirror(DANCE+0x2fe + ((x+1)>>1),2*pose+(x&1));
+    else paint(DANCE+0x308+(x>>1),2*pose+(x&1));
+#if VIDEO_MODE == 1
+    blit(0x5414,(const byte*)(DANCE+20),0x1478);
+#endif
+#undef DANCE
+}
+
+static void advance_clock(byte *t,byte count) {
+    do {
+        while (ticks==*t) {}
+        ++*t;
+        audio();
+    } while (--count);
+}
+
+/* $D450 through $D525. The first frame here is 41 ticks after the hit. */
+static void won(byte x,byte t) {
+    static const byte poses[]={3,7,6,6,7,3};
+    byte i;
+    advance_clock(&t,1);
+    fall_sound(0);
+    celebration(x,0,reverse);
+    advance_clock(&t,26);
+    black(0x50ff+marker,0x050c);
+    life=0;
+    celebration(x,0,reverse);
+    advance_clock(&t,5);
+    out=0;
+    win_music();
+    for (i=0;i<6;i++) {
+        effect=5;
+        advance_clock(&t,2);
+        celebration(x,poses[i],i&1);
+        advance_clock(&t,15);
+        celebration(x,i==2?2:0,i&1);
+        advance_clock(&t,13);
+    }
+    spark(0x5a0e + (x>>1),12);
+    if (!damage) {
+        add_score(50);
+        show_score();
+        effect=4;
+    }
+    advance_clock(&t,50);
+    while (damage<9) {
+        bar(++damage,0);
+        add_score(8);
+        effect=3;
+        advance_clock(&t,1);
+        show_score();
+        advance_clock(&t,10);
+    }
+    advance_clock(&t,100);
+}
+
+/* $D6BE advances only when Lee can take a new command. $30 keeps
+   walking toward the live opponent until reaching the close range. */
+static byte demo_keys(void) {
+    byte op=demoScript[demoPC];
+    if (op==255) return 255;
+    if (op==48) {
+        if (abs((int)enemy-leeX)>wangRanges[1])
+            return enemy>leeX?buttonRight:buttonLeft;
+        op=0;
+    }
+    demoPC++;
+    return (op&15)|((op&48)<<2);
+}
+
+static void fight(void) {
+    const byte *other=wang;
+    byte x=entryX, phase=0,t;
+    byte keys, next, oldpose=0, pose, pressed, last=0;
+    byte attack=0, lock=0, crouched=0;
+    byte prior,turn=0,choice=6,loaded=255,stun=0;
+    byte dirty,freeze=0,cool=0,chain=0;
+    const byte *ranges=level==3?chenRanges:level==2?taoRanges:wangRanges;
+    const byte *body=level==3?chenBody:level==2?taoBody:wangBody;
+    const byte *strike=level==3?chenStrike:level==2?taoStrike:wangStrike;
+    damage=loss=0;
+    drawBall=underBall=zone=windup=sequence=parry=usedHigh=0;
+    pendingTao=0;
+    delay=6;
+    leeX=x;
+    enemy=152;timer=state=age=retreat=facing=0;
+    if (level==3) {
+        enemy=160;timer=23;chain=1;
+        links=returning=lineWidth=0;swing=1;
+    }
+    jump=saved=reverse=0;
+#if VIDEO_MODE == 1
+    /* Wang's entire fight stays in the program bank. Later fighters
+       page out the music streams while fetching alternate poses. */
+    if (!demo && level==1) { audio(); musicIRQ=1; }
+#endif
+    blit(0x5404+(enemy>>1),wang,0x141e);
+    blit(0x5708+(x>>1),poses[x&1],0x111a);
+    t=ticks;
+    for (;;) {
+        while (ticks==t) {}
+        t++;
+        audio();
+#if VIDEO_MODE == 1
+        keys=~pads[t&15];
+#else
+        keys=~buttonState;
+#endif
+        if (demo && (keys&(buttonA|buttonStart))) return;
+        pressed=keys&~last;
+        last=keys;
+        if (cool) cool--;
+        if ((zone ? !cool : underBall!=0) && level==2) projectile();
+        if (parry) {
+            if (--parry==25) {
+                blit(FLASH_BACK,(const byte*)flash,0x0505);
+                spark(flash,flashId);
+            } else if (parry==24) {
+                blit(flash,(const byte*)FLASH_BACK,0x0505);
+                points=1;
+                award();
+                points=0;
+                show_score();
+            }
+        }
+        if (points && cool==24) {
+#if VIDEO_MODE == 1
+            /* Retire the spark before drawing the popup. The score and
+               high-score writes can otherwise straddle the next scan. */
+            if (!jump && freeze==5) blit(flash,(const byte*)FLASH_BACK,FLASH_AREA);
+#endif
+            award();
+        }
+        if (points && cool==23) {
+            byte digit;
+            for (digit=0;digit<4;digit++) glyph(0x1f1c+digit*4,score[digit]);
+            points=0;
+        }
+        if (life && !--life) {
+            black(0x50ff+marker,0x050c);
+            if (facing) backwards(state,enemy);
+            else blit(0x5404+(enemy>>1),other,0x021e);
+        }
+        if (freeze) {
+            freeze--;
+            if (level==3 && returning && freeze==44 && !points) {
+                bar(damage,0);
+                spark(flash,(flashId==19 && oldpose==0 && !reverse && !facing && ball==x)?20:flashId);
+                continue;
+            }
+            if (level==3 && returning && links && freeze<=12 && freeze && !(freeze&1)) {
+                if (lineWidth) blit(lineAddr,(const byte*)0x7cb8,0x0200+lineWidth);
+                extend_chain();
+                if (links) chain_picture(enemy);
+                else lineWidth=0;
+            }
+            if (loss==9) {
+#if VIDEO_MODE == 1
+                musicIRQ=0;
+#endif
+                out=1;
+                channel1.wavA=channel2.wavA=127;
+                if (freeze==3) {
+                    won(x,t);
+                    return;
+                }
+            }
+            if (freeze==39 && points && !demo) bar(loss,1);
+            if (points && freeze==43) spark(flash,flashId);
+            if (points && !jump && (freeze==42 || freeze==41 || freeze==40 || freeze==38)) {
+#if VIDEO_MODE == 1
+                shake=2;
+#endif
+                recoil(oldpose,x,(freeze==42 || freeze==40)?8:0,other);
+#if VIDEO_MODE == 1
+                shake=0;
+#else
+                spark(flash,flashId);
+#endif
+            } else if (!points && jump && freeze>=23) {
+                if (VIDEO_MODE!=1 && saved) blit(saved,(const byte*)UNDER,0x0f16);
+                airborne(x+((freeze&1)?0:2));
+                spark(flash,flashId);
+            } else if (!points && freeze>=23) {
+#if VIDEO_MODE == 1
+                if (level==1) shake=freeze;
+#endif
+                recoil(oldpose,x+((freeze&1)?0:2),0,other);
+#if VIDEO_MODE == 1
+                shake=0;
+                if (level!=1) spark(flash,flashId);
+#else
+                spark(flash,flashId);
+#endif
+            }
+            if (!jump && freeze==(points?11:19)) {
+                lock=0;
+                if (!out || loss==9) oldpose=0;
+#if VIDEO_MODE == 1
+                shake=1;
+                recoil(oldpose,x,0,other);
+                shake=0;
+#else
+                recoil(oldpose,x,0,other);
+                blit(FLASH_BACK,(const byte*)flash,0x0505);
+                spark(flash,flashId);
+#endif
+            }
+#if VIDEO_MODE == 1
+            if (freeze==5 && !points && !jump) blit(flash,(const byte*)FLASH_BACK,FLASH_AREA);
+#else
+            if (freeze==(points?4:6) && !jump) blit(flash,(const byte*)FLASH_BACK,0x0505);
+#endif
+            if (freeze) continue;
+            if (out) {
+                fallen(x,t,other);
+                return;
+            }
+        }
+        if (level==3 && lineWidth && !(links && age==8)) {
+            blit(lineAddr,(const byte*)0x7cb8,0x0200+lineWidth);
+            lineWidth=0;
+        }
+        if (demo) {
+            keys=pressed=0;
+            if (!jump && !lock && !turn) {
+                keys=pressed=demo_keys();
+                if (keys==255) return;
+            }
+        }
+        next=x;
+        if (!lock && !jump && (pressed&buttonUp)) {
+            jump=1;
+            airY=191;
+            dx=(keys&buttonRight)?4:(keys&buttonLeft)?-4:0;
+            kicking=kickAge=phase=0;
+        }
+        if (!jump && !lock && (pressed&(buttonA|buttonB))) {
+            crouched=keys&buttonDown;
+            attack=(keys&buttonA)?3:4;
+            if (crouched) attack+=2;
+            /* $D366 and $D36F select the high kick on either direction. */
+            if (attack==4) anim[4]=keys&(buttonLeft|buttonRight)?7:3;
+            channel3.wavA=127;
+            effect=1;
+            lock=21;
+        }
+        pose=0;
+        if (jump) {
+            if (!(jump&1) && jump<=50) {
+                airY+=jumpDelta[(jump>>1)-1];
+                next=x+dx;
+                if (next<30 || next>=230) { next=x; dx=-dx; }
+                if (!kickAge && (keys&buttonB) && jump<40) kickAge=1;
+                if (kickAge==1) effect=1;
+                kicking=kickAge && kickAge<=7;
+                if (kickAge) kickAge++;
+                if (jump==50) kicking=0;
+            }
+            pose=jump==1?oldpose:7+kicking;
+            if (++jump>52) { jump=0; pose=0; }
+        } else if (lock) {
+            if (lock<=20 && lock>=6) pose=attack;
+            else if (crouched) pose=2;
+            lock--;
+            phase=0;
+        } else if (keys&buttonDown) {
+            pose=2;
+            phase=0;
+        } else {
+            if ((keys&buttonRight) && x<222 && (x>=enemy || x+24<enemy)) next++;
+            if ((keys&buttonLeft) && x>34 && (x<enemy || x>enemy+24)) next--;
+            phase=next!=x ? (phase+1)&7 : 0;
+            pose=phase>>2;
+        }
+        prior=enemy;
+        dirty=0;
+        if (parry>=16) {
+            /* Only the enemy's motion pauses during a projectile hit. */
+        } else if (stun) {
+            if (!--stun) {
+                state=0;
+                timer=retreat?22:18;
+                dirty=1;
+                if (retreat) {
+                    if (next>=enemy && enemy>=50) enemy-=8;
+                    else if (next<enemy && enemy<=208) enemy+=8;
+                    retreat=2;
+                }
+            }
+        } else if (retreat==5 && !freeze) {
+            /* $E7C2 backs Tao out of range in steps on alternate ticks. */
+            if (!(++timer&1)) {
+                if (abs((int)enemy-next)>ranges[4] ||
+                    (next<enemy?enemy>=216:enemy<=40)) {
+                    retreat=0;
+                    timer=22;
+                } else {
+                    enemy+=next<enemy?8:-8;
+                    state=((enemy-8*facing)&8)?0:1;
+                    dirty=1;
+                }
+            }
+        } else if (retreat && !freeze) {
+            /* At close range Wang waits until a jumper is down, then
+               backs off in eight-pixel steps. */
+            if (!jump || jump==52) {
+                if (retreat==4 && !jump) {retreat=1;}
+                else {
+                if (retreat==1 || retreat==4) {
+                    if (next>=enemy && enemy>=50) enemy-=8;
+                    else if (next<enemy && enemy<=208) enemy+=8;
+                    dirty=1;
+                    state=((enemy-8*facing)&8)?0:1;
+                    retreat=2;
+                } else if (retreat++==3) {
+                    retreat=0;
+                    timer=22;
+                }
+                }
+            }
+        } else if (!freeze && (state<2 || (level==3 && returning==3))) {
+            timer++;
+            if (timer==18 && state==1) {
+                state=0;
+                dirty=1;
+            }
+            /* $E511 forces another step after four attacks. At close
+               range $E533 can start a strike before the delay expires.
+               Use the GT entropy byte in place of the NES idle counter. */
+            if (timer==24 || (!(timer&1) && (!jump || level==2) && !turn &&
+                (chain==4 || (entropy[0]>=wangChance[0] &&
+                abs((int)enemy-next)<=ranges[1]) ||
+                (level==2 && abs((int)enemy-next)<=ranges[0])))) {
+                byte distance=abs((int)enemy-next);
+                timer=0;
+                dirty=1;
+                if (level==3) returning=0;
+                if (distance<=ranges[0]) {
+                    retreat=level==2?5:4;dirty=0;
+                } else if (level>=2 && chain!=4 &&
+                        ((distance>ranges[4] && distance<=ranges[5]) ||
+                         (distance>ranges[2] && distance<=ranges[3] && !((t+35)&2)))) {
+                    chain++;
+                    if (level==3) {
+                        if (delay) {delay--;timer=22;dirty=0;}
+                        else if (!((t+16)&48)) {chain=0;goto step;}
+                        else {
+                            if (++sequence>=3) sequence=0;
+                            choice=sequence+3;
+                            windup=sequence+1;
+                            state=2;
+                            age=0;
+                        }
+                    } else if (tao_throw()) {
+                        choice=windup+2;
+                        state=2;
+                        age=0;
+                    } else {
+                        timer=22;
+                        dirty=0;
+                    }
+                } else if (distance<=ranges[2] && chain<4) {
+                    chain++;
+                    if (level==3) choice=chenMoves[anim[pose]];
+                    else if (level==2) choice=taoMoves[anim[pose]];
+                    else {
+                        choice=wangMoves[anim[pose]];
+                        choice=choice==5?2:choice+2;
+                    }
+                    if (choice) {
+                        state=2;
+                        age=0;
+                    } else {
+                        timer=2;
+                        goto step;
+                    }
+                } else {
+                    if (level==2 && chain<4 && distance>ranges[3]) chain++;
+                    else chain=0;
+step:
+                    if (next<enemy) enemy-=8; else enemy+=8;
+                    state=((enemy-8*facing)&8)?0:1;
+                }
+            }
+        } else if (level==3 && windup) {
+            if (++age>=8 && !(age&1)) {
+                if (age==8) {state=choice;dirty=1;}
+                if (returning==2) {
+                    returning=3;
+                    windup=0;
+                    if (chain==4) chain=0;
+                    timer=22;
+                } else {
+                    extend_chain();
+                    if (!links) returning=2;
+                }
+            }
+        } else if (!freeze) {
+            age++;
+            if (age==2*(wangTiming[0]-1-wangTiming[1])) {
+                state=choice;
+                if (windup) fire();
+                dirty=1;
+            }
+            if (age==2*(wangTiming[0]-1-wangTiming[2])) {
+                state=0;
+                dirty=1;
+                timer=abs((int)enemy-next)<=ranges[0]?22:18;
+            }
+        }
+        /* As in $D757, stay facing the same way until landing recovery. */
+        if (!jump && oldpose>=7) turn=4;
+        if (turn) {
+            turn--;
+            if (turn==2 && facing!=(next>enemy)) {
+                facing=next>enemy;
+                enemy+=facing?8:-8;
+                if (VIDEO_MODE!=1 && !facing) black(0x5414,0x1478);
+                dirty=1;
+            }
+            if (!turn && reverse!=facing) {
+                reverse=facing;
+                dirty=1;
+            }
+        }
+        /* Stop the swing before a simultaneous staff redraw can straddle
+           the next video frame. The impact sequence begins on the next tick. */
+        if (lock || pose==8) {
+            if (!cool && ((!jump && pose>=3 && lock>=10 && lock<=15) ||
+                          (pose==8 && airY>=163 && airY<171)) &&
+                connects(leeStrike+3*anim[pose],body+8*state,abs((int)enemy-next))) {
+                channel3.wavA=127;
+                effect=2;
+                stun=6;retreat=1;
+                windup=links=0;
+                if (level==3) zone=returning=0;
+                if (!demo) loss++;
+                points=rewards[anim[pose]];
+                impact(leeStrike+3*anim[pose],next,next>enemy,1);
+                pendingMarker=12+((next+(next<enemy?1:-1)*leeStrike[3*anim[pose]])>>1);
+                freeze=44;
+                cool=64;
+                /* A grounded hit can coincide with Wang leaving guard.
+                   Lee is stationary. Copy the changed guard rows once and
+                   restore his opaque spans, without first erasing him. */
+                if (dirty && level==1 && state>=3 && state==loaded && !facing &&
+                        !jump && oldpose==pose && !(pose==4 && anim[4]==7)) {
+                    other=staff;
+                    blit(0x5804+(enemy>>1),staff+1024,0x101d);
+                    paint(0x5708+(x>>1),2*pose+(x&1));
+                    continue;
+                }
+            }
+        }
+        /* Resolve contact before sprite copies so sound and HUD are on time. */
+        if (zone && !cool && break_ball(next,pose)) cool=26;
+        if (!cool && (zone || (!jump && state>=3))) {
+            byte shot=zone && (level!=3 || (age&1)) && fire_hit(next,pose);
+            if (shot || (!jump && state>=3 && age>14 && age<=22 &&
+                       connects(strike+3*state,leeBody+8*anim[pose],-abs((int)enemy-next)))) {
+                if (!demo) damage++;
+                if (!demo && (!shot || level!=3)) bar(damage,0);
+                if (shot) {
+                    if (level==3) returning=1;
+                    channel3.wavA=channel4.wavA=127;
+                    effect=6;
+                } else hurt_sound();
+                stun=shot?(level==3?0:5):26-age;retreat=0;
+                if (damage==9) {
+#if VIDEO_MODE == 1
+                    musicIRQ=0;
+#endif
+                    out=1;
+                    channel1.wavA=channel2.wavA=127;
+                }
+                if (shot) {
+                    if (jump && jump<26) jump=52-jump;
+                    flash=0x0810+((unsigned)(impactY[zone-1]>>1)<<8)+(ball>>1);
+                    flashId=level==3?18+(impactY[zone-1]&1):2*(impactY[zone-1]&1);
+                    zone=0;
+                } else impact(strike+3*state,enemy,facing,0);
+                freeze=45;
+                cool=64;
+            }
+        }
+        /* Decode a pending strike during guard, leaving the hit tick
+           free for the health bar, spark and both effect channels. */
+        if (!facing && ((state==2 && age==6 && choice>=3) || (dirty && state>=3))) {
+            byte target=state==2?choice:state;
+            if (target!=loaded) {
+                black((unsigned)staff-2,0x1420);
+                if (level==3) chen_pose((unsigned)staff,target);
+                else if (level==2 && target==8) spark((unsigned)staff+4,13);
+                else if (level==2) bank_copy((unsigned)staff+(target==6?0:4),(target<4?0x88b0:0x9cb0)+20*(target&3),0x1414);
+                else paint((unsigned)staff-2,22+target-3);
+                loaded=target;
+            }
+        }
+        /* Tao's animation changes every other tick. Present the update
+           with the fireball from the same OAM transfer. Turns and recoil
+           already have their own redraw paths. */
+        if (level>=2) {
+            if (pendingTao) {
+                dirty=1;
+                pendingTao=0;
+            } else if (dirty && !turn && !facing && !freeze) {
+                pendingTao=1;
+                dirty=0;
+            }
+        }
+#if VIDEO_MODE == 1
+        if (pose>=7 && (oldpose<7 || (dirty && airY>=152 && abs((int)enemy-x)<60))) {
+            mixed=1;
+            compose(pose,next,enemy,prior);
+            mixed=0;
+            if (life) floating();
+            goto rendered;
+        }
+        if (saved && !jump) {
+            saved=0;
+            compose(pose,next,enemy,prior);
+            if (life) floating();
+            goto rendered;
+        }
+#else
+        if (saved && ((dirty && airY>=152 && abs((int)enemy-x)<54) || !jump || (jump&1))) {
+            blit(saved,(const byte*)UNDER,0x0f16);
+            saved=0;
+        }
+        if (pose>=7 && oldpose<7) {
+            erase(0x5809+(x>>1));
+            if (enemy-x<42) dirty=1;
+        }
+#endif
+        if ((facing || (!jump && next+9>=enemy)) && (dirty || (pose<7 && (oldpose!=pose || x!=next)))) {
+#if VIDEO_MODE == 1
+            compose(pose,next,enemy,prior);
+#else
+            if (oldpose<7 && (oldpose!=pose || x!=next || turn))
+                black(reverse ? 0x56fe + ((x+1)>>1):0x5708+(x>>1),0x111a);
+            if (dirty) black(0x53fe + (prior>>1),0x1424);
+            if (facing) backwards(state,enemy);
+            else blit(0x5404+(enemy>>1),state==1?advance:state==2?guard:state>=3?staff:wang,0x141e);
+            if (pose<7) {
+                if (pose==4 && anim[4]==7) high_kick(next,reverse);
+                else if (reverse) mirror(0x56fe + ((next+1)>>1),2*pose+(next&1));
+                else paint(0x5708+(next>>1),2*pose+(next&1));
+            }
+#endif
+            if (life) floating();
+        }
+#if VIDEO_MODE == 1
+        else if (pose<7 && enemy-next<54 &&
+                (dirty || ((oldpose!=pose || x!=next) && (pose>=2 || oldpose>=2)))) {
+            other=state==0?wang:state==1?advance:state==2?guard:staff;
+            compose(pose,next,enemy,prior);
+            if (life) floating();
+            oldpose=pose;
+            x=next;
+            dirty=0;
+        }
+#endif
+        else if (dirty) {
+            other=state==0?wang:state==1?advance:state==2?guard:staff;
+            blit(0x5404+(enemy>>1),other,0x141e);
+            if (life) floating();
+        }
+        if (pose>=7) {
+            if (!saved || (VIDEO_MODE==1 && (jump&1))) airborne(next);
+            oldpose=pose;
+        } else if (facing || next+9>=enemy) {
+            oldpose=pose;
+        } else if (next!=x || pose!=oldpose || (dirty && enemy-next<=60)) {
+            if (oldpose<2 && pose<2 && level==1 && state==6 &&
+                    enemy-next>=24 && enemy-next<=(VIDEO_MODE==1?39:29)) {
+                /* The kick is already on screen. Lee's walking poses fit
+                   in 12 columns plus two short hand spans above the leg.
+                   Avoid restoring the whole enemy on the impact tick. */
+                const byte *src=poses[pose*2+(next&1)];
+                unsigned dst=0x5708+(next>>1);
+                blit(dst+257,src+257,0x100c);
+                blit(dst+0x60d,src+0x60d,0x0102);
+                blit(dst+0x70d,src+0x70d,0x0101);
+            } else if (oldpose<2 && pose<2 && (enemy-next>=40 ||
+                    (state<3 && enemy-next>=28))) {
+                blit(0x5809+(next>>1),poses[pose*2+(next&1)]+257,0x100e);
+            } else player(pose*2+(next&1),next,enemy,other);
+            oldpose=pose;
+        }
+#if VIDEO_MODE == 1
+rendered:
+        oldpose=pose;
+#endif
+        leeX=x=next;
+        if (freeze==45 && !(level==3 && returning)) spark(flash,flashId);
+        /* The serial latch has the next edge before buttonState. */
+        if (!cool && !jump && !lock && (~serialRaw & ~keys & (buttonA|buttonB)))
+            channel3.wavA=127;
+        if (drawBall) render_ball();
+        if (level==3) {
+            if (state==2 && age>=2) swing=facing?3:11;
+            chain_picture(prior);
+            if (state<2 && (t&1)) swing++;
+        }
+    }
+}
+
+static byte idle_title(void) {
+    static byte irqActive;
+    /* Discard the partial scan at power-on before counting 300 full ticks. */
+    unsigned idle=irqActive?0:65535u;
+    /* The game IRQ owns frameCount after the first start. Until then
+       keep the boot-time ROM clock and its normal input timing. */
+    volatile byte *clock=irqActive?&ticks:&frameCount;
+    irqActive=1;
+    buttonState|=buttonStart;
+    while (buttonState&buttonStart) {
+        byte now=*clock;
+        while (*clock==now && (buttonState&buttonStart)) {}
+        if (buttonState!=255) idle=0;
+        else if (++idle==300) return 1;
+    }
+    return 0;
+}
+
+int main(void) {
+    byte t;
+    memset(best,0,4);
+    enabled=0;
+#if VIDEO_MODE == 1
+    musicIRQ=0;
+#endif
+    SYS_SetMode(VIDEO_MODE==1?3:2);
+    load_rows();
+#if VIDEO_MODE == 1
+    SYS_SetMode(1);
+#endif
+    init_sound();
+title_loop:
+    enabled=demo=0;
+    channel1.wavA=channel2.wavA=channel3.wavA=channel4.wavA=127;
+    memset(score,0,4);
+    out=points=life=0;
+    level=1;
+    lives=2;
+    show(title);
+    if (idle_title()) {
+        demo=1;
+        demoPC=0;
+        show(arena);
+        glyph(0x1980,0);
+        black(0x2064,0x0408);
+        black(0x7023,0x0a5a);
+        for (t=0;t<5;t++) memcpy(&screenMemory[104+t][72],demoLabel+16*t,16);
+        played=0;
+        audio_start();
+        fight();
+        goto title_loop;
+    }
+    played=1;enabled=1;
+    audio_start();
+    while (!ticks) {}
+    while (ticks<81) {
+        audio();
+        if ((played&7)==3 && played<=75) {
+            t=played;
+            if (!(t&8)) black(0x6448,0x051c);
+            else {
+                byte row;
+                for (row=92;row<97;row++) fetch_row((8+row)<<8,(136+title[row])<<8);
+            }
+            while (ticks==t) {}
+        }
+    }
+    audio();
+    /* The NES screen change at F112 holds both pulse envelopes for one frame. */
+    while (ticks==81) {}
+    played++;
+    show(intro);
+    while (ticks<(VIDEO_MODE==1?184:196)) audio();
+    show(arena);
+    for (;;) {
+        fight();
+        if (loss==9) {
+            if (level<3) {
+                level++;
+                set_actor(level);
+            }
+        } else if (!lives) {
+            enabled=0;
+            if (level>=2) set_actor(1);
+            goto title_loop;
+        } else lives--;
+        points=life=out=played=0;
+        audio_start();
+        show(intro);
+        if (level>=2) glyph(0x385c,level);
+        while (ticks<(VIDEO_MODE==1?102:114)) audio();
+        show(arena);
+        if (level>=2) {
+            glyph(0x1980,level);
+            for (t=0;t<5;t++) memcpy(&screenMemory[109+t][104],(level==3?chenName:taoName)+16*t,16);
+        }
+        if (lives<2) black(lives?0x2068:0x2064,lives?0x0404:0x0408);
+        for (t=0;t<4;t++) {
+            if (score[t]) glyph(0x1f1c+4*t,score[t]);
+            if (best[t]) glyph(0x1f40+4*t,best[t]);
+        }
+    }
+}
