@@ -174,18 +174,58 @@ const demo=scene==='demo',scored=scene==='hit',strike=scored?300:330;
 const auto=demo&&vars.autoPlay!==undefined;
 const running=()=>v(auto?'autoPlay':'demo');
 const wins=[],audible=new Set();
-let lastLoss=0,lastScore=0;
+let lastLoss=0,lastScore=0,contact=-1,finish=-1,total=0;
+const hits={flying:0,high:0,sweep:0,other:0},smiles=[];
+const digits=()=>Number(cpu.ram.slice(vars.score,vars.score+4).join(''));
 function trackGame(f){
  const stage=v('level'),loss=v('loss');
  if(loss===0&&cpu.ram[vars.ticks+23]&&Math.min(cpu.ram[0x1fa],cpu.ram[0x2fa])<127)
   audible.add(stage);
+ if(loss===lastLoss+1)contact=f;
+ if(contact>0&&f===contact+3){
+  const pts=v('points');
+  const high=pts===2&&cpu.ram[vars.anim+4]===7;
+  hits[pts===3?(v('jump')?'flying':'sweep'):high?'high':'other']++;
+ }
+ // A previous high-kick popup can expire over a frozen flying kick.
+ // The top six rows of every flying pose have at least 18 skin/ink
+ // pixels. Count them in the scanout, independently of trouser colour.
+ // Check after the old popup expires but before the kick retracts.
+ if(contact>0&&f===contact+6&&v('jump')){
+  assert(v('kicking'),'expected an active kick at '+f);
+  const x=v('saved'),y=cpu.ram[vars.saved+1]-8;
+  for(const pass of passes){
+   let count=0;
+   for(let j=0;j<6;j++)for(let i=0;i<22;i++){
+    const c=images[pass][160*(y+j)+x+i];
+    if(c===5||c===27||c===47)count++;
+   }
+   assert(count>=16,'airborne face obscured at '+f+' ('+count+' pixels)');
+  }
+ }
  if(loss===9&&lastLoss===8){
-  const score=Number(cpu.ram.slice(vars.score,vars.score+4).join(''));
+  finish=f;
+  const score=digits();
   assert(score>lastScore);
   lastScore=score;
   wins.push(stage);
   console.log('KO',stage,f,'damage',v('damage'),'score before bonus',score*100);
  }
+ if(finish>0&&f===finish+270){
+  const x=13+((v('leeX')+1)>>1);
+  for(const pass of passes){
+   const pic=images[pass];
+   assert(pic.subarray(56*160,76*160).equals(bg.subarray(56*160,76*160)),
+          'jump or score residue after KO '+stage);
+   const at=82*160+x;
+   const face=Array.from({length:5},(_,y)=>[...pic.subarray(at+160*y,at+160*y+5)]);
+   assert.deepEqual(face,[[47,5,47,5,47],[47,47,47,47,47],[47,5,47,5,47],
+                          [0,47,5,47,0],[0,47,47,47,0]],'victory smile '+stage);
+  }
+  smiles.push(stage);
+  if(process.argv.includes('--save'))write(dir+'win/stage-'+stage+'.scan',images[0]);
+ }
+ if(finish>0&&f===finish+420)total=digits()*100;
  lastLoss=loss;
  assert(cpu.ram.slice(vars.best,vars.best+4).every(b=>!b),'auto score changed high score');
 }
@@ -292,6 +332,14 @@ if(vars.autoPlay!==undefined){
  if(demo){
   if(auto){
    assert.deepEqual(wins,[1,2,3,4,5]);
+   console.log('Demo hits',hits,'smiles',smiles,'score',total);
+   assert.deepEqual(smiles,wins);
+   if(process.argv[2]==='m2'){
+    assert.equal(hits.flying+hits.high+hits.sweep,45);
+    assert(hits.flying>=15&&hits.high>=5&&hits.sweep>=3&&hits.other===0);
+    assert(total>=73000,'missed perfect bonus or too many low-value hits');
+    assert.equal(thin,0,'score obscures the jumper');
+   }
    assert.deepEqual([...audible],wins,'audible music in each fight');
    assert.equal(v('level'),1);
    assert.equal(v('autoPlay'),0);

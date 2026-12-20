@@ -711,6 +711,14 @@ static void won(byte x,byte t) {
     byte i;
     advance_clock(&t,1);
     fall_sound(0);
+#if !REFERENCE
+    /* A flying finisher can freeze before the normal landing restores
+       the window and gong above the ground strip. */
+    if (saved) {
+        present(saved,(const byte*)UNDER,0x0f16);
+        saved=jump=0;
+    }
+#endif
     celebration(x,0,reverse);
     advance_clock(&t,26);
     if (cancelled) return;
@@ -732,7 +740,7 @@ static void won(byte x,byte t) {
         celebration(x,i==2?2:0,i&1);
         advance_clock(&t,13);
     }
-    spark(0x5a0e + (x>>1),12);
+    spark(0x5a0d + ((x+1)>>1),12);
     if (!damage) {
         add_score(50);
         show_score();
@@ -758,12 +766,27 @@ static void won(byte x,byte t) {
 /* Supply only pad commands. The same collision, cooldown, damage,
    score and stage logic runs as for a human player. */
 static byte auto_keys(byte x,byte cool) {
-    static const byte reach[]={0,24,24,30,28,27};
+    static const byte reach[]={0,28,24,28,26,28};
     byte toward=x<enemy?buttonRight:buttonLeft;
-    if (abs((int)enemy-x)>reach[level]) return toward;
+    byte d=abs((int)enemy-x);
+    if (jump) return buttonB;
+    /* Clear a shuriken on the approach, before normal kick range. */
+    if (level==4 && zone && d>44) return toward|buttonUp;
+    /* Back off during recovery to put the next rising kick in range.
+       The first active air hit is ten ticks after takeoff. */
+    if (cool>9 && (level&1) && d<38)
+        return toward^(buttonLeft|buttonRight);
+    /* Close on Tao before he can throw. Mix high kicks into Wang
+       and Mu's exchanges and vault Chen's chain. */
+    if (d>reach[level]) {
+        if (d>=35 && d<=39 && cool<=9 && level!=2 &&
+                (level==3 || level==4 || (loss!=4 && (level==5 || loss)))) return toward|buttonUp;
+        return toward;
+    }
     if (cool>5) return 0;
-    if (level==5) return toward|buttonB;
-    return level==4?buttonB:buttonA;
+    if (d<=19 && level!=2) return buttonUp;
+    if ((loss&1) || loss==8) return buttonDown|buttonB;
+    return toward|buttonB;
 }
 #else
 /* $D6BE advances only when Lee can take a new command. $30 keeps
@@ -876,7 +899,11 @@ static void fight(void) {
             for (digit=0;digit<4;digit++) glyph(0x1f1c+digit*4,score[digit]);
             points=0;
         }
-        if (life && !--life) {
+        /* Retire a previous grounded score before Lee's head reaches
+           its rows. During an air hit the pose can then stay frozen
+           without a later popup erase cutting through his face. */
+        if (life && (!--life || (!REFERENCE && jump==6))) {
+            life=0;
             black(0x50ff+marker,0x050c);
             if (level==1 && facing) backwards(state,enemy);
             else if (!facing) blit(0x5404+(enemy>>1),other,0x021e);
@@ -1226,6 +1253,15 @@ step:
                 points=rewards[anim[pose]];
                 impact(leeStrike+3*anim[pose],next,next>enemy,1);
                 pendingMarker=12+((next+(next<enemy?1:-1)*leeStrike[3*anim[pose]])>>1);
+#if !REFERENCE
+                /* A rising kick crosses the hit point while the 300 is
+                   visible. Put the popup behind Lee's trailing foot. */
+                if (jump) {
+                    pendingMarker=(next>>1)+(reverse?26:-5);
+                    if (pendingMarker<21) pendingMarker=21;
+                    if (pendingMarker>129) pendingMarker=129;
+                }
+#endif
                 freeze=44;
                 cool=64;
                 /* A grounded hit can coincide with Wang leaving guard.

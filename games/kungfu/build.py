@@ -222,13 +222,21 @@ def tables(h):
                     k=4096+t*16+(7-j if a&128 else j)
                     if (chr_data[k]|chr_data[k+8])&(1<<i if a&64 else 128>>i):
                         tile.putpixel((u,v),im.getpixel((x+i,y+1+j))[:3])
-        for pic in ([tile,tile.transpose(Image.Transpose.FLIP_LEFT_RIGHT)] if w>8 else [tile]):
+        if w==8:
+            # $E2 uses opaque black ink for both eyes and the three
+            # corners of the smile. Keep that ink distinct from the
+            # transparent index in the GT span stream.
+            y,t,a,x=oam
+            assert (x,y+1,t,a)==(x0,y0,0xe2,0x41)
+            grin=sample.victory_face(chr_data[4096+t*16:4096+t*16+16])
+            sparks.append([(256*j,list(r)) for j,r in enumerate(grin)])
+            continue
+        for pic in [tile,tile.transpose(Image.Transpose.FLIP_LEFT_RIGHT)]:
             sparks.append([(256*j+m.start(),list(m.group())) for j,r in enumerate(quantize(pic))
                            for m in re.finditer(rb'[^\x00]+',r[16:-16])])
-            if w>8:
-                shifted=pic.crop((1,0,w+1,hgt))
-                extra_kicks.append([(256*j+m.start(),list(m.group())) for j,r in enumerate(quantize(shifted))
-                                  for m in re.finditer(rb'[^\x00]+',r[16:-16])])
+            shifted=pic.crop((1,0,w+1,hgt))
+            extra_kicks.append([(256*j+m.start(),list(m.group())) for j,r in enumerate(quantize(shifted))
+                              for m in re.finditer(rb'[^\x00]+',r[16:-16])])
     for i in (3,4):
         for key,base,n in [('Ranges',0x247e,6),('Strike',0x235d,27),('Body',0x21f5,72)]:
             encode(h,'actor'+key+str(i+1),[prg[base+i*n:base+(i+1)*n]])
@@ -294,6 +302,8 @@ def screen(frame, source=MATCH, shift=0):
     rows=quantize(image)
     if shift:return rows
     rows=sample.display(image,rows)
+    if source in (WIN,TAO,OUT/'late4',OUT/'open4',WIN/'punch'):
+        sample.actor_eyes(image,rows,(source/f'{frame-1}.ram').read_bytes()[512:768])
     if source==MATCH and frame in (25,33):return menu.title(rows)
     return rows
 

@@ -11,6 +11,37 @@ SKIN = {
 BLACK=(5,5,5)
 HAIR=(255,34,0)
 
+def victory_face(tile):
+    """Sample the flipped $E2 face at its eye and mouth stroke centres."""
+    # NES palette index 2 is opaque ink. Zero terminates many GT masks,
+    # so use the darkest brown for the eyes and the smile.
+    def pixel(x,y):
+        return (0,3,5,47)[((tile[y]>>x)&1)+2*((tile[y+8]>>x)&1)]
+    rows=[]
+    for y in (2,3,4,5,6):
+        row=bytes(pixel(x,y) for x in (1,3,4,5,7))
+        rows.append(row)
+    return rows
+
+def actor_eyes(image,rows,oam):
+    """Preserve the gap between eyes on Tao and Lang's small face tiles."""
+    # (CHR row, left and right aperture). The holes show through to
+    # black in WebNES. Skip occluded faces, including overlapping arms.
+    eyes={0x51:(2,3,6), 0x61:(5,1,3), 0xf6:(5,1,3), 0x6b:(5,1,3),
+          0xfd:(5,2,4), 0x65:(5,4,6), 0xc8:(4,2,4)}
+    px=image.load()
+    for top,t,a,x in zip(*[oam[i::4] for i in range(4)]):
+        if t not in eyes or top>=231 or x>248:continue
+        dy,u,v=eyes[t]
+        if a&64:u,v=7-v,7-u
+        y=top+1+(7-dy if a&128 else dy)
+        if px[x+u,y][:3]!=BLACK or px[x+v,y][:3]!=BLACK:continue
+        if px[x+u+1,y][:3] not in SKIN:continue
+        row=bytearray(rows[y//2])
+        k=16+(2*x+u+v)//4
+        row[k-1:k+2]=bytes((5,47,5))
+        rows[y//2]=bytes(row)
+
 def sprite_detail(im,rows):
     """Distinguish enclosed sprite ink from the black outside a contour."""
     src=im.convert('RGB')

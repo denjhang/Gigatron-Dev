@@ -124,19 +124,35 @@ function cycle(){
  const cpu=boot(),v=name=>cpu.ram[vars[name]];
  input(cpu,350);
  assert(v('autoPlay'));
- let f=350,won=false;
- while(v('autoPlay')&&f<18000){
-  if(v('level')===5&&v('loss')===9)won=true;
-  input(cpu,1);f++;
+ let f=350;
+ // The second game has different enemy timing. Lang can throw a
+ // shuriken just as Lee lands, even if the first game was perfect.
+ for(let game=1;game<=2;game++){
+  const wins=[];
+  let last=0,total=0;
+  while(v('autoPlay')&&f<18000*game){
+   const loss=v('loss');
+   if(last===8&&loss===9){
+    assert.equal(v('damage'),0,'took damage in game '+game+' stage '+v('level'));
+    wins.push(v('level'));
+   }
+   if(wins.length===5&&v('damage')===9)
+    total=Number(cpu.ram.slice(vars.score,vars.score+4).join(''))*100;
+   last=loss;
+   input(cpu,1);f++;
+  }
+  assert.deepEqual(wins,[1,2,3,4,5]);
+  assert(!v('autoPlay')&&total>=73000);
+  console.log('game',game,'ended at',f,'score',total);
+  if(game===2)break;
+  let idle=0;
+  while(!v('autoPlay')&&idle<340){input(cpu,1);idle++;f++;}
+  assert(idle>=300&&v('autoPlay'));
+  console.log('automatic restart after',idle,'ticks');
+  input(cpu,270);f+=270;
+  assert.equal(v('level'),1);
+  assert(v('leeX')>64&&v('loss')<9);
  }
- assert(won&&!v('autoPlay'));
- let idle=0;
- while(!v('autoPlay')&&idle<340){input(cpu,1);idle++;}
- assert(idle>=300&&v('autoPlay'));
- input(cpu,270);
- assert.equal(v('level'),1);
- assert(v('leeX')>64&&v('loss')<9);
- console.log('full game ended at',f,'automatic restart after',idle,'ticks');
 }
 if(process.argv.includes('--cycle'))cycle();
 else if(process.argv.includes('--interrupt'))interrupt();
