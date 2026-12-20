@@ -15,7 +15,32 @@ const demo=process.argv.includes('--demo');
 // --bonus uses the same controller from stage 3 through the first bonus.
 const ring=map.fragments.find(f=>f.name==='pads');
 const capacity=ring.end-ring.start;
-const bonusOnly=process.argv.includes('--bonus');
+// --chen replays the stage 3 pad recorded on 8b7768b, starting just
+// after the same OPTIONS sequence. Each pair is [buttons, refreshes].
+// Keep this separate from --bonus, which reacts to the current fight.
+const fixed=process.argv.includes('--chen');
+const recorded=[
+ [1,42],[0,1],[9,1],[0,1],[192,95],[2,13],[10,1],[0,1],[10,1],[0,1],
+ [10,1],[0,1],[10,1],[192,51],[1,21],[0,1],[9,1],[0,1],[192,95],[2,13],
+ [10,1],[0,1],[10,1],[0,1],[10,1],[0,1],[10,1],[192,51],[1,21],[0,1],
+ [9,1],[0,1],[192,95],[2,13],[10,1],[0,1],[10,1],[0,1],[10,1],[0,1],
+ [10,1],[192,50],[1,21],[9,1],[0,1],[192,95],[2,9],[10,1],[0,1],[10,1],
+ [0,1],[10,1],[0,1],[10,1],[192,51],[1,21],[0,1],[9,1],[0,1],[192,95],
+ [0,1],[10,1],[0,1],[10,1],[0,1],[10,1],[0,1],[192,56],[1,21],[0,1],
+ [9,1],[0,1],[192,98],[10,1],[0,1],[10,1],[0,1],[10,1],[0,1],[10,1],
+ [0,1],[10,1],[192,61],[1,20],[9,1],[0,1],[9,1],[0,1],[9,1],[0,1],
+ [9,1],[0,1],[192,52],[2,11],[0,1],[10,1],[0,1],[10,1],[0,1],[10,1],
+ [0,1],[10,1],[0,1],[192,89],[1,9],[9,1],[0,1],[192,51],[2,21],[10,1],
+ [0,1],[10,1],[192,94],[1,11],[9,1],[0,1],[192,51],[2,13],[8,1],[0,1],
+ [8,1],[0,1],[8,1],[0,1],[8,1],[0,1],[8,1],[0,1],[8,1],[0,1],
+ [8,1],[0,1],[8,1],[0,1],[8,1],[0,1],[8,1],[0,1],[8,1],[0,1],
+ [8,1],[0,1],[8,1],[0,1],[8,1],[0,1],[8,1],[0,1],[8,1],[0,1],
+ [8,1],[0,1],[8,1],[0,1],[8,1],[0,1],[8,1],[0,1],[8,1],[0,1],
+ [8,1],[0,1],[8,1],[0,1],[8,1],[0,1],[8,1],[0,1],[8,1],[0,1],
+ [8,1],[0,1],[8,1],
+].flatMap(([buttons,n])=>Array(n).fill(buttons));
+assert.equal(recorded.length,1650);
+const bonusOnly=fixed||process.argv.includes('--bonus');
 assert(!(demo&&bonusOnly));
 const cpu=new Gigatron({ramAddressWidth:17});
 const rom=read('../../../build/emulator/resources/gigatron.rom');
@@ -85,7 +110,12 @@ function inspectThrows(pic){
  }
 }
 
-const groups={},faults=[],previous=Buffer.alloc(19200),route=demo?'demo':bonusOnly?'bonus':'pad';
+// Check the 24 lit pixels of the original flying score at OUT, after
+// publication but before the next flight step can cross the digits.
+const flyingScore=['##...#...#.','..#.#.#.#.#','##..#.#.#.#','..#.#.#.#.#','##...#...#.']
+ .flatMap((row,y)=>[...row].flatMap((c,x)=>c==='#'?[(73+y)*160+x]:[]));
+let completeScores=0,checkedScore=false;
+const groups={},faults=[],previous=Buffer.alloc(19200),route=fixed?'chen':demo?'demo':bonusOnly?'bonus':'pad';
 let lastTime=0,lastTick=0,live=false,misses=0,frames=0,longest=0,run=0;
 let worst=1,worstFrame=0;
 function add(group,delta,changed){
@@ -115,6 +145,16 @@ const finish=probe(cpu,vars,2,{
   if(active&&live){
    assert(delta<30,'simulation clock jumped at '+f);
    const changed=!pic.subarray(48*160,96*160).equals(previous.subarray(48*160,96*160));
+   if(fixed){
+    if(!v('life')||v('life')>25)checkedScore=false;
+    else if(!checkedScore&&v('airPopup')&&v('popup')===3&&v('life')>=21){
+     checkedScore=true;
+     const x=v('marker')-1;
+     assert(x>=20&&x+11<=140,'score outside arena at '+f);
+     assert(flyingScore.every(i=>pic[i+x]===47),'incomplete 300 at '+f);
+     completeScores++;
+    }
+   }
    add('play',delta,changed);
    add(v('bonus')?'bonus':'fight',delta,changed);
    add(v('hitStop')?'impact':'normal',delta,changed);
@@ -146,16 +186,17 @@ if(!demo){
  assert.equal(v('stageNumber'),bonusOnly?3:99);
 }
 let lastLoss=0,lastDamage=0,contact=-1000;
-const duration=demo?9800:bonusOnly?6000:Math.ceil(600*hz/period);
+const duration=fixed?recorded.length:demo?9800:bonusOnly?6000:Math.ceil(600*hz/period);
 for(let i=0;i<duration;i++){
  const l=v('level'),x=v('leeX'),dx=v('enemy')-x,step=dx>0?1:2,dist=Math.abs(dx);
- if(bonusOnly&&l===4)break;
+ if(bonusOnly&&!fixed&&l===4)break;
  const a=v('damage'),b=v('loss');
  if(b===9&&lastLoss===8)wins.push(v('stageNumber'));
  if(a!==lastDamage||b!==lastLoss)contact=a+b?i:-1000;
  lastDamage=a;lastLoss=b;
  let cmd;
- if(demo)cmd=0;
+ if(fixed)cmd=recorded[i];
+ else if(demo)cmd=0;
  else if(v('bonus')&&v('enemy')===255){
   cmd=0;
   let best=256;
@@ -177,10 +218,16 @@ for(const row of Object.values(groups)){
  row.logicalPairsPerSecond=row.steps/2/seconds;
  row.distinctArenaFramesPerSecond=row.images/seconds;
 }
-const report={sha256:map.sha256,route,capacity,frames,wins,rotations:[...rotations].sort(),groups,longest,worst,worstFrame,misses,faults,stats};
+const report={sha256:map.sha256,route,capacity,frames,wins,completeScores:fixed?completeScores:undefined,rotations:[...rotations].sort(),groups,longest,worst,worstFrame,misses,faults,stats};
 write(dir+'pressure-'+route+'.json',JSON.stringify(report,null,2)+'\n');
 console.log(report);
-if(bonusOnly){
+if(fixed){
+ // Different presentation costs shift the pad edges seen by the game.
+ // Compare load over the tape. The adaptive route checks the victory.
+ assert(groups.fight.refreshes>1200&&stats.chainWrites>0&&stats.flightSaves>0);
+ assert(completeScores>=5,'insufficient flying score coverage');
+ assert(groups.fight.maxLag<16,'Chen input backlog');
+}else if(bonusOnly){
  assert.deepEqual(wins,[3]);
  assert.equal(v('level'),4);
  assert(groups.bonus.refreshes>300);
@@ -191,7 +238,7 @@ if(bonusOnly){
  assert(stats.intervals>4000&&stats.transfers>1000&&stats.fxTicks>100&&stats.fxStarts>10);
 }
 assert(groups.play.maxLag<capacity,'input ring overrun');
-assert.equal(rotations.size,8,'missing rotation at VGA OUT');
+if(!fixed)assert.equal(rotations.size,8,'missing rotation at VGA OUT');
 assert.equal(misses+stats.splits+stats.mixed,0,'scanout mismatch');
 assert.equal(stats.fxMiss+stats.irqMiss+stats.uneven,0,'audio clock');
 // A bright-line comparison alone misses a whole refresh containing

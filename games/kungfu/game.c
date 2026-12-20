@@ -196,6 +196,9 @@ static void bar(byte damage,byte right) {
 
 /* Decimal hundreds. Each atlas digit occupies five rows at x=250. */
 static byte kicking;
+#if !REFERENCE
+static byte reverse;
+#endif
 static byte score[4],best[4],points,marker,pendingMarker,life,popup;
 
 static void glyph(unsigned dst,byte code) {
@@ -235,6 +238,12 @@ static void award(void) {
     marker=pendingMarker;
 #if !REFERENCE
     airPopup=kicking;
+    /* A 300 follows the extended foot, with its nearest edge just
+       beyond the toes. Keep the whole cell inside the arena. */
+    if (airPopup && popup==3) {
+        if (reverse) marker=marker<30?21:marker-9;
+        else marker=marker>120?129:marker+9;
+    }
 #endif
     /* Mode 1 can begin the first write below the current scan line. */
     life=!REFERENCE?30:29;
@@ -247,7 +256,10 @@ static void award(void) {
 /* Fifteen unused rows under the first atlas column. */
 #define UNDER 0x71a0
 static unsigned saved;
-static byte jump,airY,kickAge,reverse;
+static byte jump,airY,kickAge;
+#if REFERENCE
+static byte reverse;
+#endif
 static unsigned flash;
 static byte flashId;
 static signed char dx;
@@ -261,20 +273,23 @@ static byte mixed;
 static void airborne(byte x) {
     unsigned dst=((unsigned)(8+((airY-27)>>1))<<8)+8+(x>>1);
     unsigned a,b,top,size,cut,area,ground;
+    /* All sixteen jump masks fit a 20 by 14 box starting at
+       (1,1). Keep the original art anchor for the mask decoder. */
     if (reverse) dst=dst-6+(x&1);
+    dst+=257;
     a=saved?saved:dst;
     top=(a<dst?a:dst)&0xff00;
     top+=(byte)a<(byte)dst?(byte)a:(byte)dst;
     a-=top;
     b=dst-top;
-    size=0x0f16+a+b;
+    size=0x0e14+a+b;
     blit(PATCH,(const byte*)top,size);
-    if (saved) blit(PATCH+a,(const byte*)UNDER,0x0f16);
+    if (saved) blit(PATCH+a,(const byte*)UNDER,0x0e14);
     /* The blank band above the ring belongs to the transient score.
        Never save a digit as part of the jumper's background. */
     if (life && top<0x5400) {
         unsigned start=(top<0x5100?0x5100:top&0xff00);
-        black(PATCH+start-(top&0xff00),0x5416-start+(byte)(a+b));
+        black(PATCH+start-(top&0xff00),0x5414-start+(byte)(a+b));
     }
     if (mixed) {
         cut=top<0x5400?0x5400-(top&0xff00):0;
@@ -284,10 +299,10 @@ static void airborne(byte x) {
         ground=FLOOR+(top+cut-0x5400);
         blit(PATCH+cut,(const byte*)ground,area);
     }
-    blit(UNDER,(const byte*)(PATCH+b),0x0f16);
+    blit(UNDER,(const byte*)(PATCH+b),0x0e14);
     saved=dst;
-    if (reverse) mirror(PATCH+b,18+4*kicking+2*((airY+1)&1)+(x&1));
-    else paint(PATCH+b,14+4*kicking+2*((airY+1)&1)+(x&1));
+    if (reverse) mirror(PATCH-257+b,18+4*kicking+2*((airY+1)&1)+(x&1));
+    else paint(PATCH-257+b,14+4*kicking+2*((airY+1)&1)+(x&1));
     if (mixed) {
         blit(ground,(const byte*)(PATCH+cut),area);
         /* When Lee crosses the top of the floor strip, publish both
@@ -359,6 +374,25 @@ static void chain_picture(byte prior) {
         x=20+(prior>>1)-(facing?4:0);
         if (swing==11 && state>=2) x+=facing?-8:8;
         if (!right) x-=w;
+#if !REFERENCE
+        /* These two spinning rows are background tiles on the PPU.
+           Trim the passive swing at a jumper's silhouette. Do not
+           change the length, tip or timing of an extended strike. */
+        if (saved>=0x4900 && saved<0x5700 && !links) {
+            byte l=(byte)saved+1,r=l+18;
+            if (x+w>l && x<r) {
+                if (right) {
+                    /* The fist below needs two saved columns. */
+                    if (x+1>=l) return;
+                    w=l-x;
+                } else {
+                    if (x+w<=r) return;
+                    skip=r-x;
+                    w-=skip;x=r;
+                }
+            }
+        }
+#endif
     }
     if (x<20 || x+w>140) return;
     lineAddr=y+x;
@@ -588,8 +622,8 @@ static void clear_digits(byte x) {
         unsigned base=PATCH-(saved<0x5100?saved&0xff00:0x5100);
         byte id=4*kicking+2*((airY+1)&1)+(x&1);
         black(base+start,0x050c);
-        if (reverse) mirror(base+saved,18+id);
-        else paint(base+saved,14+id);
+        if (reverse) mirror(base+saved-257,18+id);
+        else paint(base+saved-257,14+id);
         chain_copy(start,(const byte*)(base+start),0x050c);
     } else black(start,0x050c);
 }
@@ -791,7 +825,7 @@ static void won(byte x,byte t) {
     /* A flying finisher can freeze before the normal landing restores
        the window and gong above the ground strip. */
     if (saved) {
-        present(saved,(const byte*)UNDER,0x0f16);
+        present(saved,(const byte*)UNDER,0x0e14);
         saved=jump=0;
     }
 #endif
@@ -1031,7 +1065,7 @@ static void fan_draw(byte pose,byte x) {
         if (pose>=7) {
             mixed=1;airborne(x);mixed=0;
         } else {
-            if (saved) { present(saved,(const byte*)UNDER,0x0f16);saved=0; }
+            if (saved) { present(saved,(const byte*)UNDER,0x0e14);saved=0; }
             if (pose==4 && anim[4]==7) kick_at(FLOOR+0x210,x,reverse);
             else if (reverse) mirror(FLOOR+0x2fe +((x+1)>>1),2*pose+(x&1));
             else paint(FLOOR+0x308+(x>>1),2*pose+(x&1));
@@ -1058,7 +1092,7 @@ static void fan_result(byte x,byte t,byte hurt) {
     t=ticks;
     musicIRQ=0;out=1;
     channel1.wavA=channel2.wavA=127;
-    if (saved) {present(saved,(const byte*)UNDER,0x0f16);saved=0;}
+    if (saved) {present(saved,(const byte*)UNDER,0x0e14);saved=0;}
     if (hurt) hurt_sound();
     for (i=0;i<(hurt?13:1);i++) {
         black(PATCH+20,0x1478);
@@ -1198,8 +1232,12 @@ static void fight(void) {
             award();
         }
         if (points && cool==23) {
+#if REFERENCE
             byte digit;
             for (digit=0;digit<4;digit++) glyph(0x1f1c+digit*4,score[digit]);
+#else
+            show_score();
+#endif
             points=0;
         }
         /* Retire a previous grounded score before Lee's head reaches
@@ -1303,10 +1341,12 @@ static void fight(void) {
                 return;
             }
         }
+#if REFERENCE
         if (level==3 && lineWidth && !(links && age==8)) {
             chain_copy(lineAddr,(const byte*)0x7cb8,0x0200+lineWidth);
             lineWidth=0;
         }
+#endif
 #if !REFERENCE
         if (bonus) {
             fans_tick();
@@ -1684,6 +1724,27 @@ step:
             }
         }
 #if !REFERENCE
+        if (level==3 && lineWidth && !(links && age==9)) {
+            /* On a held pose Chen's guard chain is stationary. Leave
+               both rows and their saved background untouched. The arm
+               stays raised through the windup until the first link. */
+            if (!dirty && !freeze && (!windup || state==2) && !links &&
+                (state<2 ? t&1 : age>=3)) {
+                /* Both flight cells lie above the chain at the apex.
+                   Other held poses require no foreground update. */
+                if (jump>=21 && jump<=35 && !life) {
+                    if (jump&1) airborne(next);
+                    oldpose=pose;
+                    technique=kicking?5:0;
+                    leeX=x=next;
+                } else if ((jump&1) || next!=x || pose!=oldpose) goto restore_chain;
+                if (state<2) swing++;
+                continue;
+            }
+restore_chain:
+            chain_copy(lineAddr,(const byte*)0x7cb8,0x0200+lineWidth);
+            lineWidth=0;
+        }
         /* Two 60 Hz walking steps occupy one GT column. Present that
            column once at 30 Hz, unless another sprite changes. */
         if ((VIDEO_MODE==2 || ticks!=t) && !dirty && !freeze && pose<2 && pose==oldpose &&

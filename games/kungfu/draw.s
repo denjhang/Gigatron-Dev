@@ -152,6 +152,8 @@ def dispatch(name, masks, base):
     if not REFERENCE:
         nohop();label(name)
         if name=='spark':
+            # The flying score has its own five-row beam window.
+            LD(R9);XORI(34);JEQ('pose_mask%d'%(base+34))
             # Direct hits and popups can coincide with the scan of Lee's
             # head. Scratch surfaces sit below $5100 and need no wait.
             LD(R8+1);SUBI(81);BLT('.ready')
@@ -160,7 +162,7 @@ def dispatch(name, masks, base):
             label('.ready')
         LD(R9)
         for i in INLINE:
-            if base<=i<base+len(masks):
+            if base<=i<base+len(masks) and not (name=='spark' and i==base+34):
                 XORI(i-base);JEQ('pose_mask%d'%i);LD(R9)
         if base:ADDI(base)
         ST(R9);LDI(0);JEQ('bank_mask')
@@ -192,20 +194,21 @@ def spark():
 def bank_mask():
     nohop();label('bank_mask');enter(192)
     LD(R9);LSLW();ADDWI(0xbc00);DEEK();STW(T3)
-    unpack()
+    unpack(False)
 
-def unpack():
+def unpack(local=True):
     # Literal spans for less frequent poses share one copy loop. Read the
     # offset one byte at a time because DEEK wraps at the page boundary.
-    if REFERENCE:nohop();label('unpack')
-    label('.span');PEEKV(T3);XORI(255);BEQ('.end')
+    if local:nohop();label('unpack')
+    suffix='' if local else '_bank'
+    label('.span'+suffix);PEEKV(T3);XORI(255);BEQ('.end'+suffix)
     XORI(255);ST(R10);INCV(T3)
     PEEKV(T3);ST(R10+1);INCV(T3)
     LDW(R10);ADDW(R8);STW(T2)
     PEEKV(T3);INCV(T3)
-    label('.copy');COPY();BNE('.copy');BRA('.span')
-    label('.end')
-    if REFERENCE:RET()
+    label('.copy'+suffix);COPY();BNE('.copy'+suffix);BRA('.span'+suffix)
+    label('.end'+suffix)
+    if local:RET()
     else:leave()
 
 def atlas_spans():
@@ -245,6 +248,23 @@ def generate(i, runs):
     # The two animated fireballs can coincide with a full opponent
     # redraw. Emit their four spans inline to finish in the same tick.
     fx=i-len(MASKS)-len(MIRRORS)
+    if not REFERENCE and fx==34:
+        # The sparse 300 takes 21 banked copy runs. Write its ink from
+        # word offsets instead. Align each word to avoid DEEKV wrapping
+        # at a page boundary. Rows 73..77 scan at videoY 146..154.
+        # Leave 62 videoY units for the loop or wait until after row 77.
+        dots=[d+j for d,row in runs for j in range(len(row))]
+        assert all(c==47 for _,row in runs for c in row)
+        def number():
+            nohop();label(name)
+            label('.digits');LD('videoY');SUBI(84);BLT('.ink')
+            SUBI(76);BLT('.digits')
+            label('.ink');MOVIW(data,T3);LDI(len(dots));ST(R10)
+            label('.dot');DEEKV(T3);ADDW(R8);POKEQ(47)
+            INCV(T3);INCV(T3);DBNE(R10,'.dot');RET()
+        def offsets():
+            label(data);bytes(*(v for d in dots for v in (d&255,d>>8)))
+        return [('CODE',name,number),('DATA',data,offsets,len(dots)*2,2)]
     idx=i-len(MASKS)
     edge=0
     if (0 if not REFERENCE else 2)<=idx<len(ORIGINS):edge=ORIGINS[idx]+26
@@ -262,8 +282,11 @@ def generate(i, runs):
     compact_pose=i in (4,5,6,7,10,11,12,13,15,17,19,21,22,23,24)
     compact_mirror=28<=i and fx<0 and i not in (40,41,42,55)
     if not REFERENCE and i in (2,3,25,26,27,40,41,42,55):compact_pose=True
-    if compact_pose or compact_mirror or (fx>=0 and fx not in (0,2,3,4,15,16)):
-        atlas=i<len(ORIGINS)
+    # These kick cells already have a fast atlas path. Keep their
+    # overlapping poses as literal runs instead of unrolled instructions.
+    local_cell=not REFERENCE and i in (8,9)
+    if local_cell or compact_pose or compact_mirror or (fx>=0 and fx not in (0,2,3,4,15,16)):
+        atlas=i<len(ORIGINS) and not local_cell
         encoded=[v for d,row in runs for v in [d&255,d>>8,len(row),*(() if atlas else row)]]+[255]
         def compact():
             nohop();label(name)
@@ -288,13 +311,14 @@ def generate(i, runs):
     return [('CODE',name,code),('DATA',data,literal,len(pixels),1)]
 
 items=[('EXPORT','erase'),('CODE','erase',clear),('EXPORT','blit'),('CODE','blit',draw),('EXPORT','paint'),('CODE','paint',paint)]
-if REFERENCE:items.append(('CODE','unpack',unpack))
-else:items.extend([('EXPORT','bank_mask'),('CODE','bank_mask',bank_mask),('PLACE','bank_mask',0x200,0x6ff)])
+items.append(('CODE','unpack',unpack))
+if not REFERENCE:items.extend([('EXPORT','bank_mask'),('CODE','bank_mask',bank_mask),('PLACE','bank_mask',0x200,0x6ff)])
 if not REFERENCE:
     for name,fn in [('fan_copy',fan_copy),('chain_copy',chain_copy),('walk_copy',walk_copy),('present',present),('tint',tint),('remap',remap)]:
         items.extend([('EXPORT',name),('CODE',name,fn)])
-items.append(('CODE','atlas_spans',atlas_spans))
-items.append(('CODE','reversed_spans',reversed_spans))
+if REFERENCE:
+    items.append(('CODE','atlas_spans',atlas_spans))
+    items.append(('CODE','reversed_spans',reversed_spans))
 for name,fn in [('load_rows',load_rows),('fetch_row',fetch_row),('bank_copy',bank_copy),('actor_copy',actor_copy),('expand_actor',expand_actor),('black',black),('mirror',mirror)]:
     items.extend([('EXPORT',name),('CODE',name,fn)])
     if name in ('load_rows','fetch_row','bank_copy','actor_copy','expand_actor'): items.append(('PLACE',name,0x200,0x6ff))

@@ -652,7 +652,8 @@ if not opts.reference:
 # writes normal RAM. Transpose 32-byte strips into the 96 hidden columns
 # and unpack the hot walking cells there once the bank is populated.
 def stage_masks():
-    inline={0,1,8,9,14,16,18,20,56,58,59,60,71,72}
+    inline={0,1,9,14,16,18,20,56,58,59,60,71,72}
+    inline.add(len(masks)+len(mirrors)+34)  # monochrome 300 popup
     streams=masks+mirrors+sparks
     for i in (14,15,16):
         streams.append([(d//256*256+30-d%256-len(r),r[::-1]) for d,r in mirrors[i]])
@@ -660,8 +661,13 @@ def stage_masks():
     streams.append([(j*256,list(r[24:64])) for j,r in enumerate(atlas[110:114])])
     data=bytearray(44*256)
     head=len(streams)*2
-    for i,spans in enumerate(streams):
+    # Keep both walking poses inline. Fit a reflected jump before the
+    # IRQ mirror and place the longer kick after the other spans.
+    order=[i for i in range(len(streams)) if i not in (8,45)]
+    order.insert(order.index(25),45)
+    for i in order+[8]:
         if i in inline:continue
+        spans=streams[i]
         packed=bytes(v for d,row in spans for v in [d&255,d>>8,len(row),*row])+b'\xff'
         if head<3072<head+len(packed):head=3072
         assert head+len(packed)<=len(data),(i,head,len(packed))
@@ -696,6 +702,17 @@ else:
         print('#define AUX_MASK',len(masks)+len(mirrors)+len(sparks),file=h)
         print('static const unsigned uploads[][3]={'+','.join('{%d,%d,%d}'%s for s in copies)+'};',file=h)
 if not opts.reference:
+    # The flight renderer excludes a transparent row and two columns
+    # when saving the background. Check all orientations and subpixels.
+    for spans in masks[14:22]+mirrors[18:26]:
+        assert all(1<=t>>8<15 and 1<=t%256 and t%256+len(row)<=21 for t,row in spans)
+    # A jump tick publishes both the old and new rectangles. The chain
+    # can stay at $5600 only when both end above it (odd ticks 21..35).
+    y=191
+    for tick,dy in enumerate(prg[0x11d9:0x11f2]):
+        y=(y+dy)&255
+        if 19<=2*tick+3<=35:
+            assert 9+((y-27)>>1)+14<=0x56
     lee_masks=masks[:22]+mirrors[:14]+mirrors[18:26]+[sparks[i] for i in (10,11,21,22)]
     (OUT/'attack-masks.json').write_text(json.dumps(lee_masks))
     # The bonus renderer trims only empty borders from the eight ROM

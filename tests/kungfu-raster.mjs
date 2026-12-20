@@ -4,6 +4,7 @@ export function probe(cpu,vars,mode=1,capture=null){
  const screen=capture?Buffer.alloc(19200):null;
  const r=cpu.ram,word=p=>r[p]+256*r[p+1];
  const store=cpu.storeOp,step=cpu.tick;
+ let chainWrites=0,flightSaves=0;
  let fxDue=false,fxTicks=0,fxMiss=0,fxStarts=0,fxBusy=0;
  let time=0,sync=0,frame=0,transfer,tail=0,lastPulse=0;
  const events=[],music=[],irqGaps=[],row=new Uint8Array(160);
@@ -71,6 +72,12 @@ export function probe(cpu,vars,mode=1,capture=null){
   if(pc===0x1748 && this.nextpc===pc+1 && !tail && transfer && word(22)!==transfer.pc)transfer=null;
   if(pc===0x1748 && this.nextpc===pc+1 && tail){
    const dst=word(0x88),size=word(24);
+   // Exclude five-row digits and the two-row opponent restore at
+   // $5400. BLIT has the actual destination and size in T2 and AC.
+   if(tail===vars.chain_copy&&dst>=0x5600&&(size>>8)===2)chainWrites++;
+   // The airborne compositor saves its background at UNDER. Count
+   // both the old 22x15 box and the trimmed 20x14 box for comparisons.
+   if(tail===vars.blit&&dst===0x71a0&&(size===0x0f16||size===0x0e14))flightSaves++;
    transfer={pc:word(22),frame,dst,w:size&255,h:size>>8,start:r[9],n:0,lo:Infinity,hi:-Infinity};
    tail=0;
   }
@@ -102,7 +109,7 @@ export function probe(cpu,vars,mode=1,capture=null){
  return ()=>{
   const splits=events.filter(e=>e.hi!==e.lo);
   const gaps=music.slice(1).map(m=>m.gap);
-  return {fxTicks,fxMiss,fxStarts,fxBusy,mixed,worst,irqMiss,intervals:irqGaps.length,uneven:irqGaps.filter(g=>g!==104200).length,
+  return {chainWrites,flightSaves,fxTicks,fxMiss,fxStarts,fxBusy,mixed,worst,irqMiss,intervals:irqGaps.length,uneven:irqGaps.filter(g=>g!==104200).length,
    transfers:events.length,splits:splits.length,examples:splits.slice(0,6),
    pulses:music.length,late:gaps.filter(g=>g>156300).length,max:Math.max(0,...gaps)};
  };
