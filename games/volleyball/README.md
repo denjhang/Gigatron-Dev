@@ -12,6 +12,8 @@ $env:GHIDRA_HOME = 'D:/tools/ghidra_12.1_PUBLIC'
 $env:WEBMSX_ROOT = 'E:/working/vscode-projects/msx/WebMSX-master'
 python -I games/volleyball/analyze.py
 node games/volleyball/reference.mjs
+# 也可指定主仓库的卡带，路径含空格或括号时加引号
+node games/volleyball/reference.mjs $env:WEBMSX_ROOT 'D:/working/zcode-projects_d/Gigatron-Dev/games/Attack Four Volleyball (Japan)1.rom'
 node tests/volleyball-sprites.mjs
 ```
 
@@ -22,6 +24,7 @@ node tests/volleyball-sprites.mjs
 | `attack4.lst`、`attack4.c`、`functions.tsv` | 带地址的指令、C 伪代码、函数入口和分析状态 |
 | `trace.csv`、`score.csv` | Ghidra 直接执行原始指令得到的球路和计分记录 |
 | `webmsx/trace.json` | WebMSX 每帧的八名球员、SAT、球坐标、写入次数、图像指纹和更新量 |
+| `webmsx/audio.json` | WebMSX 冷启动后每帧的声音寄存器写入次数、采样变化标志和单声道指纹 |
 | `webmsx/sample.vram`、`webmsx/sample.gt-index` | 第 1799 帧的 16 KiB 显存和 160×120 调色板索引，供离线验证 |
 
 ## 从哪里读起
@@ -61,7 +64,9 @@ node tests/volleyball-sprites.mjs
 
 ## WebMSX 对拍和 GT 预算
 
-使用 WebMSX 的 Z80、VDP 和 PPI，从 BIOS 冷启动，固定无输入。外围使用简化槽位总线、PSG 寄存器和离屏画布，未模拟发声。帧号从 0 开始，采集自动演示第 1550–2399 帧。运行两次得到相同的记录摘要 `e440e3fff3546346838adf47e09590239dfa2117`。
+使用 WebMSX 的 Z80、VDP、PPI 和 PSG，从 BIOS 冷启动，固定无输入。外围使用简化槽位总线和离屏画布。帧号从 0 开始，采集自动演示第 1550–2399 帧。运行两次得到相同的画面记录摘要 `e440e3fff3546346838adf47e09590239dfa2117`。
+
+音频从第 0 帧覆盖到第 2399 帧。VDP 驱动 WebMSX 的 AudioSignal，按模拟器的 112,005 Hz 和每帧向下取整规则检查 1,866 个单声道样本。在音量缩放和浏览器重采样之前计算浮点采样指纹。共 288 次音频寄存器写入，248 帧内采样有变化。恒定电平不计入变化帧。指纹只验证原版回放的可重复性，GT 端尚未对拍。
 
 - 依据 WebMSX 6.0.8 的行时序，在每行 228 个 CPU 时钟中的第 130 个时钟后读取 VRAM。独立解码的 850 帧共 163,200 条有效扫描线与 WebMSX 实际输出逐像素一致。若仅看帧末显存，299 帧存在差异，全部发生在有 VRAM 写入的帧。
 - 422 帧无数据口写入，其中球活动的 302 帧里，球的两层和影子坐标全部与 RAM 对应。原机的扫描中间态和 GT 在帧末合成的目标画面分开比较。

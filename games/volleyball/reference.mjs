@@ -11,7 +11,7 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 const webmsx = process.argv[2] || process.env.WEBMSX_ROOT;
 if (!webmsx) throw Error('Pass the local WebMSX source directory or set WEBMSX_ROOT');
 const src = join(webmsx, 'src');
-const cart = readFileSync(join(root, 'games/Attack Four Volleyball (Japan).rom'));
+const cart = readFileSync(process.argv[3] || join(root, 'games/Attack Four Volleyball (Japan).rom'));
 const sha1 = data => createHash('sha1').update(data).digest('hex');
 if (sha1(cart) !== 'c5f1897c416f62cd58cd6257282e3428155cd698') throw Error('Unexpected cartridge');
 const out = join(root, 'build/volleyball/webmsx');
@@ -26,7 +26,8 @@ const env = { console, window: {}, document: {createElement: () => ({getContext:
 for (const file of [
     'WMSX', 'util/Util', 'msx/machine/Machine', 'msx/machine/DeviceMissing',
     'msx/cpu/CPU', 'msx/video/VideoStandard', 'msx/video/VideoSignal', 'msx/video/ColorCache',
-    'msx/video/VDPCommandProcessor', 'msx/video/VDP', 'msx/ppi/PPI'
+    'msx/video/VDPCommandProcessor', 'msx/video/VDP', 'msx/ppi/PPI',
+    'msx/audio/AudioTables', 'msx/audio/AudioSignal', 'msx/audio/PSGAudio', 'msx/audio/PSG'
 ]) {
     const filename = join(src, 'main', file + '.js');
     runInNewContext(readFileSync(filename, 'utf8'), env, {filename});
@@ -39,17 +40,43 @@ if (bios.length !== 32768 || sha1(bios) !== 'df48902f5f12af8867ae1a87f255145f0e5
     throw Error('Expected WebMSX 6.0.8 MSX1_JAP BIOS');
 
 const cpu = new wmsx.CPU();
+// Use the emulator's own PSG and native clock. Hash samples at the chip output
+// before monitor buffering. Do not export sound data or a replayable register log.
+WMSX.PSG_PAN = '8';
+WMSX.PSG_VOL = 'f';
+const psg = new wmsx.PSG(null, null, false);
+let signal, samples, cursor = 0, chipWrites = 0, selected = 0;
+const audio = {
+    connectAudioSignal(s) {
+        signal = s;
+        signal.setFps(60);
+        signal.setAudioMonitorBufferSize(4096);
+        samples = new Float32Array(Math.floor(signal.getSampleRate() / 60));
+        signal.audioFinishFrame();
+    },
+    getBUSCycles: () => cpu.getBUSCycles(),
+    audioClockPulse32: () => signal.audioClockPulse()
+};
+psg.setAudioSocket(audio);
+const channel = psg.getAudioChannel();
+const nextSample = channel.nextSample;
+channel.nextSample = () => {
+    const value = nextSample.call(channel);
+    if (!Number.isFinite(value)) throw Error('Invalid PSG sample');
+    samples[cursor++] = value;
+    return value;
+};
 const machine = {
-    getAudioSocket: () => ({audioClockPulse32() {}}),
+    getAudioSocket: () => audio,
     getVideoClockSocket: () => ({getVSynchNativeFrequency: () => 60})
 };
 const vdp = new wmsx.VDP(machine, cpu, {vSyncPulse() {}});
 let writes = 0;
-const ppi = new wmsx.PPI({setPulseSignal() {}},
+const ppi = new wmsx.PPI(channel,
     {readKeyboardPort: () => 0xff}, {ledStateChanged() {}});
 const ram = new Uint8Array(65536);
-const inputs = [], outputs = [], psg = new Uint8Array(16);
-let slots = 0, reg = 0;
+const inputs = [], outputs = [];
+let slots = 0;
 const slot = addr => (slots >> ((addr >>> 14) * 2)) & 3;
 const bus = {
     getPrimarySlotConfig: () => slots,
@@ -68,13 +95,12 @@ const bus = {
     input(port) { return inputs[port & 255]?.(port) ?? 255; },
     output(port, value) {
         if ((port & 255) === 0x98) writes++;
+        if ((port & 255) === 0xa0) selected = value > 15 ? 0 : value;
+        if ((port & 255) === 0xa1 && selected < 14) chipWrites++;
         outputs[port & 255]?.(value, port);
     }
 };
-outputs[0xa0] = v => {reg = v & 15;};
-outputs[0xa1] = v => {psg[reg] = v;};
-inputs[0xa2] = () => reg === 14 ? 0x3f : psg[reg];
-for (const device of [cpu, vdp, ppi]) device.connectBus(bus);
+for (const device of [cpu, vdp, ppi, psg]) device.connectBus(bus);
 cpu.setMachineType(1);
 // WebMSX 6.0.8 samples each video line after 130 of its 228 Z80 clocks.
 // A secondary VDP would change the MSX1 border timing, so observe the CPU clock.
@@ -95,7 +121,7 @@ vdp.setMachineType(1);
 vdp.setVideoStandard(wmsx.VideoStandard.NTSC);
 vdp.getVideoSignal().connectMonitor({newFrame() {}, setDisplayMetrics() {}, setDebugMode() {}});
 vdp.videoSignalDisplayStateUpdate(true, false);
-for (const device of [ppi, vdp, cpu]) device.powerOn();
+for (const device of [ppi, psg, vdp, cpu]) device.powerOn();
 
 const trace = [], cache = new TileCache(), costs = [], poses = new Set();
 const variations = new Map();
@@ -104,13 +130,19 @@ const differences = [], mixed = [];
 const palette = vdp.eval('colorPalette');
 const registers = vdp.eval('register');
 const first = 1550, end = 2400;
+const sound = [];
 const lineY = vdp.eval('() => currentScanline - frameStartingActiveScanline');
 const raster = new Uint8Array(256 * 192);
 let lines = 0;
 for (let frame = 0; frame < end; frame++) {
     if (frame === first) observe = true;
-    lines = writes = 0;
+    lines = writes = cursor = chipWrites = 0;
     vdp.videoClockPulse();
+    signal.audioFinishFrame();
+    signal.flush();
+    if (cursor !== samples.length || !cursor) throw Error('Audio clock mismatch at ' + frame);
+    sound.push({frame, chipWrites, changes: samples.some(v => v !== samples[0]),
+        digest:sha1(new Uint8Array(samples.buffer))});
     if (frame < first) continue;
     if (lines !== 192) throw Error('Missing scanlines ' + lines);
     const mem = Buffer.from(vdp.vram.subarray(0, 0x4000));
@@ -177,6 +209,14 @@ const info = {bios:sha1(bios),first,end,compared,flights,ballChecks, mixed:mixed
     digest:sha1(JSON.stringify(trace))};
 writeFileSync(join(out,'trace.json'),JSON.stringify({info,variants:[...variations.values()],trace}));
 console.log(info);
+const soundInfo = {frames:sound.length, sampleRate:signal.getSampleRate(),
+    samplesPerFrame:samples.length, active:sound.filter(s => s.changes).length,
+    writes:sound.reduce((n,s) => n+s.chipWrites,0),
+    digest:sha1(JSON.stringify(sound))};
+console.log(soundInfo);
+writeFileSync(join(out,'audio.json'), JSON.stringify({info:soundInfo,sound}));
+if (soundInfo.digest !== 'd5f9a96da46009e10fd6cc7b61b9a988d177cc5f')
+    throw Error('WebMSX PSG reference changed. Inspect audio.json and emulator version.');
 if (!compared || !flights || differences.length || ballChecks !== flights
     || info.digest !== 'e440e3fff3546346838adf47e09590239dfa2117')
     throw Error('Reference check failed. Inspect the local trace and WebMSX version.');
