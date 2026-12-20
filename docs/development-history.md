@@ -537,3 +537,11 @@ Mode 1 实测从标题进入设置、试听、关闭演示、等待 320 帧及�
 运行 python games/kungfu/build.py 和 node tests/kungfu-loops.mjs m1 50，50 次第一关冷启动加整段演示共 82,560 帧，4 胜 46 负，5,178 次倒地扫描样本，未触发裤色整帧消失、奖励残字和图集损坏检查。演示 40 条指令。node tests/kungfu-vga.mjs m1 的 hit 和 match 均连续显示 39 帧特效，得分 29 帧。options 2 至 5 验证菜单和 70 张正反姿势，第四、五关 special 和 win 检查受击与过关，第四关 retry 在 5,304 拍后回到标题。对照 WebNES F240，第四关开场像素差 0，第五关有 9 个刻意保留的细节差异。
 
 Mode 2 重建与已测试版本 SHA-256 相同，kungfu-replay.mjs 默认动作及 --demo、--pictures、--parry、--tao、--win、--dodge、--round、--noise、--chen 均通过。陈的 38 帧图像检查通过，读取 videoTable 避免把解压中的隐藏页当成显示内容。kungfu-audio.mjs 两路 1,792 拍和 64 种噪声读序通过。tests/verify.py 四项通过。确认网页本地 GT1 与发布版本逐字节相同。尚缺奖励关和后续轮次难度递增，Lang 同屏仅一枚飞镖，Mu 飞扑高度及决策简化，后两关尚未做整局逐帧同输入对拍。
+
+## 2026-12-20 GT 功夫 Mode 1 音视频同步
+
+在 codex/kung-fu 参考 codex/contra-research 的屏外合成和扫描位置控制。按拷贝范围等待安全时机，缩小受击、倒地、胜利刷新区域。在第 3 扩展存储区镜像音乐程序和音序，五关对战、胜利曲由帧中断推进。未改 128K7 ROM 或模拟器。发布及本机网页 GT1 一致，63,934 字节，SHA-256 为 3563e5b40bc4ba170667f27d3730800d972562f8447952a61e54f537dd9aabbd。
+
+用 kungfu-vga.mjs m1 的 --raster 记录实机指令仿真和 VGA OUT。相对 cf61bb1，演示、直走受击、踢中对手的跨刷新拷贝分别由 203、27、10 次降到 0。火花各 39 帧，得分 29 帧。五关各 480 帧的音乐更新间隔均为 104200 时钟，第三关原先最长 284420。第四、五关 special 和 win、第四关 retry 通过。kungfu-loops.mjs m1 50 共 82,465 帧，第一关 3 胜 47 负加完整演示，倒地样本 5,263 帧，未触发人物消失或残字检查。kungfu-audio.mjs 两路各 1,792 拍及 64 种噪声读序、Mode 2 WebNES 十组回归和 tests/verify.py 四项通过。
+
+完整演示多用 69 帧。探针只判断受测区域内单次 BLIT 的跨刷新情况，未覆盖全部直接写入和浏览器音频设备。测量方法、复测命令和已知差异见[功夫说明](../games/kungfu/README.md)。

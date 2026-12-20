@@ -2,6 +2,7 @@ import {readFileSync as read,writeFileSync as write} from 'node:fs';
 import {Gigatron} from '../emulator/runjs/resources/gigatron.js';
 import {findSysExec,loadGt1} from '../emulator/runjs/resources/gt1.js';
 import assert from 'node:assert/strict';
+import {probe} from './kungfu-raster.mjs';
 
 const binary='build/kungfu-'+(process.argv[2]||'m1')+'.gt1';
 const cpu=new Gigatron({ramAddressWidth:17});
@@ -20,6 +21,22 @@ loadGt1(cpu,new DataView(gt.buffer,gt.byteOffset,gt.byteLength));
 const fragments=JSON.parse(read(binary+'.map.json')).fragments;
 const vars=Object.fromEntries(fragments.map(v=>[v.name,v.start]));
 const v=n=>cpu.ram[vars[n]];
+const audit=process.argv.includes('--raster');
+let result;
+function report(){
+ if(!result)return;
+ const stats=result();
+ console.log(JSON.stringify(stats));
+ if(process.argv[2]!=='m1')return;
+ assert(stats.transfers>10,'missing v7 BLIT observations');
+ assert.equal(stats.splits,0,'a visible BLIT straddled the VGA scan');
+ assert.equal(stats.mixed,0,'the three bright passes disagree');
+ if(scene!=='demo'){
+  assert(stats.intervals>50,'not enough active music samples');
+  assert.equal(stats.irqMiss,0,'missing melody update');
+  assert.equal(stats.uneven,0,'irregular melody clock during playback');
+ }
+}
 const dir='build/kungfu/',scene=process.argv[3]||'match';
 if(scene==='options'){
  const tick=(n,key=0)=>{
@@ -63,9 +80,17 @@ if(scene==='options'){
    ...[93,94,95,96,97,99,100].map(x=>87*160+x)],'WebNES opening frame');
  }
  if(stage>1){
+  if(process.argv[2]==='m1'){
+   for(const name of ['pulse0','pulse1','pulseGain','song13','song14','song15','song16']){
+    const {start,end}=fragments.find(v=>v.name===name);
+    assert.deepEqual(cpu.ram.slice(0x10000+start,0x10000+end),cpu.ram.slice(start,end),
+     'music shadow mismatch in '+name);
+   }
+  }
   for(let i=0;i<(stage===3?8:9);i++){
    const ref=read(dir+'actor-'+stage+'-'+i+'.raw');
-   const addr=0x18000+(i%4)*0x1400+64*(i>>2);
+   const count=process.argv[2]==='m1'?3:4;
+   const addr=0x18000+(i%count)*0x1400+64*Math.floor(i/count);
    for(let y=0;y<20;y++){
     const row=ref.subarray(30*y,30*y+30),a=addr+256*y;
     assert(cpu.ram.slice(a,a+30).every((v,x)=>v===row[x]),'pose '+i+' row '+y);
@@ -73,6 +98,7 @@ if(scene==='options'){
    }
   }
  }
+ if(audit)result=probe(cpu,vars);
  const route=process.argv[5];
  if(route==='special' || route==='win'){
   assert(stage===4||stage===5);
@@ -121,9 +147,11 @@ if(scene==='options'){
   assert.deepEqual(lives,[2,1,0,2]);
   tick(45);
   assert(picture().equals(read(dir+'title.gtpixels')),'title after game over');
+  report();
   console.log('Returned to title after',f,'ticks',lives);
   process.exit(0);
  }else tick(480);
+ report();
  assert(v('enemy')>0&&v('enemy')<240);
  console.log('Title, FX, music, demo disable and stage selection passed',stage,v('enemy'),v('damage'));
  process.exit(0);
@@ -147,6 +175,7 @@ const tips=scored?[0,3,160,163,480,481,483]:[3,160,323,483,640,644];
 const core=scored?[161,162,322]:[162,321,322,481,482];
 function measure(f){
  const pic=images[0];
+ if(audit && start>0 && !result)result=probe(cpu,vars);
  if(firstTitle<0 && pic.equals(title))firstTitle=f;
  if(demo&&attract<0&&v('demo'))attract=f;
  if(start<0){
@@ -219,6 +248,7 @@ for(let f=0;f<(demo?1850:trace.length);f++){
  }
  if(demo&&start>=0&&!v('demo'))break;
 }
+report();
 console.log(binary,scene,{firstTitle,attract,start,frames,commands,minPink,minBlue,noPink,noBlue,thin,changes},'missing',missing.slice(0,12));
 if(!demo)console.log('spark',flash.length,flash[0],flash.at(-1),'popup',popup.length,popup[0],popup.at(-1));
 assert(frames>=130);

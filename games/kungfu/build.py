@@ -628,6 +628,12 @@ print('With atlas:',target.stat().st_size)
 
 sidecar=target.with_suffix('.gt1.map.json')
 layout=json.loads(sidecar.read_text())
+if mode==1:
+    # set_actor shadows the IRQ's banked code and data in bank 3.
+    by_name={v['name']:v for v in layout['fragments']}
+    for key in ('pulse0','pulse1','pulseGain','song13','song14','song15','song16'):
+        v=by_name[key]
+        assert 0xc800<=v['start']<v['end']<=0xe000,(key,v)
 layout['sha256']=hashlib.sha256(target.read_bytes()).hexdigest()
 sidecar.write_text(json.dumps(layout,indent=2)+'\n')
 name=f'kungfu-m{mode}.gt1'

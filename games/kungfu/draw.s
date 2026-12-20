@@ -64,6 +64,41 @@ def draw():
     nohop();label('blit')
     MOVW(R8,T2);MOVW(R9,T3);LDW(R10);BLIT();RET()
 
+def walk_copy():
+    nohop();label('walk_copy')
+    MOVW(R8,T2);MOVW(R9,T3)
+    label('.feet');LD('videoY');SUBI(110);BLT('.stride');SUBI(82);BLT('.feet')
+    label('.stride');LDW(R10);BLIT();RET()
+
+def chain_copy():
+    # Two rows of chain links or a five-row digit need a shorter window.
+    nohop();label('chain_copy')
+    MOVW(R8,T2);MOVW(R9,T3)
+    LD(R8+1);LSLW();SUBI(32);STW(R11)
+    label('.links');LD('videoY');SUBW(R11);ANDI(255);SUBI(26);BLT('.links')
+    LDW(R10);BLIT();RET()
+
+def present():
+    # v7 BLIT visits the bottom row first. Allow for the full transfer,
+    # not just the first row, before the beam reaches the destination.
+    nohop();label('present')
+    MOVW(R8,T2);MOVW(R9,T3)
+    LD(R8+1);SUBI(8);LSLW();STW(R11)
+    # Odd videoY values start at 195 during vertical blank. They
+    # resemble the start of the safe interval below the ring, but the
+    # next refresh has already begun. Wide transfers need that full gap.
+    LD(R10);SUBI(61);BLT('.small')
+    label('.widewait');LD('videoY');ANDI(1);BNE('.widewait')
+    LD('videoY');SUBI(192);BLT('.widewait');SUBI(26);BGE('.widewait')
+    BRA('.publish')
+    label('.small');ADDI(21);BLT('.narrow')
+    ADDI(13)
+    label('.narrow');ADDI(40);LSLW();ADDI(32);STW(R12)
+    LDW(R11);SUBW(R12);STW(R11)
+    LD(R10+1);LSLW();ADDW(R12);STW(R12)
+    label('.beam');LD('videoY');SUBW(R11);ANDI(255);SUBW(R12);BLT('.beam')
+    label('.publish');LDW(R10);BLIT();RET()
+
 def clear():
     nohop();label('erase')
     MOVW(R8,T2);MOVIW(0,T3);LDWI(0x100e);FILL();RET()
@@ -186,6 +221,9 @@ def generate(i, runs):
 
 items=[('EXPORT','erase'),('CODE','erase',clear),('EXPORT','blit'),('CODE','blit',draw),('EXPORT','paint'),('CODE','paint',paint)]
 items.append(('CODE','unpack',unpack))
+if VIDEO_MODE==1:
+    for name,fn in [('chain_copy',chain_copy),('walk_copy',walk_copy),('present',present)]:
+        items.extend([('EXPORT',name),('CODE',name,fn)])
 items.append(('CODE','atlas_spans',atlas_spans))
 items.append(('CODE','reversed_spans',reversed_spans))
 for name,fn in [('load_rows',load_rows),('fetch_row',fetch_row),('bank_copy',bank_copy),('actor_copy',actor_copy),('expand_actor',expand_actor),('black',black),('mirror',mirror)]:
