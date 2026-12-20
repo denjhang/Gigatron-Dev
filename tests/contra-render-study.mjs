@@ -1,4 +1,4 @@
-// Read-only probe for the hash-checked 128k7s8 ROM. Attach after the
+// Read-only probe for 128k7s8 and its pinned lab variants. Attach after the
 // stage initializes and detach at the gate. No writes to simulated RAM.
 import assert from 'node:assert/strict';
 
@@ -41,6 +41,8 @@ export function traceTransfers(cpu,names,audit,artCode){
             banks.push({key,prev:lastVisit?.key,gap:time-(lastVisit?.end??0)});
         }else if(bank===0)lastVisit={key,end:time};
     }
+    const widthCounts=new Map();
+    let activeBlit;
     function transfer(code){
         const pc=word(22),n=word(24);
         const owner=pc>=32768&&cpu.bank===0x18000?leafNames[pc]:names[pc];
@@ -50,6 +52,12 @@ export function traceTransfers(cpu,names,audit,artCode){
         const bytes=wh?(n&255)*(n>>8):code===0xcf?cpu.readMem(pc+2):Math.min(n,256);
         const caller=names[word(26)];
         const event={owner,code,bytes,caller};
+        if(code===0x48){
+            const w=n&255;
+            if(!widthCounts.has(w))widthCounts.set(w,{calls:0,bytes:0,clocks:0});
+            activeBlit=widthCounts.get(w);
+            activeBlit.calls++;activeBlit.bytes+=bytes;
+        }
         audit?.transfer(event,n);
         scan.push(event);
         if(owner==='stream'&&code===0x48&&word(0x8a)>=0xba18){
@@ -122,7 +130,12 @@ export function traceTransfers(cpu,names,audit,artCode){
             samples.set(name,(samples.get(name)??0)+1);
         }
         if((pc>>>8)===0x17&&this.nextpc===pc+1&&op[pc&255])transfer(pc&255);
-        if(pc>=0x230a&&pc<=0x23f3)clocks[2]++;
+        // Include the two experimental pages, excluding the scheduler
+        // prefix on each. Count fallback dispatch in the calling width.
+        if((pc>=0x230a&&pc<=0x23f3)||(pc>=0xea0a&&pc<0xeaff)||(pc>=0xeb0a&&pc<0xec00)){
+            clocks[2]++;
+            activeBlit.clocks++;
+        }
         else if(pc>=0x224d&&pc<=0x22d2)clocks[1]++;
         else if(pc>=0x180a&&pc<=0x189b)clocks[0]++;
         time++;
@@ -174,6 +187,10 @@ export function traceTransfers(cpu,names,audit,artCode){
             cpu.tick=tick;
             assert.equal(patch,null);
             assert(sections.get('all').area>0);
+            const all=sections.get('all'),widths=[...widthCounts.values()];
+            assert.equal(widths.reduce((s,x)=>s+x.clocks,0),all.bodyClocks.blit);
+            assert.equal(widths.reduce((s,x)=>s+x.bytes,0),all.ops.BLIT.bytes);
+            console.log('BLIT widths',JSON.stringify(Object.fromEntries(widthCounts)));
             for(const [name,s] of sections)console.log('transfers',name,JSON.stringify(s));
         }
     };

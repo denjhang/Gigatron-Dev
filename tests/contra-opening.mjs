@@ -27,6 +27,17 @@ const map=JSON.parse(file(game+'.gt1.map.json'));
 const sha=b=>createHash('sha256').update(b).digest('hex');
 assert.equal(sha(rom),ROM_128K7S8);
 assert.equal(sha(gt),map.sha256);
+// Always authenticate the standard image. An explicit lab run also
+// requires the independently pinned native build in this worktree.
+const experiment=process.argv.find(x=>x.startsWith('--rom-lab='))?.split('=')[1];
+const compareBlit=process.argv.includes('--blit-test');
+let image=rom,lab;
+if(experiment!==undefined){
+    const {loadExperiment}=await import('../rom/experiments/blit-test.mjs');
+    lab=loadExperiment(experiment);
+    if(!compareBlit)image=lab;
+    console.log('ROM experiment',experiment,sha(lab));
+}else assert(!compareBlit,'specify --rom-lab=column or --rom-lab=wide');
 const cpu=new Gigatron({ramAddressWidth:17});
 const r=cpu.ram;
 const ptr=n=>map.fragments.find(f=>f.name===n).start;
@@ -34,7 +45,7 @@ const addr=Object.fromEntries(['state','ticks','room','partner','busy','heroX','
 const v=n=>r[addr[n]];
 const status=()=>Object.fromEntries(Object.keys(addr).map(n=>[n,v(n)]));
 r.fill(0);
-for(let i=0;i<cpu.rom.length;i++)cpu.rom[i]=rom.readUInt16BE(2*i);
+for(let i=0;i<cpu.rom.length;i++)cpu.rom[i]=image.readUInt16BE(2*i);
 const exec=findSysExec(cpu);
 let boots=0;
 for(let i=0;i<cpu.hz && boots<2;i++){
@@ -43,6 +54,11 @@ for(let i=0;i<cpu.hz && boots<2;i++){
 }
 assert.equal(boots,2);
 loadGt1(cpu,new DataView(gt.buffer,gt.byteOffset,gt.length));
+if(compareBlit){
+    const {compare}=await import('../rom/experiments/blit-test.mjs');
+    compare(cpu,lab);
+    process.exit(0);
+}
 // Count P1's blue cloth on the actual VGA output, including partial draws.
 let monitor=false, line=0, col=0, last=0, blue=0, scans=[], first=true;
 function scan(){
