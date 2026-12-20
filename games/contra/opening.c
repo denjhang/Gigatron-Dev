@@ -49,6 +49,9 @@ extern __near byte partner,room,ticks,heroX,heroY,heroPose,mateX,mateY,matePose;
 extern __near byte enemyX,enemyY,enemyHP,scrolled,halfX,footing;
 static unsigned idle;
 static byte idleLast,menu,option,soundChoice,musicChoice,demoEnabled,demo,demoA,goal,hold;
+#if TILE_STREAM
+static byte cueKeys;
+#endif
 static byte titleOK,simulated,titleBlast;
 static byte previous, frame, clock0, busy, invuln, stroll, left;
 byte roll,jumpLeft,inAir;
@@ -61,6 +64,10 @@ static byte edgeFall,fallTo;
 extern __near unsigned camera;
 static unsigned scratch;
 byte wideScratch;
+#if PORTABLE
+extern int probe_blit(void);
+byte romPath;
+#endif
 #define WORLD 1664
 /* The right 48 bytes on each atlas page hold saved sprite backgrounds. */
 /* Each runner gets 32 columns. A window offset of 0..16 leaves
@@ -92,6 +99,9 @@ static unsigned finish;
 static byte aiLeft, aiStep, aiTimer;
 
 extern __near byte lastMusic;
+#if CAMPAIGN
+extern void audio(void);
+#else
 static void audio(void)
 {
     while(lastMusic!=gameFrame){
@@ -99,6 +109,7 @@ static void audio(void)
         play_tick();
     }
 }
+#endif
 
 static void label_at(int x, int y, byte col, const char *s)
 {
@@ -123,9 +134,23 @@ static void centre(int y, byte col, const char *s)
 static void blank(void)
 {
     busy=1;
+#if VIEWPORT
+    /* Hide the scratch columns until the full-width image is black.
+       Only then may the next scan latch the zero camera offset. */
+    rect_fill(0x0800,0,0x78a0);
+    videoTable[1]=videoTable[17]=0;
+    camera=0;
+    if(*(volatile __near byte *)11==251){
+        /* A nonzero frameX can survive the reset until the next IRQ. */
+        frame=gameFrame;
+        while(frame==gameFrame){}
+        *(volatile __near byte *)11=10;
+    }
+#else
     videoTable[1]=videoTable[17]=0;
     camera=0;
     rect_fill(0x0800,0,0x78a0);
+#endif
 }
 
 static void show(byte scene)
@@ -439,12 +464,16 @@ static void actor(int id,int x,int foot,int k)
    Resting icons are drawn last so the runners cannot erase them. */
 static void draw_item(struct Item *p,int slot,unsigned offset)
 {
+    /* High arcs can cross the stationary HUD. Keep the entire face on
+       the first playfield row without touching 8.8 motion or catches. */
+    byte y=p->y;
+    if(y<12&&!p->fly)y=12;
     p->late=0;
-    if(!p->x || p->y<12 || p->y>116){
+    if(!p->x || y<12 || y>116){
         if(oldW[slot])clear_slot(slot);
     }else if(!p->fly && (p->rest==1 ||
              ((byte)(p->x-heroX+16)<=32 && (byte)(heroY+6-p->y)<=36))){
-        p->late=1;
+        p->late=y+4;
         /* Refresh a stationary pose before saving its overlap. Otherwise
            the previous badge can remain inside the player's rectangle. */
         if(!p->rest && !scrolled && oldW[slot] &&
@@ -452,10 +481,10 @@ static void draw_item(struct Item *p,int slot,unsigned offset)
            (byte)(oldY[slot]+7-oldY[5])<oldH[5]+7)dirtyActors=3;
     }else{
         byte id=p->fly?109:drops[p->type];
-        if(!scrolled && !dirtyActors && move_badge(slot,p->x,p->y,id))return;
+        if(!scrolled && !dirtyActors && move_badge(slot,p->x,y,id))return;
         wideScratch=66;
         scratch+=offset;
-        actor(id,p->x,p->y+4,slot);
+        actor(id,p->x,y+4,slot);
         scratch-=offset;
     }
 }
@@ -518,9 +547,9 @@ static void draw(void)
     /* Resting rewards and near catches follow the runner's commit.
        Distant moving items still publish with the scroll offset. */
     if(drop[0].x && drop[0].late)
-        actor(drops[drop[0].type],drop[0].x,drop[0].y+4,1);
+        actor(drops[drop[0].type],drop[0].x,drop[0].late,1);
     if(drop[1].x && drop[1].late)
-        actor(drops[drop[1].type],drop[1].x,drop[1].y+4,6);
+        actor(drops[drop[1].type],drop[1].x,drop[1].late,6);
     dirtyActors=0;
     bullet_restore();bullet_put();
     audio();
@@ -568,6 +597,12 @@ static void begin(void)
     left=aiLeft=aiTimer=aiStep=finish=0;
     roll=stroll=recoil=0;inAir=1;invuln=128;
     hud();
+#if VIEWPORT
+    if((romPath&WINDOW_MASK)==WINDOW_MASK){
+        SYS_SetMode(2);
+        *(volatile __near byte *)11=251;
+    }
+#endif
     draw();
     lastMusic=gameFrame;songReq=SONG_JUNGLE;
     show(FIELD);simulated=frame;
@@ -578,6 +613,10 @@ static void result(byte won)
     blank();
     centre(32,won?GOLD:RED,won?"STAGE 1 CLEAR":"GAME OVER");
     centre(50,WHITE,won?"JUNGLE":"TRY AGAIN");
+#if CAMPAIGN
+    if(won)centre(86,AQUA,"STAGE 2  BASE 1");
+    else
+#endif
     centre(86,AQUA,"START  /  TITLE");
     if(!won)songReq=SONG_OVER;
     show(won?END:OVER);
@@ -956,8 +995,15 @@ static void step(byte keys,byte press)
             if(!hold){
                 if(goal<sizeof(routine)/sizeof(routine[0]))goal++;
                 hold=routine[goal-1][0];
+#if TILE_STREAM
+                cueKeys=routine[goal-1][1];
+#endif
             }
+#if TILE_STREAM
+            keys=cueKeys;
+#else
             keys=routine[goal-1][1];
+#endif
             hold--;
             press=keys&buttonA;
         }else{
@@ -1031,7 +1077,14 @@ static void step(byte keys,byte press)
         if(room==12||before||scrolled!=1||!(camera&1))break;
         if(volley!=fired&&!inAir)break;
     }while(1);
-    if(scrolled)clip_shots(camera+16-scrolled,scrolled);
+#if TILE_STREAM
+    /* A centered scan never clears the outgoing margin. Patches still
+       clip every overlapping shot and bullet_restore retires the rest. */
+    if(scrolled && *(volatile __near byte *)11!=251)
+#else
+    if(scrolled)
+#endif
+        clip_shots(camera+16-scrolled,scrolled);
     draw();ticks++;
 }
 
@@ -1039,7 +1092,12 @@ int main(void)
 {
     byte keys,press;
     SYS_SetMode(VIDEO_MODE);
+#if PORTABLE
+    romPath=probe_blit();
+#endif
+#if !CAMPAIGN
     load_art();
+#endif
 #if OPTIMIZED
     /* Move staged code and literals before the first actor owns its underlay. */
     for(keys=0;keys<4;keys++)
@@ -1086,10 +1144,12 @@ int main(void)
                     card();
                 }
             }else if(idle>=IDLE_FRAMES){
-                /* Attract play goes straight to the field. Only a manual
-                   start holds the stage card for the player. */
                 demo=1;demoA=jumpSerial;partner=codeIndex=0;
+#if CAMPAIGN
+                card();
+#else
                 begin();
+#endif
             }else if(press&(buttonUp|buttonDown|buttonSelect)){
                 if(press&buttonUp)menu=menu?menu-1:2;
                 else menu=menu==2?0:menu+1;
@@ -1098,14 +1158,28 @@ int main(void)
             }
         }else if(state==OPTIONS)adjust(press);
         else if(state==CARD){
+#if CAMPAIGN
+            if(clock0>=120||(press&OK))begin();
+#else
             if(clock0>=193||(press&OK))begin();
+#endif
         }else if(state==FIELD){
             if(demo)step(buttonRight,0);
             else step(keys,press);
         }
         else if(state==PAUSE){
             if(press&buttonStart){seenFire=fireSerial;seenJump=jumpSerial;muted=0;hud();show(FIELD);simulated=frame;}
-        }else if(demo){if(clock0>=180)title(1);}
+        }
+#if CAMPAIGN
+        else if(state==END){
+            extern void next_bank(unsigned,unsigned,unsigned,unsigned);
+            if(clock0>=120||(press&OK)){
+                next_bank(makew(partner,demo),makew(rapid,weapon),lives,points);
+                title(1);
+            }
+        }
+#endif
+        else if(demo){if(clock0>=180)title(1);}
         else if(press&OK)title(1);
     }
 }

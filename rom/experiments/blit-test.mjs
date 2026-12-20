@@ -1,8 +1,22 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
+import {ROM_SCROLL,ROM_ROWS3,ROM_RUNS,ROM_UNPACK} from '../../emulator/runjs/resources/profile.js';
 
 const hashes={
+    unpack:ROM_UNPACK,
+    runs:ROM_RUNS,
+    sustain:'e806372216a7f69d0ee3af8205ac8e044619e532d70f37b12f4ae2dd0047a8d6',
+    scroll:ROM_SCROLL,
+    rows3:ROM_ROWS3,
+    window:'82c34c67b62e1a35933453c4c8b6de5c00760c8a1ab5206c4c2dee1e4678b3cb',
+    tones:'cb063c1cbc3ef5c9156a24ffc66201c86ddf7e9133c8c68a1d2401ffc44da254',
+    tiles:'527fd209c57b9bded9c99d05af39d26b53e30bae1afccbd051c97294c8012449',
+    rim:'cb93d8f7a2c4fdf65753d5b9660010cdacd9f42d6fafd72fa8a0f6ead707217a',
+    lb4:'1bd2f582047ee24e9100f3b0fa1d79376a43ba9049f6d275735f9a417328e0fc',
+    lb8:'2532664663e68996085e3e05382c0b5dd18ea63f6853730371039b551c17f3f8',
+    lbmid:'ced33a64f71647fb35521a0598bfbff9d05f9382a625c68558240343e04fd7f2',
+    mid:'d9a206d3453435672a3573ccf4c82c095772edb31b950a2b7941b8d78abf829c',
     column:'d29cd8dd22eb68d55760520f43c55af2501347017c6ea163e0f290c59425b56c',
     wide:'e7d44b341e868d241dc0b146af0d67db3fed4327ae12a97506b7b7e7619366e1',
 };
@@ -26,7 +40,7 @@ export function compare(cpu,custom){
     const data=Uint8Array.from({length:size},(_,i)=>(i*57+(i>>8)*19+(i>>4))&255);
     let total=0;
     const costs={};
-    for (const w of [1,2,3,4,6,8,12,13,14,15,16,32]){
+    for (const w of [1,2,3,4,6,8,9,10,11,12,13,14,15,16,32]){
         const cycles=[0,0];
         for (const h of [1,2,8,16,24,32])for(const x of [0,43,254,255]){
             for(const [dx,dy] of [[0,0],[1,0],[-1,0],[0,1],[0,-1],[127,4],[3,-3]]){

@@ -1,4 +1,4 @@
-// Node 24: node tests/harbor-replay.mjs [--gt1 FILE] [--rom FILE] [--dump DIR] [--full]
+// Node 24: node tests/harbor-replay.mjs [--gt1 FILE] [--rom FILE | --scroll] [--dump DIR] [--full]
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -7,17 +7,22 @@ import { parseArgs } from 'node:util';
 import { Gigatron } from '../emulator/runjs/resources/gigatron.js';
 import { Vga, HSYNC, VSYNC } from '../emulator/runjs/resources/vga.js';
 import { findSysExec, loadGt1 } from '../emulator/runjs/resources/gt1.js';
+import { ROM_128K7S8, ROM_SCROLL, ROM_RUNS } from '../emulator/runjs/resources/profile.js';
 
 const { values } = parseArgs({ options: {
     full: { type: 'boolean' },
+    scroll: { type: 'boolean' },
+    runs: { type: 'boolean' },
     rom: { type: 'string' }, gt1: { type: 'string' }, dump: { type: 'string' },
 } });
 const build = new URL('../build/', import.meta.url);
-const rom = readFileSync(values.rom ?? new URL('emulator/resources/gigatron.rom', build));
+assert([values.rom,values.scroll,values.runs].filter(Boolean).length<=1, 'Choose one ROM');
+const variant = values.runs ? 'runs' : values.scroll ? 'scroll' : null;
+const rom = readFileSync(values.rom ?? new URL(variant ? 'rom-lab/'+variant+'.rom' : 'emulator/resources/gigatron.rom', build));
 const gt1 = readFileSync(values.gt1 ?? new URL('tide-harbor.gt1', build));
 const sha256 = data => createHash('sha256').update(data).digest('hex');
-assert.equal(sha256(rom), '3b3be025f31b1e9158d61b37ef7393e4fcd536f43ce89e707823c307e43c1e59',
-    'Expected 128k7s8 ROM');
+assert.equal(sha256(rom), values.runs ? ROM_RUNS : values.scroll ? ROM_SCROLL : ROM_128K7S8,
+    'Expected pinned '+(variant??'128k7s8')+' ROM');
 const cpu = new Gigatron({ ramAddressWidth: 17 });
 const { ram } = cpu;
 ram.fill(0); // Override the core's randomized power-on memory.

@@ -65,7 +65,7 @@ def block(src,label):
         r'(?:\$|COLOR_\w+_)([0-9a-f]{2})\b',line.split(';')[0]))
 
 
-def intro(parts,bank):
+def intro(parts,bank,campaign=False):
     ppu=bytearray(0x2400)
     for i in (1,2):decode(parts[f'graphic_data_{i:02x}'][2],ppu)
     pal=block(bank(6),'intro_background_palette2')[2:18]
@@ -132,13 +132,37 @@ def intro(parts,bank):
     def lettering(x,y,s):
         for c in s:
             offset=3*(ord(c)-32)
-            for i,bits in enumerate(font[offset:offset+3]):
+            columns=(4,2,4,8,4) if c=='~' else font[offset:offset+3]
+            for i,bits in enumerate(columns):
                 for j in range(5):
                     if bits&(1<<j):scaled[y+j][x+i]=63
-            x+=4
+            x+=len(columns)+1
     for line in (18,20,22):
+        if campaign and line==18:
+            lettering(23,64,'STAGE 1~4' if campaign==4 else 'STAGE 1~3')
+            continue
         start=0x2000+line*32+4
         lettering(16,4*line-8,''.join(chr(t or 32) for t in ppu[start:start+12]))
+    if campaign:
+        # OAM and background together contain one-pixel eyes on NES line
+        # 137. Keep each iris and its sclera separate at half resolution.
+        for x in (81,92,96):
+            eye=rows[137][2*x:2*x+4]
+            assert 40 in eye and 63 in eye
+            scaled[69 if x==81 else 68][x:x+2]=bytes((0,63) if eye[0]!=63 else (63,0))
+        scaled[68][81:83]=bytes((27,27))
+        scaled[67][91:93]=scaled[67][97:99]=bytes((6,6))
+        # Preserve the nose highlights, lip edges and diagonal cigarette.
+        # Give the thin orange shadows one darker GT intensity.
+        for x,y in [(80,70),(82,71),(94,69),(94,70),(94,71)]:
+            scaled[y][x]=63
+        for x,y in [(80,72),(81,73),(82,73),(93,72),(94,72),(95,72),(96,73)]:
+            scaled[y][x]=6
+        for y in range(73,76):
+            line=rows[2*y]
+            x=next(x for x in range(185,192) if line[x]==20)//2
+            scaled[y][x:x+2]=bytes((20,61))
+        scaled[76][90:92]=bytes((7,47))
     lettering(28,88,'OPTIONS')
     lettering(42,100,'KONAMI 1988')
     # Use the same ROM letters and digits. Tile $26 is logo art, so the

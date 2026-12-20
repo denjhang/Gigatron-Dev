@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import shutil
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import re
@@ -13,6 +14,16 @@ HERE = Path(__file__).resolve().parent
 BUILD = HERE.parents[1] / 'build'
 ASSETS = BUILD / 'emulator/resources'
 GT1 = re.compile(r'[a-zA-Z0-9_][a-zA-Z0-9_.-]*\.[gG][tT]1')
+LAB_ROMS = ('unpack.rom', 'runs.rom', 'rows3.rom', 'scroll.rom')
+
+
+def roms(directory):
+    """List only selectable 128K images explicitly served below."""
+    for name in ('gigatron.rom', *LAB_ROMS):
+        path = directory / ('emulator/resources' if name == 'gigatron.rom' else 'rom-lab') / name
+        if path.is_file() and not path.is_symlink() and path.stat().st_size == 131072:
+            yield dict(name=name, bytes=131072, tracks=[],
+                       sha256=hashlib.sha256(path.read_bytes()).hexdigest())
 
 
 def programs(directory):
@@ -39,14 +50,19 @@ class Handler(BaseHTTPRequestHandler):
     def do_HEAD(self):
         self.do_GET()
 
-    def log_request(self, code='-', size='-'):
-        if self.command != 'HEAD' or code != 200:
-            super().log_request(code, size)
+    def log_message(self, fmt, *args):
+        # A background server can outlive its launching terminal. A closed
+        # stderr must never abort send_response before the headers are sent.
+        try:
+            if getattr(self, 'command', '') != 'HEAD' and sys.stderr:
+                super().log_message(fmt, *args)
+        except (OSError, ValueError):
+            pass
 
     def do_GET(self):
         name = urlsplit(self.path).path[1:] or 'index_128k.html'
         if name == 'programs.json':
-            data = json.dumps(programs(BUILD)).encode('utf-8')
+            data = json.dumps([*programs(BUILD), *roms(BUILD)]).encode('utf-8')
             self.send_response(200)
             self.send_header('Content-Type', 'application/json; charset=utf-8')
             self.send_header('Content-Length', str(len(data)))
@@ -64,6 +80,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not binary.is_file() or binary.is_symlink():
                     return self.send_error(404)
                 mime = 'application/json'
+        elif name in LAB_ROMS:
+            path = BUILD / 'rom-lab' / name
         elif name in ('gigatron.rom', 'sd.vhd', 'favicon.ico', 'neutralino.js'):
             path = ASSETS / name
         elif name == 'index_128k.html' or re.fullmatch(r'[a-z0-9_]+\.(?:js|css)', name):

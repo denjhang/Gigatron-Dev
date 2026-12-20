@@ -10,21 +10,54 @@ EFFECTS={0x0a:'SHOT',0x19:'KILL',0x52:'DEATH',0x54:'PAUSE',0x24:'BLAST',
          0x25:'INTRO',3:'LAND',0x1f:'POWER',0x0c:'MACHINE',0x12:'SPREAD'}
 
 
-def read_tracks(b,heads):
+def read_tracks(b,heads,shared=False):
     commands={}
     for i,pc in enumerate(heads):
+        if shared:
+            # A cartridge $FD call uses one return address. Inline it
+            # before phrase packing so runtime phrases never nest.
+            heads[i]=len(commands)
+            lookup={}
+            loops=[]
+            resume=None
+            while True:
+                key=(pc,resume)
+                if key in lookup:raise ValueError('unterminated track')
+                lookup[key]=len(commands)
+                if b[pc]==253:
+                    assert resume is None
+                    resume=pc+3
+                    pc=int.from_bytes(b[pc+1:pc+3],'little')
+                    continue
+                if b[pc]==255 and resume is not None:
+                    pc,resume=resume,None
+                    continue
+                c=b[pc]
+                size=operand_size(b,pc,i)
+                if c==254:loops.append((len(commands),(int.from_bytes(b[pc+2:pc+4],'little'),resume)))
+                commands[len(commands)]=b[pc:pc+size]
+                if c==255 or (c==254 and b[pc+1]==255):break
+                pc+=size
+            for n,key in loops:
+                commands[n]=commands[n][:2]+lookup[key].to_bytes(2,'little')
+            continue
         while pc not in commands:
             c=b[pc]
-            size=1
-            if c==254:size=4
-            elif c==235:size=2 if b[pc+1]==255 else 3
-            elif c==236:size=2
-            elif c>>4==13:size=(4,4,2,1)[i%4]
-            elif c>=240 and c!=255:raise ValueError(hex(c))
+            size=operand_size(b,pc,i)
             commands[pc]=b[pc:pc+size]
             if c==255 or (c==254 and b[pc+1]==255):break
             pc+=size
     return dict(sorted(commands.items()))
+
+
+def operand_size(b,pc,i):
+    c=b[pc]
+    if c==254:return 4
+    if c==235:return 2 if b[pc+1]==255 else 3
+    if c==236:return 2
+    if c>>4==13:return (4,4,2,1)[i%4]
+    if c>=240 and c!=255:raise ValueError(hex(c))
+    return 1
 
 
 def pack_tracks(commands,heads):
@@ -69,7 +102,7 @@ def pack_tracks(commands,heads):
     return stream,[pos[pc] for pc in heads],entries
 
 
-def compile_music(rom,array):
+def compile_music(rom,array,songs=None,overlay_song=None):
     # Index bank 1 by the original CPU addresses.
     b=bytes(0x8000)+rom[0x4010:0x8010]
     def word(i):return b[i]+256*b[i+1]
@@ -79,21 +112,32 @@ def compile_music(rom,array):
 
     out=[]
     heads=[]
-    for code,name in SONGS.items():
+    for code,name in (songs or SONGS).items():
         out.append(f'#define SONG_{name} {len(heads)//4+1}')
         heads.extend(entry(code+i) for i in range(4))
-    commands=read_tracks(b,heads)
+    commands=read_tracks(b,heads,shared=songs is not None)
     # D0..DF has three operands only on pulse lanes. Replace sparse
     # instrument IDs with compact indexes into the common envelope pool.
     env=bytearray([255])
     indexes=[]
+    # A bonus song can borrow the envelope slots of inactive songs.
+    # The stage card installs its suffix before any notes are decoded.
+    split=None
+    if overlay_song is not None:
+        assert list(songs)[-1]==overlay_song
+        split=heads[-4]
+        extra=bytearray()
     for pc,cmd in commands.items():
         if cmd[0]>>4!=13 or len(cmd)!=4 or cmd[2]>=128:continue
         addr=word(0x8001+2*cmd[2])
         run=b[addr:b.index(255,addr)+1]
         assert max(run[:-1])<16
-        if run not in env:env.extend(run)
-        start=env.index(run)
+        if split is not None and pc>=split:
+            if run not in extra:extra.extend(run)
+            start=1+extra.index(run)
+        else:
+            if run not in env:env.extend(run)
+            start=env.index(run)
         if start not in indexes:indexes.append(start)
         commands[pc]=cmd[:2]+bytes([indexes.index(start),cmd[3]])
     assert len(env)<=256
@@ -105,7 +149,12 @@ def compile_music(rom,array):
             out.append(f'#define SONG_STOP {len(pointers)//4+1}')
             pointers+=['0']*4
         out.append(f'const byte *{name}[]='+array(pointers)+';')
-    emit('envdata',env)
+    if split is not None:
+        assert 0<len(extra)<len(env)
+        out.append('byte envdata[]='+array(env)+';')
+        emit('snowEnv',extra)
+        emit('normalEnv',env[1:1+len(extra)])
+    else:emit('envdata',env)
     emit('envindex',indexes)
     # Like the PT3 renderer, reserve a physical table per carrier. Map
     # the eight steps of each NES duty sequence to eight GT samples each.

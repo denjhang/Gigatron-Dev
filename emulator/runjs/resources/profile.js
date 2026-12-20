@@ -1,5 +1,21 @@
 // Counts dispatches, not retired instructions or elapsed time. A retried SYS counts again.
 export const ROM_128K7S8 = '3b3be025f31b1e9158d61b37ef7393e4fcd536f43ce89e707823c307e43c1e59';
+// The experimental image keeps the same native vCPU fetch at $0307.
+export const ROM_SCROLL = 'ee24448a3a4b0761d27a2a3df23386d2f460e43a93b0a39713189bf94a8b2ceb';
+export const ROM_ROWS3 = '7ae171cba8261cffddc3fd872b5b6e3c1f29295f72f92ce7a36ffe2182e2d20b';
+export const ROM_RUNS = 'e282404707d94a6df987d5a91564c77fa81dca44bd7a0c470d6404ea027f8314';
+export const ROM_UNPACK = '8480b4398c8acefffb92d127adc01226d959e2e2a0ae277c961e32dc4b4ba509';
+// Identify the actual bytes, even when a user renames an uploaded ROM.
+const romVersions = new Map([
+    [ROM_128K7S8, '128k7s8 · 标准版'],
+    [ROM_RUNS, '128k7s8 · Runs 加速版 · ABI 1'],
+    [ROM_UNPACK, '128k7s8 · Unpack 解压加速版 · ABI 1'],
+    [ROM_ROWS3, '128k7s8 · Rows3 · ABI 1'],
+    [ROM_SCROLL, '128k7s8 · Scroll · ABI 1'],
+]);
+export const canProfile = hash => romVersions.has(hash);
+export const romVersion = hash => romVersions.get(hash) ??
+    (hash ? '未知版本 · ' + hash.slice(0, 8) : '版本未验证');
 export const hex = value => '$' + value.toString(16).toUpperCase().padStart(4, '0');
 
 export async function digest(data) {

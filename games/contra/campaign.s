@@ -1,0 +1,317 @@
+# Common RAM loader and page-ring renderer for Base 1 and Waterfall.
+def scope():
+    def first():
+        org(0x7e00);label('first_stage')
+        # The two compressed streams start in different address windows.
+        # Decode the staged art into bank 2 before reclaiming low memory.
+        switch(2)
+        MOVIW(0x800,T3);MOVIW(0x8000,T2);CALLI('unpack')
+        switch(1)
+        MOVIW(0x8000,T3);MOVIW(0x800,T2)
+        MOVQB(111,R12)
+        label('.stage');COPYN(128);COPYN(128);DBNE(R12,'.stage')
+        MOVIW(0x800,T3);MOVIW(0x8000,T2);CALLI('unpack')
+        MOVIW(0x7800,T3);MOVIW(0x200,T2);MOVQB(5,R12)
+        label('.firstLow');COPYN(128);COPYN(128);DBNE(R12,'.firstLow')
+        LDI(0);JEQ(0x200)
+
+    def switch(bank):
+        MOVIW('SYS_ExpanderControl_v4_40','sysFn')
+        LDWI('ctrlBits_v5');PEEK();ANDI(60);ORI(bank*64);SYS(40)
+
+    def boot():
+        org(0x8100);label('overlay_boot')
+        # The previous IRQ code is about to be replaced.
+        LDWI('vIRQ_v5');DOKEQ(0)
+        LDI(0);ST('soundTimer')
+        MOVIW(0x7f00,T2);MOVQW(0,T3);LDWI(0x01a0);FILL()
+        MOVIW(0x100,R12);MOVQB(120,R13)
+        label('.dark');LDI(127);POKE(R12);ADDSV(2,R12);DBNE(R13,'.dark')
+        MOVIW(0x8200,T3);MOVIW(0x500,T2);COPYN(128);COPYN(128)
+        if RECYCLE:
+            MOVIW(0x8040,T3);MOVIW(0x7d00,T2);COPYN(128);COPYN(64)
+        if EXTENDED:CALLI('seed')
+        MOVIW(0x8300,T3);MOVIW(0x1800 if EXTENDED else 0x800,T2);CALLI('unpack')
+        MOVIW(0x1800 if EXTENDED else 0x800,T3);MOVIW(0x200,T2);MOVQB(5,R12)
+        label('.low');COPYN(128);COPYN(128);DBNE(R12,'.low')
+        LDWI(0x8006);PEEK();STW(R12)
+        LDI(0);JEQ('install')
+
+    def unpack():
+        org(0x500);label('unpack')
+        for i,b in enumerate(b'GTR\x01'):
+            LDWI(0x09f0+i);LUP(0);XORI(b);BNE('.token')
+        LDWI(0x09f4);LUP(0);ANDI(128);BEQ('.token')
+        MOVIW(0xfc00,'sysFn');SYS(36);RET()
+        # $01..3f literal, $40..7f far copy, $80..ff near copy.
+        # The encoder never needs forward overlap, even for solid rows.
+        label('.token');PEEKV(T3);BEQ('.done');INCV(T3);STW(R14)
+        SUBI(64);BLT('.lit');SUBI(64);BGE('.near')
+        ADDI(68);STW(R14)
+        PEEKV(T3);ST(R15);INCV(T3);PEEKV(T3);ST(R15+1);INCV(T3)
+        BRA('.copy')
+        label('.near');LD(R14);ANDI(7);ST(R15+1)
+        PEEKV(T3);ST(R15);INCV(T3);INCV(R15)
+        LD(R14);LSLW(5);STW(R14);LD(R14+1);SUBI(13);STW(R14)
+        label('.copy');MOVW(T3,R16);LDW(T2);SUBW(R15);STW(T3);LDW(R14)
+        label('.ref');COPY();BNE('.ref')
+        MOVW(R16,T3);BRA('.token')
+        label('.lit');LDW(R14)
+        label('.raw');COPY();BNE('.raw');BRA('.token')
+        label('.done');RET()
+
+    def seed():
+        # Borrow the original program as a read-only LZ dictionary before
+        # installing the overlay. The packer excludes mutable globals.
+        org(0x59a);label('seed');switch(1);MOVIW(0x800,T2)
+        for start,count in SEED_PAGES:
+            MOVIW(start,T3);MOVQB(count,R12)
+            tag='.seed'+str(start)
+            label(tag);COPYN(128);COPYN(128);DBNE(R12,tag)
+        switch(3);RET()
+
+    def install():
+        nohop();label('install')
+        switch(1)
+        MOVIW(0x1d00 if EXTENDED else 0xd00,T3);MOVIW(0x8000,T2)
+        label('.program');COPYN(128);COPYN(128);DBNE(R12,'.program')
+        LDI(0);JEQ(0x7d00 if RECYCLE else 0x200)
+
+    def recycle():
+        # Both the Jungle atlas and the compressed continuation are dead
+        # after install. Borrow the former, then reuse the latter's space.
+        org(0x7d00);label('recycle')
+        switch(2)
+        MOVIW(0x8000,T3);MOVIW(0x800,T2);MOVQB(58,R12)
+        label('.borrow');COPYN(128);COPYN(128);DBNE(R12,'.borrow')
+        switch(3)
+        LDWI(0x8008);DEEK();STW(T3);CALLI('unpack')
+        MOVIW(0x4200,T3);MOVIW(0x8300,T2)
+        # Rebuild ordinary literal streams once. Both the ROM and portable
+        # decoders can subsequently reload each stage in any order.
+        for i,pages in enumerate(SPRITE_PAGES):
+            n,tail=divmod(pages*256,63)
+            assert 0<n<256
+            MOVQB(n,R12)
+            tag='.emit'+str(i)
+            label(tag);LDI(63);POKE(T2);INCV(T2);COPYN(63);DBNE(R12,tag)
+            if tail:LDI(tail);POKE(T2);INCV(T2);COPYN(tail)
+            LDI(0);POKE(T2);INCV(T2)
+        switch(1)
+        LDI(0);JEQ(0x200)
+
+    def load():
+        nohop();label('stage_art');PUSH()
+        switch(3)
+        DEEKV(R8);STW(T3);MOVIW(0x800,T2);CALLI('unpack')
+        if EXTENDED:
+            for offset in (2,4):
+                LDXW(R8,offset);STW(T3);CALLI('unpack')
+        switch(2)
+        # Header: map page count, first sprite page, sprite page count.
+        MOVIW(0x803,T3);MOVIW(0x8000,T2);LDWI(0x800);PEEK();ST(R12)
+        label('.art');COPYN(128);COPYN(128);DBNE(R12,'.art')
+        MOVW(T2,R10);LDWI(0x801);PEEK();ST(T2+1);ST(R11)
+        LDWI(0x802);PEEK();ST(R12)
+        label('.poses');COPYN(128);COPYN(128);DBNE(R12,'.poses')
+        # One four-color palette followed by four 2bpp scanlines.
+        # T3 reads the common buffer. T2 writes to the live bank 2 atlas.
+        MOVW(R10,T2)
+        label('.tile');MOVW(T3,R8);ADDSV(4,T3);MOVQB(4,R12)
+        label('.pixels');PEEKV(T3);STW(R13);INCV(T3)
+        for x in range(4):
+            LDW(R13);LSLW(2);STW(R13);LD(R13+1);ANDI(3)
+            ADDW(R8);PEEK();POKE(T2);INC(T2)
+        LD(T2);SUBI(4);ST(T2);INC(T2+1);DBNE(R12,'.pixels')
+        LD(T2);ADDI(4);ST(T2);LD(T2);BEQ('.strip')
+        LD(T2+1);SUBI(4);ST(T2+1);BRA('.tile')
+        label('.strip');LD(T2+1);XORW(R11);ANDI(255);BNE('.tile')
+        switch(1);POP();RET()
+
+    def rows():
+        # dst, map address, pixel offset within cell, size
+        nohop();label('terrain_band');switch(2)
+        MOVQB(16,R12)
+        label('.cell')
+        DEEKV(R9);ADDW(R10);STW(T3);MOVW(R8,T2);LDW(R11);BLIT()
+        ADDSV(2,R9);ADDSV(8,R8);DBNE(R12,'.cell')
+        switch(1);RET()
+
+    # The cursor and limit are byte offsets into the word arrays. Match
+    # the ordered prefix before doing any address arithmetic. A camera
+    # change always drains the stack before recycling a terrain row.
+    def actors():
+        label('sprite_state')
+        for key in ['used','retained','shadow','origin']:
+            label(key);space(1)
+        label('dirtyEnd');space(2)
+        label('lastMusic');space(1)
+
+    def effects():
+        # SYS_Tones reads both sound-effect records on a single page.
+        label('fxTracks');space(32)
+
+    def pose():
+        nohop();label('pose')
+        LDW(R9);BLT('.skip');SUBI(128);BGE('.skip')
+        LDW(R10);BLE('.skip');SUBI(112);BGT('.skip')
+        LD('used');STW(R16);SUBI(32);BGE('.skip')
+        LD(R10);ST(R9+1)
+        LD('retained');XORW(R16);BEQ('.append')
+        LDXW(R16,'priorID');XORW(R8);BNE('.replace')
+        LDXW(R16,'priorXY');XORW(R9);BNE('.replace')
+        LD(R16);ADDI(2);ST('used')
+        label('.skip');RET()
+        label('.replace');PUSH();CALLI('erase');POP()
+        label('.append')
+        LDW(R8);LSLW();STW(R11);LDWI('pics');DEEK();ADDW(R11);DEEK();BEQ('.skip')
+        ADDI(2);STW(R18)
+        LDW(R8);STXW(R16,'priorID');LDW(R9);STXW(R16,'priorXY')
+        LDWI('sizes');DEEK();ADDW(R11);DEEK();STW(R15);STXW(R16,'extent')
+        LD(R15);STW(R12);ADDWI('.half');PEEK();STW(R13)
+        LD(R9);SUBW(R13);BGE('.positive');LDI(0)
+        label('.positive');STW(R14);ADDW(R12);SUBI(128);BLE('.fits')
+        LDI(128);SUBW(R12);ST(R14)
+        label('.fits');LD('origin');ADDW(R14);ST(R14)
+        LD(R15+1);STW(R12);LD(R10);SUBW(R12);BGE('.inside');LDI(0)
+        label('.inside');STW(R12)
+        if RECYCLE:LD('phase')
+        else:LDWI('phase');PEEK()
+        ADDW(R12)
+        SUBI(112);BGE('.wrapFoot');ADDI(112)
+        label('.wrapFoot');ADDI(16);ST(R14+1)
+        LDW(R14);STW(R8);STXW(R16,'saved')
+        MOVW(R15,R10);MOVW(R18,R9)
+        LD(R16);ADDI(2);ST('used');ST('retained')
+        if not EXTENDED:LDWI('leaves');DEEK();ADDW(R11);DEEK();STW(R20)
+        PUSH();CALLI('save_patch');LDI(0);JEQ('draw_pose')
+        label('.half');bytes(*[n//2 for n in range(17)])
+
+    def erase():
+        nohop();label('erase');PUSH()
+        LD('used');STW(R16)
+        label('.previous');LD('retained');XORW(R16);BEQ('.erased')
+        LD('retained');SUBI(2);ST('retained');STW(R16)
+        LDXW(R16,'saved');STW(R14)
+        LDXW(R16,'extent');STW(R15)
+        CALLI('restore_patch')
+        LD('used');STW(R16);BRA('.previous')
+        label('.erased');POP();RET()
+
+    def patch(restore):
+        # R14 physical address, R15 width/height, R16 slot offset.
+        # Save and restore in bank 1. Only transparent runs need bank 2.
+        nohop();label('restore_patch' if restore else 'save_patch')
+        LD(R16);LSLW(3);ADDHI(224);STW(R17)
+        tag='.restore' if restore else '.save'
+        LD(R14+1);STW(R18);LD(R15+1);ADDW(R18);SUBI(128);BLE(tag+'One')
+        ST(R19);LDI(128);SUBW(R18);ST(R15+1)
+        for i in range(2):
+            if i:label(tag+'One')
+            if restore:MOVW(R14,T2);MOVW(R17,T3)
+            else:MOVW(R17,T2);MOVW(R14,T3)
+            LDW(R15);BLIT()
+            LD('shadow');BEQ(tag+str(i))
+            LDW('dirtyEnd');DOKEA(R14);ADDI(2);DOKEA(R15);ADDI(2);STW('dirtyEnd')
+            label(tag+str(i))
+            if not i:
+                LD(R15+1);ADDI(224);ST(R17+1);MOVQB(16,R14+1)
+                LD(R19);ST(R15+1)
+        RET()
+
+    def sprite():
+        # Unbanked vCPU7 destination with a 112-page wrap, X already clipped.
+        nohop();label('draw_pose')
+        if RECYCLE:LD('romPath')
+        else:LDWI('romPath');PEEK()
+        ST(R22)
+        switch(2)
+        LD(R10+1);STW(R12);LD(R8+1);ADDW(R12);SUBI(128);BGT('.seam')
+        LD(R22);ANDI(64);BEQ('.portable')
+        MOVIW(0xfa00,'sysFn');SYS(36);BRA('.painted')
+        label('.portable')
+        if not EXTENDED:
+            LDW(R20);BEQ('.plainSpan')
+            CALL(R20);BRA('.painted')
+        label('.plainSpan');MOVW(R9,T3)
+        label('.spanRow');DEEKV(T3);ADDW(R8);STW(T2);ADDSV(2,T3)
+        PEEKV(T3);BEQ('.painted');INCV(T3)
+        label('.copySpan');COPY();BNE('.copySpan');BRA('.spanRow')
+        label('.seam');MOVW(R9,T3)
+        label('.row')
+        PEEKV(T3);ADDW(R8);ST(T2);INCV(T3)
+        PEEKV(T3);STW(R13);LD(R8+1);ADDW(R13);SUBI(128);BGE('.wrap')
+        ADDI(112)
+        label('.wrap');ADDI(16);ST(T2+1);INCV(T3)
+        PEEKV(T3);BEQ('.painted');INCV(T3)
+        label('.span');COPY();BNE('.span');BRA('.row')
+        label('.painted');switch(1);POP();RET()
+
+    def probe():
+        nohop();label('features')
+        for i,b in enumerate(b'GTR\x01'):
+            LDWI(0x09f0+i);LUP(0);XORI(b);BNE('.stock')
+        LDWI(0x09f4);LUP(0);RET()
+        label('.stock');LDI(0);RET()
+
+    def rotate():
+        nohop();label('map_rows')
+        LD(R9);BEQ('.loop')
+        MOVIW(0x7008,T2);LD(R8);LSLW(8);ADDI(16);STW(T3)
+        MOVIW(0xf100,'sysFn');SYS(64);BNE('.end')
+        label('.loop')
+        # Portable path owns the offsets as well as the pages. The
+        # doubled table makes every phase a single contiguous range.
+        MOVIW(0x110,T2);LD(R8);LSLW();STW(R10)
+        LDWI('ringTable');DEEK();ADDW(R10);STW(T3);COPYN(112);COPYN(112)
+        label('.end');RET()
+
+    def move_round():
+        # R8 -> x,y,dx,dy,ttl,kind. Preserve the last live tick when
+        # ttl becomes zero. Return a signed screen Y, or -1 if clipped.
+        nohop();label('move_round')
+        LDXW(R8,4);STW(R11)
+        LDSB(R11);STW(R12);DEEKV(R8);ADDW(R12);DOKE(R8)
+        SUBW(R10);BLT('.clipped');ADDW(R10);ADDW(R10);SUBI(128);BGE('.clipped')
+        LDSB(R11+1);STW(R12);LDXW(R8,2);ADDW(R12);STXW(R8,2)
+        LDXW(R8,2);SUBW(R9);STW(R13);SUBW(R10);BLT('.clipped')
+        SUBI(111);BGE('.clipped')
+        LDW(R8);ADDI(6);PEEK();SUBI(1);ST(R12)
+        LDW(R8);ADDI(6);POKEA(R12);LDW(R13);RET()
+        label('.clipped');LDW(R8);ADDI(6);POKEQ(0);LDWI(65535);RET()
+
+    def transfer():
+        nohop();label('transfer')
+        MOVW(R8,T2);MOVW(R9,T3);LDW(R10);BLIT();RET()
+
+    def flush():
+        nohop();label('flush')
+        label('.rect');DEEKV(R8);BEQ('.empty');STW(T3)
+        SUBI(128);STW(T2);ADDSV(2,R8);DEEKV(R8);BLIT()
+        ADDSV(2,R8);BRA('.rect')
+        label('.empty');RET()
+
+    code=[('IMPORT',key) for key in ['pics','sizes','leaves','ringTable','priorXY','priorID','saved','extent']]
+    if RECYCLE:
+        def hot(name):
+            size=2 if name in ('cam','px','py','vy') else 1
+            def loc():
+                label(name);space(size)
+            return [('BSS',name,loc,size,size),('PLACE',name,0,255),('EXPORT',name)]
+        for key in ('cam','px','py','vy','stage','room','demo','partner','weapon','phase','romPath',
+                    'frame','ticks','hit','done','indoor','face','grounded','delay'):
+            code.extend(hot(key))
+    else:code.extend([('IMPORT','romPath'),('IMPORT','phase')])
+    if EXTENDED:code.extend([('EXPORT','seed'),('CODE','seed',seed)])
+    if RECYCLE:code.extend([('EXPORT','recycle'),('CODE','recycle',recycle)])
+    code.extend([('BSS','sprite_state',actors,7,2),('PLACE','sprite_state',0,255),('EXPORT','lastMusic')])
+    code.extend([('EXPORT','fxTracks'),('BSS','fxTracks',effects,32,32)])
+    for key in ['used','retained','shadow','origin','dirtyEnd']:code.append(('EXPORT',key))
+    for key,fn in [('pose',pose),('erase',erase),('move_round',move_round),('save_patch',lambda:patch(False)),('restore_patch',lambda:patch(True))]:
+        code.extend([('EXPORT',key),('CODE',key,fn)])
+    for key,fn in [('first_stage',first),('stage_art',load),('overlay_boot',boot),('unpack',unpack),('install',install),
+                   ('terrain_band',rows),('draw_pose',sprite),('features',probe),('map_rows',rotate),('transfer',transfer),('flush',flush)]:
+        code.extend([('EXPORT',key),('CODE',key,fn)])
+        if fn in [load,install,rows,sprite]:code.append(('PLACE',key,0x200,0x6ff))
+    module(name='campaign.s',code=code)
+scope()

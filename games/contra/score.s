@@ -24,14 +24,28 @@ def scope():
         # notes or when the main loop catches up multiple music ticks.
         LDWI(0x4fb);PEEK();ADDI(4);ST(z);LDWI(0x4fb);POKEA(z)
         LD('buttonState');XORI(255);STW(z)
-        LD('pad');XORI(255);ANDW(z);ST(z+1);ANDI(64);BEQ('.jump')
+        LD('pad')
+        if CAMPAIGN:XORW(z);BEQ('.sampled')
+        else:XORI(255)
+        ANDW(z);ST(z+1);ANDI(64);BEQ('.jump')
         INC('fireSerial')
         label('.jump');LD(z+1);ANDI(128);BEQ('.confirm')
         INC('jumpSerial')
         label('.confirm');LD(z+1);ANDI(144);BEQ('.pad')
         INC('okSerial')
         label('.pad');LD(z);ST('pad')
+        label('.sampled')
         LDWI(0x400);LUP(0)
+
+    def audio():
+        # Most calls come from within a render or a pad wait. Do not
+        # build a C frame when the IRQ clock has not advanced.
+        nohop();label('audio')
+        LD('lastMusic');XORW('gameFrame');ANDI(255);BEQ('.caught')
+        PUSH()
+        label('.tick');INC('lastMusic');CALLI('play_tick')
+        LD('lastMusic');XORW('gameFrame');ANDI(255);BNE('.tick')
+        POP();label('.caught');RET()
 
     def play():
         nohop();label('play_tick');PUSH()
@@ -57,6 +71,17 @@ def scope():
     def lanes():
         tryhop(88);label('tick_lanes');PUSH()
         LD('muted');_BNE('.fxonly')
+        if SUSTAIN:
+            LDWI('romPath');PEEK();ANDI(32);BEQ('.legacy')
+            MOVQW(v('tracks'),R8);MOVIW('envdata',R9);MOVIW('kitdata',R10)
+            MOVIW(0xf800,'sysFn');SYS(36);_BEQ('.fxonly')
+            ST(R21)
+            for i in range(4):
+                LD(R21);ANDI(1<<i);BEQ('.nextrow'+str(i))
+                MOVQW(v('tracks')+i*16,R16);MOVQB(i,R17);CALLI('new_row')
+                label('.nextrow'+str(i))
+            _BRA('.fxonly')
+            label('.legacy')
         # Four aligned music records fit in zero page. Only fetch a
         # full record for a new row. Sustains run in place.
         for i in range(6):
@@ -118,7 +143,17 @@ def scope():
         POP();RET()
 
     def output():
-        tryhop(110);label('mix_osc');PUSH()
+        tryhop(110);label('mix_osc')
+        if TONES:
+            LDWI('romPath');PEEK();ANDI(8);BEQ('.regular')
+            LD('muted');BNE('.regular')
+            MOVIW(v('tracks')+256*v('toneCache'),R8)
+            MOVIW(v('fxTracks')+10,R9)
+            MOVIW('tonekeys',R10);MOVIW('fxkeys',R11)
+            MOVIW('pulseGain',R12);MOVIW('volume',R13)
+            MOVIW(0xf400,'sysFn');SYS(64);BEQ('.regular');RET()
+            label('.regular')
+        PUSH()
         for i in range(4):
             tryhop(194)
             src=v('tracks')+16*i
@@ -309,6 +344,8 @@ def scope():
     code=[('BSS','tracks',voices,64,2),('PLACE','tracks',0,127),('EXPORT','audio_start'),('EXPORT','play_tick'),('BSS','irqzp',workspace,7,1),('PLACE','irqzp',0,255)]
     code.extend([('BSS','toneCache',cached,11,2),('PLACE','toneCache',0,255),
                  ('EXPORT','muted'),('EXPORT','waveCache')])
+    if TONES:code.append(('IMPORT','romPath'))
+    if CAMPAIGN:code.extend([('IMPORT','lastMusic'),('EXPORT','audio'),('CODE','audio',audio)])
     for name in ('gameFrame','fireSerial','jumpSerial','okSerial','pad'):code.append(('EXPORT',name))
     for name in ('songReq','fxReq','fxTracks',
                  'song_heads','intro_noise','fx_heads','effects','envdata','envindex','tonekeys','volume','pulseGain',

@@ -15,7 +15,7 @@ OUT = ROOT / 'build/rom-lab'
 # maxTicks apply to every state. Branch delay slots count as cycles.
 NATIVE = """
 align(0x100)
-assert pc() == 0xe900
+app_end=pc()
 fillers(until=255)
 label('column_enter')
 bra(pc()+4)
@@ -85,13 +85,21 @@ for w,tag in ((1,'row_one'),(2,'row_two')):
 WIDE = """
 # The first page has room for the class and overlap checks.
 label('wide_check')
-ld([vAC]); suba(12); anda(252); bne('wide_miss'); nop() # 3..7
+ld([vAC]); suba(8 if mid else 12); anda(248 if mid else 252); bne('wide_miss'); nop() # 3..7
 ld([vT2+1]); suba([vT3+1]); blt('wide_negative'); suba([vAC+1]) # 8..11
 blt('wide_overlap'); nop()                              # 12..13
 label('wide_ok')
 ld([vAC+1]); st([sysArgs+6])                            # 14..15
-ld('wide_setup'); st([fsmState]); ld(hi('wide_enter')); st([vCpuSelect])
-adda(1,Y); nop(); jmp(Y,'NEXT'); ld(-24//2)
+ld('wide_setup'); st([fsmState])
+if mid:
+    # Both four-byte loops have the same setup offset in their pages.
+    ld([vAC]); anda(4); bne('use_wide'); ld(hi('wide_enter'))
+    ld(hi('mid_enter')); bra('use_mid'); nop()
+    label('use_wide'); nop(); nop(); nop()
+    label('use_mid')
+else:
+    ld(hi('wide_enter'))
+st([vCpuSelect]); adda(1,Y); nop(); jmp(Y,'NEXT'); ld(-30//2 if mid else -24//2)
 label('wide_negative')
 bra('wide_ok'); nop()
 for n,cycles in [('wide_overlap',22),('wide_miss',16)]:
@@ -99,79 +107,120 @@ for n,cycles in [('wide_overlap',22),('wide_miss',16)]:
     ld('blit#3a'); st([fsmState]); ld(hi('FSM23_ENTER')); st([vCpuSelect])
     adda(1,Y); nop(); jmp(Y,'NEXT'); ld(-cycles//2)
 
-fillers(until=255)
-label('wide_enter')
-bra(pc()+4)
-align(0x100,size=0x100)
-bra([fsmState])
-label('wide_next')
-adda([vTicks]); bge([fsmState],warn=False); st([vTicks])
-adda(maxTicks); bgt(pc()&255); suba(1); ld(hi('vBlankStart'),Y)
-jmp(Y,[vReturn]); ld([channel])
+for span in ((12,8) if mid else (12,)):
+    def tag(name):
+        if span==12: return name
+        return 'mid_'+name.removeprefix('wide_')
+    fillers(until=255)
+    label(tag('wide_enter'))
+    bra(pc()+4)
+    align(0x100,size=0x100)
+    bra([fsmState])
+    label(tag('wide_next'))
+    adda([vTicks]); bge([fsmState],warn=False); st([vTicks])
+    adda(maxTicks); bgt(pc()&255); suba(1); ld(hi('vBlankStart'),Y)
+    jmp(Y,[vReturn]); ld([channel])
 
-# Four equally spaced targets. At width 12 use three four-byte
-# groups. Otherwise first handle exactly 1..3 trailing pixels.
-def choose_row():
-    ld([vAC]); suba(12)
-    for i in range(5): adda(AC)
-    adda('quad0'); st([fsmState])
+    # Four equally spaced targets. At width 12 use three four-byte
+    # groups. Otherwise first handle exactly 1..3 trailing pixels.
+    def choose_row():
+        ld([vAC]); suba(span)
+        for i in range(5): adda(AC)
+        adda(tag('quad0')); st([fsmState])
 
-label('wide_setup')
-for reg,save in [(vT3,sysArgs+2),(vT2,sysArgs+4)]:
-    ld([reg]); adda(4); st([save]); adda(4); st([save+1])
-choose_row()
-bra('wide_next'); ld(-24//2)
+    label(tag('wide_setup'))
+    assert (pc()&255)==10
+    for reg,save in [(vT3,sysArgs+2),(vT2,sysArgs+4)]:
+        ld([reg]); adda(4); st([save]); adda(4); st([save+1])
+    choose_row()
+    bra(tag('wide_next')); ld(-24//2)
 
-def group(labelname,width,sx,dx,extra,nextname):
-    label(labelname)
-    start=pc()
-    for x,y,read in [(sx,vT3+1,True),(dx,vT2+1,False)]:
-        if extra: ld([x]); adda(12,X)
-        else: ld([x],X)
-        ld([y],Y)
-        for i in range(width):
-            if read:
-                ld([Y,X])
-                if i+1<width: st([Y,Xpp])
-                st([vLAC+i])
-            else:
-                ld([vLAC+i]); st([Y,Xpp])
-    ld(nextname); st([fsmState])
-    if (pc()-start+3)%2: nop()
-    cycles=pc()-start+5
-    assert cycles<=2*maxTicks
-    bra('wide_next'); ld(-cycles//2)
+    def group(labelname,width,sx,dx,extra,nextname):
+        label(labelname)
+        start=pc()
+        for x,y,read in [(sx,vT3+1,True),(dx,vT2+1,False)]:
+            if extra: ld([x]); adda(span,X)
+            else: ld([x],X)
+            ld([y],Y)
+            for i in range(width):
+                if read:
+                    ld([Y,X])
+                    if i+1<width: st([Y,Xpp])
+                    st([vLAC+i])
+                else:
+                    ld([vLAC+i]); st([Y,Xpp])
+        ld(nextname); st([fsmState])
+        if (pc()-start+3)%2: nop()
+        cycles=pc()-start+5
+        assert cycles<=2*maxTicks
+        bra(tag('wide_next')); ld(-cycles//2)
 
-origin=pc()
-group('quad0',4,vT3,vT2,False,'quad1')
-for w in range(1,4):
-    fillers(until=(origin&255)+32*w)
-    assert pc()==origin+32*w
-    group('suffix'+str(w),w,vT3,vT2,True,'quad0')
-group('quad1',4,sysArgs+2,sysArgs+4,False,'quad2')
-group('quad2',4,sysArgs+3,sysArgs+5,False,'wide_step')
-label('wide_step')
-ld([sysArgs+6]); suba(1); beq('wide_exit'); st([sysArgs+6])  # 3..6
-for p in [vT2+1,vT3+1]:
-    ld([p]); adda(1); st([p])
-choose_row()
-bra('wide_next'); ld(-24//2)
-label('wide_exit')
-for p in [vT2+1,vT3+1]:
-    ld([p]); suba([vAC+1]); adda(1); st([p])
-nop(); ld(hi('ENTER')); st([vCpuSelect]); adda(1,Y); jmp(Y,'NEXTY'); ld(-22//2)
-assert pc()<=0xec00
+    origin=pc()
+    group(tag('quad0'),4,vT3,vT2,False,tag('quad1'))
+    for w in range(1,4):
+        fillers(until=(origin&255)+32*w)
+        assert pc()==origin+32*w
+        group(tag('suffix')+str(w),w,vT3,vT2,True,tag('quad0'))
+    group(tag('quad1'),4,sysArgs+2,sysArgs+4,False,tag('quad2') if span==12 else tag('wide_step'))
+    if span==12: group(tag('quad2'),4,sysArgs+3,sysArgs+5,False,tag('wide_step'))
+    label(tag('wide_step'))
+    ld([sysArgs+6]); suba(1); beq(tag('wide_exit')); st([sysArgs+6])  # 3..6
+    for p in [vT2+1,vT3+1]:
+        ld([p]); adda(1); st([p])
+    choose_row()
+    bra(tag('wide_next')); ld(-24//2)
+    label(tag('wide_exit'))
+    for p in [vT2+1,vT3+1]:
+        ld([p]); suba([vAC+1]); adda(1); st([p])
+    nop(); ld(hi('ENTER')); st([vCpuSelect]); adda(1,Y); jmp(Y,'NEXTY'); ld(-22//2)
+    assert (pc()&255)<255
+assert pc()<=app_end+(0x400 if mid else 0x300)
 """
+
+def add_blit(original,variant):
+    marker='\nend()\n'
+    assert original.count(marker)==1
+    native=NATIVE
+    if variant in ('wide','mid'):
+        native=native.replace("ld('blit#3a')", "ld('wide_check')").replace("hi('FSM23_ENTER')","hi('column_enter')")
+        native+=f"mid={variant=='mid'}\n"+WIDE
+    text=original.replace("'blit#17'","'column_dispatch'",2)
+    return text.replace(marker,'\n'+native+marker)
+
+def overlay(stock,rom,origin,variant):
+    # Preserve every application and the filler outside the native pages.
+    assert len(rom)==len(stock)==131072
+    assert rom[:0x1748*2]==stock[:0x1748*2]
+    assert rom[0x174a*2:origin*2]==stock[0x174a*2:origin*2]
+    end=origin+{'mid':0x400,'wide':0x300,'column':0x200}[variant]
+    return rom[:origin*2]+stock[origin*2:(origin+255)*2]+rom[(origin+255)*2:end*2]+stock[end*2:]
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source',type=Path,default=ROOT/'.local/rom/source')
-    parser.add_argument('--wide',action='store_true')
+    variants=parser.add_mutually_exclusive_group()
+    variants.add_argument('--wide',action='store_true')
+    variants.add_argument('--mid',action='store_true',help='Also unroll widths 8 through 11')
+    variants.add_argument('--rim',action='store_true',help='Enable mid plus the optional SYS_Rim ABI')
+    variants.add_argument('--scroll',action='store_true',help='Enable SYS_Rim and SYS_MapRows')
+    variants.add_argument('--rows3',action='store_true',help='Use three-row MapRows slices in the scroll image')
+    variants.add_argument('--window',action='store_true',help='Add the opt-in centered Mode 2 viewport')
+    variants.add_argument('--tones',action='store_true',help='Add the four-voice tracker register operation')
+    variants.add_argument('--tiles',action='store_true',help='Add native 16x16 tile strip streaming')
+    variants.add_argument('--sustain',action='store_true',help='Add tracker envelope and decay processing')
+    variants.add_argument('--runs',action='store_true',help='Add transparent sprite span writes')
+    variants.add_argument('--unpack',action='store_true',help='Add the linear LZ block decoder')
     args=parser.parse_args()
-    variant='wide' if args.wide else 'column'
-    native=NATIVE
-    if args.wide:
-        native=native.replace("ld('blit#3a')", "ld('wide_check')").replace("hi('FSM23_ENTER')","hi('column_enter')")+WIDE
+    if args.unpack:args.runs=True
+    if args.runs: args.sustain=True
+    if args.sustain: args.tiles=True
+    if args.tiles: args.tones=True
+    if args.tones: args.window=True
+    if args.window: args.rows3=True
+    if args.rows3: args.scroll=True
+    if args.scroll: args.rim=True
+    if args.rim: args.mid=True
+    variant='mid' if args.mid else 'wide' if args.wide else 'column'
     OUT.mkdir(parents=True,exist_ok=True)
     name='128k7s8'
     display,bits,expected=base['IMAGES'][name]
@@ -191,17 +240,55 @@ def main():
             return (work/(name+'.rom')).read_bytes()
         stock=assemble()
         assert sha256(stock).hexdigest()==expected
-        marker='\nend()\n'
-        assert original.count(marker)==1
-        text=original.replace("'blit#17'","'column_dispatch'",2)
-        src.write_text(text.replace(marker,'\n' + native + marker),encoding='utf8')
-        rom=assemble()
-        assert rom[:0x1748*2]==stock[:0x1748*2]
-        assert rom[0x174a*2:0xe900*2]==stock[0x174a*2:0xe900*2]
-        # Preserve the ROM filler pattern outside our two managed ranges.
-        end=0xec00 if args.wide else 0xeb00
-        rom=rom[:0xe900*2]+stock[0xe900*2:0xe9ff*2]+rom[0xe9ff*2:end*2]+stock[end*2:]
-        assert len(rom)==len(stock)==131072
+        text=add_blit(original,variant)
+        if args.rim:
+            text=runpy.run_path(str(Path(__file__).with_name('rim.py')))['extend'](text,args.scroll,args.rows3)
+        if args.window:
+            text=runpy.run_path(str(Path(__file__).with_name('window.py')))['extend'](text)
+        if args.tones:
+            tones=runpy.run_path(str(Path(__file__).with_name('tones.py')))['TONES']
+            text=text.replace(r'GTR\x01\x07',r'GTR\x01\x0f').replace('\nend()\n',tones+'\nend()\n')
+        if args.tiles:
+            tiles=runpy.run_path(str(Path(__file__).with_name('tiles.py')))['TILES']
+            text=text.replace(r'GTR\x01\x0f',r'GTR\x01\x1f').replace('\nend()\n',tiles+'\nend()\n')
+        if args.sustain:
+            sustain=runpy.run_path(str(Path(__file__).with_name('sustain.py')))['SUSTAIN']
+            text=text.replace(r'GTR\x01\x1f',r'GTR\x01\x3f').replace('\nend()\n',sustain+'\nend()\n')
+        if args.runs:
+            runs=runpy.run_path(str(Path(__file__).with_name('runs.py')))['RUNS']
+            text=text.replace(r'GTR\x01\x3f',r'GTR\x01\x7f').replace('\nend()\n',runs+'\nend()\n')
+        if args.unpack:
+            code=runpy.run_path(str(Path(__file__).with_name('unpack.py')))['UNPACK']
+            text=text.replace(r'GTR\x01\x7f',r'GTR\x01\xff').replace('\nend()\n',code+'\nend()\n')
+        src.write_text(text,encoding='utf8')
+        assembled=assemble()
+        if args.rim:
+            # Constrain additional differences to the marker and the SYS page.
+            stamped=bytearray(stock)
+            assert stamped[0x09f0*2:0x09f5*2]==bytes([2,0])*5
+            stamped[0x09f0*2:0x09f5*2]=assembled[0x09f0*2:0x09f5*2]
+            limit=0xf300 if args.scroll else 0xf100
+            if args.window:
+                assert stamped[0x2fb*2:0x2fe*2]==bytes([2,0])*3
+                stamped[0x1ce*2:0x1e3*2]=assembled[0x1ce*2:0x1e3*2]
+                stamped[0x2fb*2:0x2fe*2]=assembled[0x2fb*2:0x2fe*2]
+                limit=0xf600 if args.tones else 0xf400
+                if args.tiles: limit=0xf800
+                if args.sustain: limit=0xfa00
+                if args.runs: limit=0xfc00
+                if args.unpack: limit=0xfe00
+            stamped[0xf000*2:limit*2]=assembled[0xf000*2:limit*2]
+            stock=bytes(stamped)
+        rom=overlay(stock,assembled,0xe900,variant)
+        if args.rim: variant='rim'
+        if args.scroll: variant='scroll'
+        if args.rows3: variant='rows3'
+        if args.window: variant='window'
+        if args.tones: variant='tones'
+        if args.tiles: variant='tiles'
+        if args.sustain: variant='sustain'
+        if args.runs: variant='runs'
+        if args.unpack:variant='unpack'
         target=OUT/(variant+'.rom')
         target.write_bytes(rom)
         (OUT/(variant+'.lst')).write_bytes((work/(name+'.lst')).read_bytes())

@@ -15,7 +15,16 @@ export function auditDrawing(cpu,names,ptr,artCode){
     // Bucket events by the same scan-end markers as the demo profiler.
     const totals={all:{},blast:{},crossing:{}};
     let events=[],prev=-1,query=null;
-    function count(key,n=1){events.push([key,n]);}
+    let atlasDue=0,maskDue=0;
+    function count(key,n=1){
+        // An observed rebuild or mask can still be transferring at the
+        // gate. The final assertions need the entire in-flight draw.
+        if(key.startsWith('area.'))atlasDue+=n;
+        if(key==='actor.atlasBytes')atlasDue-=n;
+        if(key==='generic.pixels')maskDue+=n;
+        if(key==='generic.copyBytes')maskDue-=n;
+        events.push([key,n]);
+    }
     const drawClouds=ptr('draw_clouds'),smoke=ptr('paint_smoke'),origin=ptr('origin');
     const plume=ptr('plume'),offsets=ptr('cloudOffset'),start=ptr('started'),logic=ptr('logicFrame');
     const commit=ptr('commit'),layers=new Map(),transitions=new Set();
@@ -214,6 +223,18 @@ export function auditDrawing(cpu,names,ptr,artCode){
             count(owner+'.extent',last?last-first:0);
             count(owner+'.zero',+!nonzero);
             if(owner==='edge'){
+                if(h===52&&r[11]===10){
+                    assert.equal(dst>>8,16);
+                    assert.equal(((dst-r[0x111]-16)&255)>=254,true);
+                    count('legacy.top');
+                    return;
+                }
+                if(h===112&&r[11]===251){
+                    count('incoming.clears');
+                    assert.equal(dst>>8,16);
+                    assert(((dst-16-r[0x111])&255)>=128);
+                    return;
+                }
                 if(artCode){
                     assert([32,64,96].includes(h));
                     for(let y=h;y<96;y++)
@@ -285,5 +306,9 @@ export function auditDrawing(cpu,names,ptr,artCode){
             for(const [name,s] of Object.entries(totals))console.log('drawing',name,JSON.stringify(s));
         }
     }
-    return {observe,transfer,endScan};
+    function nativeRuns(bytes){
+        count('generic.nativeCalls');
+        count('generic.copyBytes',bytes);
+    }
+    return {observe,transfer,nativeRuns,endScan,pending:()=>!!query||atlasDue!==0||maskDue!==0};
 }

@@ -1,0 +1,918 @@
+/* All animation, collisions, sound and bank switching run on the vCPU. */
+#include <gigatron/sys.h>
+#include <gigatron/libc.h>
+#include <gigatron/sound.h>
+#include "campaign.h"
+
+unsigned resume[4];
+volatile byte songReq,fxReq;
+extern volatile __near byte gameFrame,pad,jumpSerial,fireSerial,muted;
+extern void audio_start(void),play_tick(void),first_stage(void),overlay_boot(void);
+extern void stage_art(unsigned),rect_fill(unsigned,unsigned,unsigned);
+extern void transfer(unsigned,unsigned,unsigned);
+extern void terrain_band(unsigned,unsigned,unsigned,unsigned);
+extern void draw_pose(unsigned,unsigned,unsigned),map_rows(unsigned,unsigned);
+extern int features(void);
+
+#define POS(x,y) makew((y),(x))
+#define GRAY 42
+#define RED 7
+#define GOLD 47
+#define WHITE 63
+#define FIRE buttonB
+#define JUMP buttonA
+#define UP buttonUp
+#define DOWN buttonDown
+#define LEFT buttonLeft
+#define RIGHT buttonRight
+#define START buttonStart
+#define TOP 112
+#define BASE 2
+#define FALLS 3
+#define COUNT 16
+#define SECOND 4
+#define SNOW 5
+#if EXTENDED
+#if BONUS
+extern __near byte indoor;
+#define INDOOR indoor
+#else
+#define INDOOR (stage!=FALLS)
+#endif
+byte bossRoom;
+#define BOSS (room==bossRoom)
+#define BEFORE_BOSS (!BOSS)
+#else
+#define INDOOR (stage==BASE)
+#define BOSS (room==5)
+#define BEFORE_BOSS (room<5)
+#endif
+
+#if BONUS
+extern __near byte stage,room,demo,partner,weapon,phase,romPath,frame,ticks,hit,done;
+extern __near unsigned cam;
+extern __near int px,py,vy;
+extern __near byte face,grounded,delay;
+byte lives,rapid,rowsPath,dying,paused,ready,walk,invuln,action,companion;
+unsigned points;
+#else
+byte stage,room,demo,partner,lives,weapon,rapid,phase,rowsPath,romPath;
+byte frame,ticks,hit,dying,paused,done,ready;
+unsigned points,cam;
+int px,py,vy;
+byte grounded,face,walk,delay,invuln,action,companion;
+#endif
+extern __near byte lastMusic;
+extern void audio(void);
+#define music audio
+const unsigned *pics,*sizes,*leaves;
+const byte *ringTable=rowRing;
+static byte jseq,fseq,previous,panning;
+unsigned saved[COUNT],extent[COUNT],priorXY[COUNT],priorID[COUNT];
+unsigned changes[COUNT*8+2];
+extern __near byte used,retained,shadow,origin;
+extern __near unsigned dirtyEnd;
+extern void flush(unsigned),erase(void),pose(unsigned,int,int);
+static void publish(void)
+{
+    if(retained!=used)erase();
+    if(shadow&&dirtyEnd!=(unsigned)changes){
+        *(unsigned *)dirtyEnd=0;
+        flush((unsigned)changes);dirtyEnd=(unsigned)changes;
+    }
+    if(panning){map_rows(phase,rowsPath);panning=0;}
+}
+
+static void text(int x,int y,byte ink,const char *s)
+{
+    unsigned dst=POS(x,y+8);
+    while(*s){
+        const byte *p=font+3*(*s++-32);
+        SYS_VDrawBits(POS(0,ink),*p++,(char *)dst++);
+        SYS_VDrawBits(POS(0,ink),*p++,(char *)dst++);
+        SYS_VDrawBits(POS(0,ink),*p,(char *)dst++);
+        dst++;
+    }
+}
+
+static void wait_frames(byte n)
+{
+    byte start=gameFrame;
+    while((byte)(gameFrame-start)<n){
+        music();
+        if(pad&START)break;
+    }
+}
+
+static void black(void)
+{
+    rect_fill(0x800,0,0x78a0);
+    videoTable[1]=videoTable[17]=0;
+    if(shadow&&*(volatile __near byte *)11==251){
+        frame=gameFrame;
+        while(frame==gameFrame){}
+        *(volatile __near byte *)11=10;
+    }
+    phase=0;map_rows(0,rowsPath);
+    used=retained=panning=0;dirtyEnd=(unsigned)changes;
+}
+
+/* Drawing, clipping, saved rectangles and the 112-row wrap live in
+   campaign.s. Reset the cursor once per simulation step. */
+
+static void hud(void)
+{
+    char s[]="P1 00   GUN  M   000000";
+    int i;
+    unsigned n=points;
+    s[3]='0'+lives/10;s[4]='0'+lives%10;
+    s[13]="NMFSL"[weapon];s[14]=rapid?'R':' ';
+    for(i=22;i>=17;i--){s[i]='0'+n%10;n/=10;}
+    text(18,0,WHITE,s);
+#if EXTENDED
+#if BONUS
+    if(stage==SNOW)text(116,0,GOLD,room==2?"UFO":room?"TANK 2":"TANK 1");
+    else
+#endif
+    text(116,0,GOLD,stage==SECOND?"BASE 2":INDOOR?"BASE 1":"FALLS");
+#else
+    text(116,0,GOLD,stage==BASE?"BASE 1":"FALLS");
+#endif
+}
+
+static void backdrop(byte n)
+{
+    int i;
+    unsigned row=INDOOR?14*n:cam>>3;
+#if BONUS
+    if(stage==SNOW)row=14*n;
+#endif
+    phase=0;map_rows(0,rowsPath);used=retained=0;dirtyEnd=(unsigned)changes;
+    for(i=0;i<14;i++){
+        terrain_band(POS(origin,16+8*i),0x8000+32*(row+i),0,0x808);
+        if(shadow)transfer(POS(0,16+8*i),POS(128,16+8*i),0x880);
+        music();
+    }
+    hud();
+    if(shadow){videoTable[17]=240;*(volatile __near byte *)11=251;}
+}
+
+static void prepare(byte level)
+{
+    int i;
+    byte card;
+    ready=done=0;stage=level;black();
+#if BONUS
+    indoor=!(level&1);
+#endif
+    /* Decompression uses $0800..$5fff. Keep the card above that buffer
+       and map its rows to the centre until the bank is ready. */
+    for(i=0;i<120;i++)videoTable[i*2]=125;
+#if BONUS
+    if(level==SNOW){
+        text(70,88,GOLD,"BONUS");
+        text(60,101,WHITE,"SNOW FIELD");
+    }else{
+#endif
+#if EXTENDED
+    text(64,88,WHITE,stage==SECOND?"STAGE  4":INDOOR?"STAGE  2":"STAGE  3");
+    text(60,101,GOLD,stage==SECOND?"  BASE 2":INDOOR?"  BASE 1":" WATERFALL");
+#else
+    text(64,88,WHITE,level==BASE?"STAGE  2":"STAGE  3");
+    text(60,101,GOLD,level==BASE?"  BASE 1":" WATERFALL");
+#endif
+#if BONUS
+    }
+    transfer((unsigned)envdata+1,(unsigned)(level==SNOW?snowEnv:normalEnv),POS(sizeof(snowEnv),1));
+#endif
+    for(i=0;i<21;i++)videoTable[(50+i)*2]=96+i;
+    card=gameFrame;
+#if EXTENDED
+    stage_art(0x8010+6*(level-2));
+#else
+    stage_art(level==BASE?0x8002:0x8004);
+#endif
+    while((byte)(gameFrame-card)<120&&!(pad&START)){}
+    for(i=0;i<21;i++)videoTable[(50+i)*2]=125;
+    rect_fill(0x800,0,0x78a0);
+    for(i=0;i<120;i++)videoTable[i*2]=8+i;
+#if EXTENDED
+    pics=INDOOR?basePics:fallsPics;sizes=INDOOR?baseSize:fallsSize;
+    bossRoom=stage==SECOND?8:5;
+#else
+    pics=level==BASE?basePics:fallsPics;sizes=level==BASE?baseSize:fallsSize;
+    leaves=level==BASE?baseLeaves:fallsLeaves;
+#endif
+    lastMusic=gameFrame;
+#if EXTENDED
+    songReq=INDOOR?SONG_BASE:SONG_FALLS;
+    room=ticks=done=paused=dying=delay=action=walk=hit=0;
+    cam=INDOOR?0:1040;
+    px=INDOOR?64:32;py=INDOOR?105:1120;
+#else
+    songReq=level==BASE?SONG_BASE:SONG_FALLS;
+    room=ticks=done=paused=dying=delay=action=walk=hit=0;
+    cam=level==BASE?0:1040;
+    px=level==BASE?64:32;py=level==BASE?105:1120;
+#endif
+    grounded=1;vy=0;invuln=50;
+#if BONUS
+    if(level==SNOW){songReq=SONG_SNOW;cam=0;}
+#endif
+    if(level==FALLS)backdrop(0);
+    frame=gameFrame;jseq=jumpSerial;fseq=fireSerial;previous=pad;
+    ready=1;
+}
+
+/* A shot stores its own travel direction and weapon. Both players and
+   enemy fire share the same world-space collision path in the climb. */
+typedef struct { int x,y; signed char dx,dy; byte ttl,kind; } Round;
+static Round shots[2],rounds[3];
+static int bx,by;
+static byte burst,wait,stun,core,retreat,eye,walkTime,soldier,roller;
+static byte hps[7],wave,dragon,orb[2],protect,exitTime;
+static int target,respawnX,respawnY;
+static int absd(int x){return x<0?-x:x;}
+static int dir(int x){return x<0?-1:x>0;}
+static void boom(int x,int y)
+{
+    bx=x;by=y;burst=6;fxReq=FX_BLAST;
+}
+static void fire_at(int x,int y)
+{
+    byte i;
+    for(i=0;i<3;i++)if(!rounds[i].ttl){
+        Round *s=rounds+i;
+        s->x=x;s->y=y;s->ttl=55;
+        s->dx=dir(px-x);s->dy=INDOOR?2:dir(py-7-y)*2;
+        if(!s->dy)s->dx*=2;
+        return;
+    }
+}
+static void lose(void)
+{
+    if(invuln||dying||protect)return;
+    fxReq=FX_DEATH;dying=25;
+    lives--;hud();
+}
+static void reset_rounds(void)
+{
+    byte i;
+    for(i=0;i<3;i++)rounds[i].ttl=0;
+    shots[0].ttl=shots[1].ttl=delay=burst=stun=0;
+}
+
+static void shoot(byte keys)
+{
+    int d=face?-1:1;
+    byte i;
+    if(delay||!(keys&FIRE))return;
+    for(i=0;i<2;i++)if(!shots[i].ttl){
+        Round *s=shots+i;
+        s->x=px;s->y=py-11;s->ttl=28;s->kind=weapon;
+        if(INDOOR){
+            s->dx=0;s->dy=-4;
+        }else if(keys&UP){
+            s->dy=-5;s->dx=(keys&(LEFT|RIGHT))?d*4:0;
+            s->y=py-17;
+        }else{
+            s->dx=d*5;s->dy=keys&DOWN?3:0;
+            s->x+=d*6;
+        }
+        if(weapon==3&&!i&&!shots[1].ttl){
+            shots[1]=*s;
+            if(s->dy){if(!INDOOR)s->dx--;shots[1].dx++;}else{s->dy--;shots[1].dy++;}
+        }
+        delay=weapon==1?3:rapid?4:6;
+        fxReq=weapon==3?FX_SPREAD:weapon==1?FX_MACHINE:FX_SHOT;
+        return;
+    }
+}
+
+/* Keep the two friendly slots shared. P1 always gets the first chance
+   to fire. The escort covers an adjacent column when a slot is free. */
+static void escort(void)
+{
+    int x=px>62?px-14:px+14;
+    if(!(ticks&7)&&!shots[1].ttl){
+        Round *s=shots+1;
+        s->x=x;s->y=py-11;s->kind=0;s->ttl=28;
+        s->dx=0;s->dy=-4;
+        if(stage==FALLS&&cam){
+            s->dx=face?-5:5;s->dy=0;
+        }else if(!cam&&stage==FALLS)s->dx=dir(64-x);
+#if BONUS
+        else if(stage==SNOW){
+            if(room==2)s->dx=dir(64-x);
+            else{s->dx=5;s->dy=0;}
+        }
+#endif
+        companion++;
+    }
+    pose(150+((ticks>>2)&1),x,py-cam);
+}
+
+static const byte *wall,*hitX,*hitY;
+static byte liveTargets,wallCount,wallValid;
+#if EXTENDED
+static byte objectives;
+#endif
+static void room_start(void)
+{
+    byte i;
+#if EXTENDED
+    byte index=room+(stage==SECOND?6:0);
+    int j;
+    /* Spare page between the last 24-row underlay and the C stack. */
+    byte *mask=(byte *)0xf800;
+    wall=rooms+28*index;
+    hitX=mask;hitY=mask+128;
+    objectives=0;
+    for(j=0;j<240;j++)mask[j]=0;
+#else
+    wall=rooms+28*room;
+    hitX=wallMask+240*room;hitY=hitX+128;
+#endif
+    liveTargets=wallValid=0;
+    for(i=0;i<7;i++){
+        hps[i]=wall[4*i+3];
+#if EXTENDED
+        if(hps[i]){
+            const byte *p=wall+4*i;
+            byte bit=1<<i;
+            int radius=BOSS?9:6;
+            if(p[2]==20||p[2]==16||p[2]==28)objectives|=bit;
+            if(!BOSS||!(objectives&bit))liveTargets|=bit;
+            for(j=p[0]-radius;j<=p[0]+radius;j++)mask[j]|=bit;
+            for(j=p[1]-5;j<=p[1]+5;j++)mask[128+j]|=bit;
+        }
+#else
+        if(hps[i]&&(!BOSS||i))liveTargets|=1<<i;
+#endif
+    }
+    core=1;eye=retreat=walkTime=roller=0;soldier=8;
+#if EXTENDED
+    reset_rounds();backdrop(backgrounds[index]);
+#else
+    reset_rounds();backdrop(BOSS?6:room<3?0:room+1);
+#endif
+    if(BOSS)songReq=SONG_EYE;
+    px=64;py=105;vy=0;grounded=1;wait=25;
+}
+static void base_hit(Round *s)
+{
+    byte mask,n;
+    const byte *p;
+    if(soldier&&BEFORE_BOSS&&(unsigned)(s->y-60)<11&&(unsigned)(s->x-soldier+4)<9){
+        boom(soldier,65);soldier=0;s->ttl=0;points+=5;return;
+    }
+    mask=hitX[s->x]&hitY[s->y]&liveTargets;
+    if(mask){
+        n=0;
+        while(!(mask&1)){n++;mask>>=1;}
+        p=wall+4*n;
+        s->ttl=0;
+        if(--hps[n]){hit=2;return;}
+        liveTargets&=~(1<<n);wallValid=0;
+        boom(p[0],p[1]);points+=20;
+#if EXTENDED
+        objectives&=~(1<<n);
+        if(!objectives){core=0;retreat=16;}
+        else if(BOSS&&!eye&&!(liveTargets&(stage==SECOND?56:116))){
+            eye=1;liveTargets|=objectives;
+        }
+#else
+        if(!n){core=0;retreat=16;}
+        else if(BOSS&&!(hps[2]|hps[4]|hps[5]|hps[6])){eye=1;liveTargets|=1;}
+#endif
+        hud();return;
+    }
+}
+
+static byte base_ai(void)
+{
+    int t=wall[0];
+    byte i;
+    if(!core)return UP;
+#if EXTENDED
+    for(i=0;i<7;i++)if((BOSS&&!eye?liveTargets:objectives)&(1<<i)){t=wall[i*4];break;}
+#else
+    if(BOSS&&!eye)for(i=1;i<7;i++)if(hps[i]){t=wall[i*4];break;}
+#endif
+    if(room==3&&roller>80&&grounded)return JUMP|FIRE;
+    return FIRE|DOWN|(px<t?RIGHT:px>t?LEFT:0);
+}
+
+static void base_step(byte keys,byte jump)
+{
+    byte i,hero;
+    const byte *p=wall;
+    if(!core){
+        if(retreat){retreat--;return;}
+        if(BOSS){done=1;return;}
+        if(!walkTime&&!(keys&UP))return;
+        if(!(walkTime%8))backdrop(1+walkTime/8);
+        if(++walkTime>=24){room++;room_start();return;}
+        pose(87+((walkTime>>1)&1),64,106-walkTime);
+        return;
+    }
+    if(stun){stun--;keys=0;}
+    if((keys&UP)&&!(keys&FIRE)&&BEFORE_BOSS&&!stun){stun=8;fxReq=FX_KILL;}
+    if(keys&LEFT&&px>15)px-=2;
+    if(keys&RIGHT&&px<113)px+=2;
+    if(jump&&grounded){vy=-7;grounded=0;}
+    if(!grounded){
+        py+=vy++;
+        if(py>=105){py=105;grounded=1;}
+    }
+    shoot(keys);
+    action=keys&DOWN;
+    if(!wait){
+        if(!BOSS&&soldier)fire_at(soldier,65);
+        for(i=1;i<7;i++)if(hps[i]&&(wall[4*i+2]==19||wall[4*i+2]==8)){
+            fire_at(wall[4*i],wall[4*i+1]);
+        }
+#if EXTENDED
+        if(stage==SECOND&&eye){
+            for(i=0;i<2;i++)if(hps[i])fire_at(wall[i*4],32);
+        }else
+#endif
+        if(eye)fire_at(64,32);
+        wait=BOSS?22:36;
+    }
+    wait--;
+    /* The first layers persist until damage, a flash or a death.
+       Grounded runners are below both the eye and the soldiers. */
+    if(wallValid&&(!hit||BOSS))used=wallCount;
+    else{
+        for(i=0;i<7;i++,p+=4){
+            if(!p[2])continue;
+            if(!BOSS){
+                byte id=!hps[i]?131:p[2]==19?137:room==4?138:135;
+                if(hit&&hps[i]&&!i)id=130;
+                pose(id,p[0],p[1]+4);
+            }else if(i&&!hps[i])pose(0x37,p[0],p[1]+4);
+        }
+        wallCount=used;wallValid=BOSS||!hit;
+    }
+    hero=stun?85:!grounded?8:keys&DOWN?84:keys&3?81+((ticks>>2)%3):80;
+    if(grounded&&room!=3&&!partner){pose(hero,px,py);hero=0;}
+#if EXTENDED
+    if(stage==SECOND&&eye){
+        for(i=0;i<2;i++)if(hps[i])
+            pose(geminiFrames[((ticks>>2)+3*i)%6],wall[i*4],wall[i*4+1]+8);
+    }else
+#endif
+    if(eye)pose(0x5d+((ticks>>2)&3),64,42);
+    if(BEFORE_BOSS){
+        if(!soldier){if(!(ticks&31))soldier=10;}
+        else if(++soldier>=118)soldier=0;
+        if(soldier)pose(0x27+((ticks>>2)&1),soldier,72);
+        if(room==3){
+            if(!roller&&!(ticks&31))roller=60;
+            if(roller){
+                if(roller>96&&grounded&&absd(px-64)<9)lose();
+                pose(0x4a,64,roller);
+                if((roller+=2)>108)roller=0;
+            }
+        }
+    }
+    if(BEFORE_BOSS){
+        rect_fill(POS(shadow?19:35,94),ticks&1?61:63,0x15a);
+    }
+    if(partner)escort();
+    if(hero)pose(hero,px,py);
+}
+
+typedef struct {int x,y;byte kind,hp,attr,age;} Enemy;
+static Enemy foe[5];
+static byte power;
+static int ix,iy;
+static int floor_at(int x,int y)
+{
+    return y>=0&&y<1152&&(floors[y>>3]&(1u<<(x>>3)));
+}
+static void events(void)
+{
+    int i;
+    while(waveY[wave]<=1152-cam){
+        const byte *p=waveInfo+3*wave;
+        int y=1152-waveY[wave++];
+        if(p[1]==20||p[1]==21)continue;
+        for(i=0;i<5;i++)if(!foe[i].hp){
+            Enemy *e=foe+i;
+            e->kind=p[1];e->attr=p[2];e->x=p[0];e->y=y;e->age=0;
+            e->hp=p[1]==4||p[1]==7?5:p[1]==18?2:1;
+            break;
+        }
+    }
+}
+static int hand_x(int i)
+{
+    int t=(ticks>>1)&63;
+    if(t>=32)t=63-t;
+    return i?90+t:38-t;
+}
+static void waterfall_hit(Round *s)
+{
+    int i;
+    if(cam==0){
+        if(dragon&&s->y<49&&absd(s->x-64)<14){
+            s->ttl=0;hit=2;
+            if(!--dragon){boom(64,35);points+=500;done=1;}
+            return;
+        }
+        for(i=0;i<2;i++)if(orb[i]&&absd(s->x-hand_x(i))<7&&absd(s->y-68)<7){
+            s->ttl=0;
+            if(!--orb[i])boom(hand_x(i),68);
+            return;
+        }
+    }
+    for(i=0;i<5;i++){
+        Enemy *e=foe+i;
+        if(!e->hp||e->kind==16||e->kind==17)continue;
+        if((unsigned)(e->x-s->x+7)>=15||(unsigned)(e->y+1-s->y)>=15)continue;
+        s->ttl=0;
+        if(!--e->hp){
+            boom(e->x,e->y-4);points+=10;
+            if((e->kind==2||e->kind==3)&&e->attr<6){power=e->attr+1;ix=e->x;iy=e->y;}
+        }
+        return;
+    }
+}
+static void enemy_step(void)
+{
+    int i;
+    for(i=0;i<5;i++){
+        Enemy *e=foe+i;
+        int id=0x43;
+        if(!e->hp)continue;
+        if(e->y>cam+112||e->x<0||e->x>=128){e->hp=0;continue;}
+        e->age++;
+        switch(e->kind){
+        case 2:id=0x4d;break;
+        case 3:id=0x4d;e->x++;break;
+        case 5:id=0x27+((ticks>>2)&1);if(!(ticks&1))e->x+=dir(px-e->x);break;
+        case 12:id=0x4c;break;
+        case 16:id=0x48;
+            e->x+=(e->age&32)?-1:1;
+            if(vy>=0&&absd(px-e->x)<10&&py>=e->y-8&&py<e->y){
+                py=e->y-8;grounded=1;vy=0;
+            }
+            break;
+        case 17:id=0x49;e->x+=(e->age&32)?-1:1;break;
+        case 18:id=0x4a;e->y+=2;break;
+        }
+        if(e->kind>=4&&e->kind<=12&&!(e->age&63))fire_at(e->x,e->y-6);
+        if((e->kind==17||e->kind==18||e->kind==5)&&
+           absd(px-e->x)<7&&absd(py-e->y)<9)lose();
+        if(e->y>cam&&e->y<=cam+112)pose(id,e->x,e->y-cam);
+    }
+    if(power){
+        if(iy>cam+112||ix<0||ix>=128)power=0;
+        else{
+            if(!floor_at(ix,iy)||iy&7)iy++;
+            if(absd(px-ix)<9&&absd(py-iy)<14){
+                if(power==1)rapid=1;
+                else if(power==6)protect=160;
+                else weapon=power-1;
+                power=0;fxReq=FX_POWER;hud();
+            }else{
+                static const byte ids[]={0,51,52,49,47,48,50};
+                pose(ids[power],ix,iy-cam);
+            }
+        }
+    }
+}
+
+static void climb(int top)
+{
+    erase();
+    panning=1;
+    /* A downward-rotating page table reveals only the new strip. Split
+       at both an eight-row atlas boundary and the video ring seam. */
+    while(cam>top){
+        int n=((cam-1)&7)+1;
+        if(n>cam-top)n=cam-top;
+        if(!phase)phase=112;
+        if(n>phase)n=phase;
+        phase-=n;cam-=n;
+        terrain_band(POS(origin,16+phase),0x8000+((cam>>3)<<5),(cam&7)<<8,POS(8,n));
+        if(shadow)transfer(POS(0,16+phase),POS(128,16+phase),POS(128,n));
+    }
+}
+
+static byte climb_ai(void)
+{
+    const byte *p=route;
+    if(!cam){
+        int i;
+        for(i=0;i<3;i++)if(rounds[i].ttl&&rounds[i].y>66&&rounds[i].y<94&&absd(rounds[i].x-px)<9)
+            return px<64?LEFT:RIGHT;
+        return FIRE|UP|(px<62?RIGHT:px>66?LEFT:0);
+    }
+    if(grounded){
+        if(py<=96)return FIRE|UP;
+        while(*p>(py>>3))p+=3;
+        if(px!=p[1])return FIRE|(px<p[1]?RIGHT:LEFT);
+        if(py==864&&ticks<112)return FIRE|UP;
+        target=p[2];
+    }
+    return FIRE|UP|(grounded?JUMP:0)|(px<target-1?RIGHT:px>target+1?LEFT:0);
+}
+static void waterfall_step(byte keys,byte jump)
+{
+    int i,old=py;
+    if(grounded&&jump){vy=-20;grounded=0;}
+    if(keys&LEFT&&px>6){px-=grounded?2:4;face=1;}
+    if(keys&RIGHT&&px<122){px+=grounded?2:4;face=0;}
+    if(grounded&&!floor_at(px,py)){grounded=0;vy=0;}
+    if(!grounded){
+        py+=vy>>1;vy+=2;
+        if(vy>14)vy=14;
+        if(py>=old){
+            int edge=(old+7)&~7;
+            if(edge<=py&&floor_at(px,edge)){
+                py=edge;vy=0;grounded=1;
+                respawnX=px;respawnY=py;
+            }
+        }
+    }
+    if(py>cam+112)lose();
+    if(cam>0&&py<cam+42)climb(py<42?0:py-42);
+    if(cam&&py<=96)climb(cam>3?cam-3:0);
+    events();enemy_step();shoot(keys);
+    if(!cam){
+        for(i=0;i<2;i++)if(orb[i]){
+            int x=hand_x(i);
+            pose(0x7a,(x+(i?89:39))/2,55);
+            pose(0x7b,x,72);
+            if(!((ticks+i*32)&63))fire_at(x,68);
+        }
+        if(!(ticks&31))fire_at(64,42);
+        if(hit)pose(0x37,64,46);
+    }
+    if(partner)escort();
+    i=!grounded?8+((ticks>>1)&1):keys&UP?keys&3?16+((ticks>>2)%3):22:
+      (keys&FIRE)?13+((ticks>>2)%3):keys&3?2+((ticks>>2)%5):2;
+    if(face&&i!=8&&i!=9&&i!=22)i+=128;
+    pose(i,px,py-cam);
+}
+
+#if BONUS
+/* A short Snow Field encounter set. The tanks and carrier are nametable
+   graphics on the US cartridge. Keep the terrain resident between hits. */
+static byte armor,enemyX,drone,droneWait;
+static void snow_room(void)
+{
+    reset_rounds();
+    armor=room==2?40:room?36:24;
+    enemyX=room==2?64:room?88:104;
+    px=room==2?64:20;py=80;vy=face=retreat=wave=0;
+    invuln=28;grounded=1;wait=18;droneWait=0;
+    backdrop(room);
+    rect_fill(POS(18,14),GOLD,POS(3*armor,1));
+}
+
+static void snow_hit(Round *s)
+{
+    if(!armor)return;
+    /* The lower pellet of a spread must stop at the ice. */
+    if(s->y>=80){s->ttl=0;return;}
+    if(room==2){
+        if(!droneWait&&(unsigned)(s->y-45)<7&&absd(s->x-drone)<6){
+            droneWait=40;points+=10;s->ttl=0;boom(drone,47);return;
+        }
+        if(absd(s->x-64)>15||s->y>46)return;
+    }else if(s->x<enemyX-23||s->y<48||s->y>79)return;
+    s->ttl=0;
+    hit=2;
+    --armor;
+    rect_fill(POS(18+3*armor,14),0,0x103);
+    if(!armor){
+        points+=room==2?500:200;
+        reset_rounds();
+        hud();
+        retreat=28;
+        boom(enemyX,room==2?32:63);
+    }
+}
+
+static void snow_step(byte keys,byte jump)
+{
+    byte id;
+    int x;
+    if(retreat){
+        if(!--retreat){
+            if(room==2)done=1;
+            else{room++;snow_room();}
+            return;
+        }
+        if(!(retreat&7)){
+            /* Retire saved backgrounds before destroying each 16px column.
+               The carrier has two columns. Its last burst is centered. */
+            if(room!=2||retreat!=8){
+                unsigned dst;
+                x=enemyX+(room==2?32:24)-2*retreat;
+                erase();
+                dst=POS(origin+x,room==2?32:64);
+                rect_fill(dst,0,0x2010);
+                if(shadow)rect_fill(dst-128,0,0x2010);
+                x+=8;
+            }else x=64;
+            boom(x,(room==2?26:56)+(retreat>>1));
+        }
+        if(py<80)py=py<75?py+5:80;
+        if(partner)pose(150,px>62?px-14:px+14,py);
+        pose(2,px,py);
+        return;
+    }
+    if(keys&LEFT&&px>7){px-=2;face=1;}
+    if(keys&RIGHT&&px<(room==2?76:enemyX-30)){px+=2;face=0;}
+    if(jump&&grounded){vy=-7;grounded=0;}
+    if(!grounded){
+        py+=vy++;
+        if(py>=80){py=80;grounded=1;}
+    }
+    if(!wait||(room==1&&wait==19)){
+        Round *s=rounds+wave;
+        if(++wave==3)wave=0;
+        s->x=enemyX-(room==2?0:24);
+        s->y=room==2?45:54;
+        s->dx=room==2?dir(px-64):room?-3:-4;
+        s->dy=room==2?2:1;
+        /* Frame zero is the first displacement. Expire above the ice. */
+        s->ttl=room==2?16:24;
+        if(!wait)wait=room==1?27:room?24:34;
+    }
+    wait--;
+    if(room==2){
+        x=ticks&63;
+        if(x>31)x=63-x;
+        drone=34+x*2;
+        if(!droneWait||!--droneWait)pose(0x7c+((ticks>>2)%3),drone,50);
+    }
+    shoot(keys);
+    if(partner)escort();
+    id=!grounded?8+((ticks>>1)&1):keys&UP?22:keys&FIRE?13+((ticks>>2)%3):keys&3?2+((ticks>>2)%5):2;
+    if(face&&grounded&&id!=22)id+=128;
+    pose(id,px,py);
+    if(hit)pose(0x35,enemyX-(room==2?0:21),room==2?48:71);
+}
+#endif
+
+extern int move_round(Round *,unsigned,unsigned);
+static void bullets(void)
+{
+    Round *s;
+    int y;
+    for(s=shots;s<shots+2;s++){
+        if(!s->ttl)continue;
+        y=move_round(s,cam,1);
+        if(y<0)continue;
+        if(INDOOR)base_hit(s);
+#if BONUS
+        else if(stage==SNOW)snow_hit(s);
+#endif
+        else waterfall_hit(s);
+        if(s->ttl)pose(s->kind==2?0x22:s->kind==3?0x20:s->kind==4?0x23:0x1f,s->x,y+1);
+    }
+    for(s=rounds;s<rounds+3;s++){
+        if(!s->ttl)continue;
+        y=move_round(s,cam,0);
+        if(y<0)continue;
+        if((unsigned)(px-s->x+3)<7&&(unsigned)(py-4-s->y)<9&&!(INDOOR&&action)){
+            lose();s->ttl=0;
+        }else pose(INDOOR?0x64:0x79,s->x,y+2);
+    }
+    if(burst){
+        pose(burst>=5?0x37:burst>=3?0x36:0x35,bx,by-cam+6);burst--;
+    }
+}
+static void start(byte level)
+{
+    byte i;
+    prepare(level);reset_rounds();
+#if BONUS
+    if(level==SNOW){protect=0;snow_room();}
+    else
+#endif
+    if(INDOOR)room_start();
+    else{
+        wave=power=protect=face=0;
+        for(i=0;i<5;i++)foe[i].hp=0;
+        respawnX=px;respawnY=py;
+        dragon=32;orb[0]=orb[1]=8;
+    }
+    exitTime=0;frame=gameFrame;
+}
+static void run(void)
+{
+    byte keys=pad,newpress=keys&~previous,jump;
+    previous=keys;
+    if(newpress&START){paused^=1;muted=paused;}
+    if(paused)return;
+    if(demo&&(newpress&JUMP)){demo=0;start(BASE);return;}
+    if(done){
+        if(!exitTime){
+#if BONUS
+            if(stage==SNOW)transfer((unsigned)envdata+1,(unsigned)normalEnv,POS(sizeof(normalEnv),1));
+#endif
+            songReq=SONG_CLEAR;
+#if BONUS
+            if(stage==SNOW)text(48,0,GOLD," SNOW CLEAR ");else
+#endif
+            text(48,0,GOLD,INDOOR?" BASE CLEAR ":" FALLS CLEAR ");
+        }
+        if(++exitTime<75)return;
+#if BONUS
+        if(stage<SNOW){start(stage+1);return;}
+        black();text(54,42,GOLD,"BONUS CLEAR");text(52,60,WHITE,"SNOW FIELD");
+#elif EXTENDED
+        if(stage<SECOND){start(stage+1);return;}
+        black();text(54,42,GOLD,"STAGE 4 CLEAR");text(52,60,WHITE,"BASE 2 CLEAR");
+#else
+        if(INDOOR){start(FALLS);return;}
+        black();text(54,42,GOLD,"STAGE 3 CLEAR");text(46,60,WHITE,"WATERFALL  CLEAR");
+#endif
+        text(46,82,GRAY,"START / PLAY AGAIN");
+        while(!(pad&START))music();
+        demo=weapon=rapid=0;lives=3;points=0;start(BASE);return;
+    }
+    used=0;
+    ticks++;
+    if(dying){
+        wallValid=0;
+        if(!--dying){
+            if(!lives){
+#if BONUS
+                if(stage==SNOW)transfer((unsigned)envdata+1,(unsigned)normalEnv,POS(sizeof(normalEnv),1));
+#endif
+                black();text(62,50,RED,"GAME OVER");songReq=SONG_OVER;
+                wait_frames(160);lives=3;weapon=rapid=0;start(stage);return;
+            }
+#if BONUS
+            if(stage==SNOW){px=room==2?64:20;py=80;}
+            else
+#endif
+            if(stage==FALLS){px=respawnX;py=respawnY;}
+            else{px=64;py=105;}
+            grounded=1;invuln=90;vy=0;
+        }else pose(INDOOR?86:12,px,py-cam);
+        return;
+    }
+    if(delay)delay--;
+    if(invuln)invuln--;
+    if(protect)protect--;
+    if(hit)hit--;
+    jump=jumpSerial!=jseq;jseq=jumpSerial;
+    if(fireSerial!=fseq){keys|=FIRE;fseq=fireSerial;}
+#if BONUS
+    if(stage==SNOW){
+        if(demo){
+            byte i;
+            keys=FIRE;jump=0;
+            if(room==2){
+                keys|=UP;
+                if(wait>=10&&px>54)keys|=LEFT;
+                if(wait<10&&px<64)keys|=RIGHT;
+            }else for(i=0;i<3;i++)if(rounds[i].ttl&&(unsigned)(rounds[i].x-px-12)<4)jump=1;
+        }
+        snow_step(keys,jump);bullets();return;
+    }
+#endif
+    if(demo){
+        keys=INDOOR?base_ai():climb_ai();
+        jump=keys&JUMP;
+    }
+    if(INDOOR)base_step(keys,jump);else waterfall_step(keys,jump);
+    bullets();
+}
+
+int main(void)
+{
+    int i;
+    volatile byte *handoff=(volatile byte *)0x7cf0;
+    if(handoff[0]==254)first_stage();
+    if(handoff[0]==255)overlay_boot();
+    demo=handoff[0];partner=handoff[1];weapon=handoff[2];rapid=handoff[3];
+    lives=handoff[4];points=POS(handoff[6],handoff[7]);
+    SYS_SetMode(2);
+    romPath=i=features();rowsPath=i&2;shadow=i&4;origin=shadow?128:16;
+    sound_enable_all_channels();
+    for(i=0;i<64;i++){
+        byte *p=(byte *)(0x700+4*i);
+        byte value=(i<32?31-i:i-32)>>1;
+        p[0]=p[0]<32?0:63;p[1]=(value<<2)+(value>>2);p[2]=p[3]=0;
+    }
+    channel1.wavX=2;channel2.wavX=3;channel3.wavX=1;channel4.wavX=0;
+    audio_start();lastMusic=gameFrame;
+    start(BASE);
+    for(;;){
+        music();
+        if((byte)(gameFrame-frame)<2)continue;
+        frame=gameFrame;
+        run();
+        publish();
+    }
+}

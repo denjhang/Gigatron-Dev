@@ -27,6 +27,15 @@ def scope():
         MOVIW(base+2,R9);BRA('.dest')
         label('.left');MOVIW(base,R9)
         label('.dest');LD(R10);ADDI(16);ST(R10);MOVQB(16,R10+1)
+        if TILES:
+            LD(11);XORI(251);BEQ('.beam')
+        elif WINDOW:
+            # The viewport hides the entire ring outside the playfield.
+            # Clear incoming columns once, including the black sky. Every
+            # page is still hidden at the previous camera position.
+            LD(11);XORI(251);BNE('.legacy')
+            MOVW(R10,T2);MOVQW(0,T3);LDWI(0x7001);BRA('.erase')
+            label('.legacy')
         # The hidden composition area moves with the circular buffer.
         LD(R10);ADDI(16);ST(T2);MOVQB(16,T2+1);MOVQW(0,T3)
         # Normally only the first 32 scratch rows have been touched.
@@ -66,18 +75,38 @@ def scope():
         LD(T2+1);SUBI(70);BGE('.edges')
         LDW(R13);ADDHI(64);STW(T3);LDWI('pickupSize');DEEK();BLIT()
         LDWI('pickupDest');DOKEQ(0)
-        label('.edges');PUSH();CALLI('stream');POP();RET()
+        label('.edges')
+        if TILES:
+            LD(11);XORI(251);BEQ('.stream')
+            clear_top()
+            label('.stream')
+        PUSH();CALLI('stream');POP();RET()
 
-    def stream():
-        nohop();label('stream');enter()
-        MOVQB(7,R12)
-        LD(R10);XORI(128);ST(T2);MOVQB(16,T2+1);MOVQW(0,T3)
+    def clear_top():
+        LD(R10);XORI(128);ST(T2)
+        if not WINDOW:MOVQB(16,T2+1)
+        MOVQW(0,T3)
         # The first strip must end behind the beam at the earliest
         # allowed commit. Mode 2 starts at row 65, with rows 8..59 safe.
         # ROMv7 FILL runs a four-row vertical loop only at width one.
         LD('scrolled');ST(R21)
         label('.clearTop');MOVQB(16,T2+1);LDWI(top*256+1);FILL()
         INC(T2);DBNE(R21,'.clearTop')
+
+    def stream():
+        nohop();label('stream');enter()
+        MOVQB(7,R12)
+        if TILES:
+            # The native strip also supplies the sky. Restore sysFn for
+            # the bank switch before returning through the shared tail.
+            LD(11);XORI(251);BNE('.column')
+            LD('scrolled');MOVIW(0xf600,'sysFn');SYS(48)
+            MOVIW('SYS_ExpanderControl_v4_40','sysFn')
+            MOVQB(1,R12);BRA('.publish')
+        else:
+            if WINDOW:
+                LD(11);XORI(251);BEQ('.column')
+            clear_top()
         label('.column')
         PEEKV(R8);INCV(R8)
         # The incoming black margin already contains the sky colour.
@@ -85,12 +114,12 @@ def scope():
             # R9 points to the sky entry. Negative offsets select a
             # vertically contiguous half-tile, positive ones use two cells.
             SUBI(19);BEQ('.sky')
-            if VIDEO_MODE==2:BLT('.tall')
+            if VIDEO_MODE==2 and not WINDOW:BLT('.tall')
         else:
             XORI(19);BEQ('.sky');XORI(19)
         LSLW(3);ADDW(R9);STW(R14)
         DEEKV(R14);ADDW(R11);STW(T3);MOVW(R10,T2)
-        if COLUMNS and VIDEO_MODE!=2:
+        if COLUMNS and (VIDEO_MODE!=2 or WINDOW):
             # The extra lower-clear branch leaves less room in this
             # page. Share the upper source and destination setup.
             LDW(R14);SUBW(R9);BLT('.tall')
@@ -100,11 +129,12 @@ def scope():
         if COLUMNS:
             BRA('.sky')
             label('.tall')
-            if VIDEO_MODE==2:
+            if VIDEO_MODE==2 and not WINDOW:
                 LSLW(3);ADDW(R9);DEEK();ADDW(R11);STW(T3);MOVW(R10,T2)
             LD('scrolled');ADDHI(16);BLIT()
         label('.sky');LDW(R10);ADDHI(16);STW(R10)
         LD(R12);XORI(5);BNE('.continue' if early else '.bottom')
+        if TILES:label('.publish')
         LDWI('pickupDest');DEEK();BEQ('.publishMate')
         STW(T2);LDW(R13);ADDHI(64);STW(T3);LDWI('pickupSize');DEEK();BLIT()
         LDWI('pickupDest');DOKEQ(0)
@@ -123,13 +153,18 @@ def scope():
         # has passed it. Clearing all rows together cuts off the water.
         # Skipping sky can bring us here while the bottom is scanning.
         # Odd videoY values denote vertical blank.
+        if WINDOW:
+            LD(11);XORI(251);BEQ('.continue')
         label('.water');LD('videoY');ANDI(1);BNE('.retire')
         LD('videoY');SUBI(lower);BLT('.retire');SUBI(238-lower);BLT('.water')
-        label('.retire');LD(R10);XORI(128);ST(T2);MOVQB(16+top,T2+1);MOVQW(0,T3)
+        label('.retire');LD(R10);XORI(128);ST(T2)
+        if not WINDOW:MOVQB(16+top,T2+1)
+        MOVQW(0,T3)
         LD('scrolled');ST(R21)
         label('.clearFoot');MOVQB(16+top,T2+1);LDWI((112-top)*256+1);FILL()
         INC(T2);DBNE(R21,'.clearFoot')
-        label('.continue');DBNE(R12,'.column');restore();RET()
+        label('.continue');DBNE(R12,'.column');restore()
+        LDI(0);JEQ('badge_faces')
 
     # Keep the two player underlays in the invisible right end of the
     # eight stationary HUD rows. BLIT wraps at the video ring seam.
@@ -218,14 +253,45 @@ def scope():
             INC(R14+1);DEEKV(R14);STW(R16);LDW(R10);DOKE(R14)
             LDWI(v('shotSave')+4*i);DOKEA(R15);ADDI(2);DOKEA(R16)
             label(skip)
-        POP();RET()
+        POP();LDI(0);JEQ('badge_faces')
         tryhop(66);label('bullet_restore');PUSH()
+        restore_shots()
+
+    def faces():
+        # Give the six by five face priority over projectiles. Saved
+        # underlays still contain the badge. Do not touch a clipped
+        # margin, an unopened capsule, or a hidden scratch column.
+        nohop();label('badge_faces')
+        LDWI(v('oldW')+1);PEEK();BEQ('.secondFace')
+        MOVQW(1,R12);BRA('.activeFace')
+        label('.secondFace');MOVQW(6,R12)
+        label('.face')
+        LDW(R12);ADDWI('oldW');PEEK();BEQ('.nextFace')
+        label('.activeFace')
+        LDW(R12);ADDWI('oldPose');PEEK();SUBI(124);BLT('.nextFace')
+        LSLW();LDXW(vAC,'badgeAddr');ADDWI(0x0203);STW(T3)
+        LDW(R12);LSLW();LDXW(vAC,'oldX');ADDI(19);ST(T2)
+        SUBW('camera');SUBI(16);BLT('.nextFace');SUBI(123);BGE('.nextFace')
+        LDW(R12);ADDWI('oldY');PEEK();ADDI(10);ST(T2+1)
+        LDWI(0x0506);BLIT()
+        label('.nextFace')
+        LD(R12);XORI(6);BEQ('.doneFaces')
+        MOVQW(6,R12);BRA('.face')
+        label('.doneFaces');RET()
+
+    def restore_shots():
         # Keep the last volley visible if the beam is about to scan it.
         p=v('shotAddr')
         LDW(p);ORW(p+2);ORW(p+4);ORW(p+6);BNE('.visible')
         POP();RET()
         label('.visible');LD('heroY');LSLW();SUBI(53);STW(R12)
         label('.waitshot');LD('videoY');SUBW(R12);ANDI(255);SUBI(39);BLT('.waitshot')
+        if TILES:
+            # The clipper compares an unsigned byte against a word.
+            # A full 256-column span covers every live slot in the
+            # same back-to-front order, including a wrapped projectile.
+            MOVQW(1,R8);MOVQW(255,R9);POP();LDI(0);JEQ('clip_shots')
+            return
         for i in reversed(range(4)):
             tryhop(49)
             skip='.clean'+str(i)
@@ -238,6 +304,7 @@ def scope():
     def clip():
         # Restore just the slugs crossing a pending patch. Positions
         # are physical, and comparisons must wrap at the page seam.
+        # Linker page hops may use vLR even on an empty slot walk.
         tryhop(64);label('clip_shots');PUSH()
         LD(R8);SUBI(1);STW(R17);INCV(R9)
         for i in reversed(range(4)):
@@ -683,7 +750,7 @@ def scope():
         LD(R8+1);LSLW();SUBI(28);STW(R11)
         LD(R10+1);LSLW();ADDI(14);STW(R12)
         label('.safe');LD('videoY');SUBW(R11);ANDI(255);SUBW(R12);BLT('.safe')
-        LDW(R10);BLIT();RET()
+        LDW(R10);BLIT();LDI(0);JEQ('badge_faces')
 
     def exposed():
         # Read video RAM before switching banks. For one exposed side,
@@ -709,7 +776,28 @@ def scope():
         label('.wholePatch');LDW(R10)
         label('.copyPatch');BLIT();LDI(0);JEQ('compose_tail')
 
-    tail='compose_tail' if STRIPS else 'compose'
+    def probe_blit():
+        # A table lookup is safe even on pre-extension vCPU7 ROMs.
+        # Never call an unknown SYS to discover whether it exists.
+        nohop();label('probe_blit')
+        for i,b in enumerate(b'GTR\x01'):
+            LDWI(0x09f0+i);LUP(0);XORI(b);BNE('.plainRom')
+        mask=125 if RUNS else 61 if SUSTAIN else 29 if TILES else 13 if TONES else 5 if WINDOW else 1
+        LDWI(0x09f4);LUP(0);ANDI(mask);RET()
+        label('.plainRom');LDI(0);RET()
+
+    def portable_patch():
+        nohop();label('compose')
+        LDWI('romPath');PEEK()
+        if WINDOW:ANDI(1)
+        BEQ('.portableFull')
+        MOVIW(0xf000,'sysFn');SYS(54);BEQ('.covered')
+        BRA('.copy')
+        label('.portableFull');MOVW(R8,T2);MOVW(R9,T3);LDW(R10)
+        label('.copy');BLIT()
+        label('.covered');LDI(0);JEQ('compose_tail')
+
+    tail='compose_tail' if STRIPS or PORTABLE else 'compose'
     def patch():
         nohop();label(tail);enter()
         # R8 scratch, R9 screen, R10 union size. R11,R12 old/new
@@ -717,7 +805,7 @@ def scope():
         if BATCH:
             LDW(R10);BEQ('.savedPair');MOVW(R8,T2);MOVW(R9,T3);LDW(R10);BLIT()
             label('.savedPair')
-        elif not STRIPS:
+        elif not (STRIPS or PORTABLE):
             MOVW(R8,T2);MOVW(R9,T3);LDW(R10);BLIT()
         MOVW(R11,T2);MOVW(R13,T3);LDW(R14);BLIT()
         MOVW(R13,T2);MOVW(R12,T3);LDW(R15);BLIT();restore();RET()
@@ -748,6 +836,9 @@ def scope():
     for i in (1,2,4,5,6,7,8,9):
         hot.append(('CODE','round%d'%i,pixels(i)))
     if STRIPS:hot.append(('CODE','compose',exposed))
+    if PORTABLE:
+        hot.extend([('IMPORT','romPath'),('EXPORT','probe_blit'),
+                    ('CODE','probe_blit',probe_blit),('CODE','compose',portable_patch)])
     if OPTIMIZED:
         hot.extend([('IMPORT','plumeIndex'),('IMPORT','plumeBounds'),
                     ('EXPORT','publish_plume'),('CODE','publish_plume',publish_plume)])
@@ -770,6 +861,7 @@ def scope():
         ('IMPORT','bolt'),('IMPORT','born'),('IMPORT','paint'),
         ('EXPORT','rebuild'),('CODE','rebuild',rebuild),
         ('EXPORT','stamp_badge'),('CODE','stamp_badge',stamp_badge),
+        ('EXPORT','badge_faces'),('CODE','badge_faces',faces),
         ('IMPORT','pics'),('IMPORT','oldPose'),('IMPORT','badgeAddr'),
         ('EXPORT','move_badge'),('CODE','move_badge',move_badge),
         ('EXPORT','vram_copy'),('CODE','vram_copy',vram_copy),

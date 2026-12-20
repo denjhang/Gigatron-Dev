@@ -1,0 +1,527 @@
+"""Build the local US Base 1 and Waterfall continuation for the 128K board."""
+import argparse
+from io import BytesIO
+import hashlib
+import json
+from pathlib import Path
+import runpy
+import shutil
+import tempfile
+from zipfile import ZipFile
+from PIL import Image
+
+HERE=Path(__file__).resolve().parent
+ROOT=HERE.parents[1]
+game=runpy.run_path(str(HERE/'opening.py'))
+gfx=game['graphics']
+block=gfx['block']
+array=game['array']
+songs={0x3e:'BASE',0x42:'EYE',0x2e:'FALLS',0x46:'CLEAR',0x4e:'OVER'}
+rgb={**gfx['RGB'],0x02:32,0x06:2,0x07:2,0x0a:4,0x1a:8,0x12:48,0x17:7,0x27:27,0x37:47,0x22:57,0x13:49,0x14:50,0x24:59,0x09:4}
+def unpack(data):
+    it=iter(data)
+    out=[]
+    for i in it:
+        if i&128:out.extend([next(it)]*(i&127))
+        else:out.append(i)
+    return out
+
+
+def terrain(parts,bank,extra=False,*,layouts=None,colors=rgb,encounters=False):
+    cols=block(bank(7),'game_palettes')
+    if layouts is None:
+        layouts=[(2,[9,10,4,36]),('2_4_boss',[17,18,19,4]),(3,[11,12,4,13])]
+        if extra:layouts=[(4,[44,45,4,46]),('4_boss',[25,26,28,30]),(5,[61,62,4,98])]
+    for level,groups in layouts:
+        boss=isinstance(level,str)
+        ppu=bytearray(0x4000)
+        for i in block(bank(7),'level_'+('2_boss' if level=='2_4_boss' else str(level))+'_graphic_data')[:-1]:
+            if i==16:
+                # Bank 4 code $10 reuses $0a with reversed bitplanes.
+                ppu[0x1600:0x1a20]=bytes(int(f'{x:08b}'[::-1],2) for x in ppu[0x1100:0x1520])
+            else:gfx['decode'](parts[f'graphic_data_{i:02x}'][2],ppu)
+        prefix='level_2_4_boss_' if boss else f'level_{level}_'
+        tiles=block(bank(3),prefix+'supertile_data')+block(bank(3),('level_2_4_' if boss else prefix)+'nametable_update_supertile_data')
+        attrs=block(bank(3),prefix+'palette_data')+block(bank(3),prefix+'nametable_update_palette_data')
+        palettes=[[0]+[colors[v] for v in cols[3*i:3*i+3]] for i in groups]
+        rooms=[]
+        sequence=[int(level=='4_boss')] if boss else range(9 if level==3 else 6)
+        if level in (5,6,7,8):
+            import re
+            count=block(bank(2),f'level_{level}_header')[18]+2
+            sequence=[int(x,16) for x in re.findall(rf'\.addr level_{level}_supertiles_screen_([0-9a-f]{{2}})',bank(2))][:count]
+            assert len(sequence)==count
+        if encounters:
+            assert level==5
+            sequence=[9,9,15]
+        for scene,n in enumerate(sequence):
+            if level==3 and n==7:
+                data=parts['alt_graphic_data_01'][2]
+                ppu[0x1460:0x1460+len(data)]=data
+            screen=unpack(block(bank(2),prefix+f'supertiles_screen_{n:02x}'))
+            if encounters:
+                if scene==2:
+                    alt=parts['alt_graphic_data_02'][2]
+                    ppu[0x16a0:0x16a0+len(alt)]=alt
+                    top=block(bank(0),'boss_ufo_supertile_update_ptr_tbl')
+                    for j,tile in enumerate(top):screen[11+8*(j//2)+j%2]=len(block(bank(3),'level_5_palette_data'))+tile
+                else:
+                    tank=unpack(block(bank(2),'level_5_supertiles_screen_0a'))
+                    for y in (24,32):screen[y+5-scene:y+8-scene]=tank[y:y+3]
+            assert len(screen)==(64 if boss or level==3 else 56)
+            rows=[]
+            for y in range(16 if level==3 else 14):
+                line=[]
+                for x in range(16):
+                    index=screen[(y//2)*8+x//2]
+                    offset=(y%2)*8+(x%2)*2
+                    palette=palettes[(attrs[index]>>(offset//2+(x%2)))&3]
+                    a=16*index+offset
+                    cell=[bytearray(16) for _ in range(16)]
+                    for j in (0,1,4,5):
+                        pic=gfx['pixels'](ppu,tiles[a+j],palette)
+                        for k in range(8):
+                            d=(j%2)*8
+                            cell[(j//4)*8+k][d:d+8]=bytes(pic[k*8:k*8+8])
+                    line.append((b''.join(gfx['half'](cell)),0<tiles[a]<7))
+                rows.append(line)
+            rooms.append(rows)
+        yield rooms
+
+
+def route(masks):
+    """Find takeoff and landing positions using the same discrete jump as the vCPU."""
+    def solid(x,y):
+        return masks[y//8]&(1<<(x//8))
+    from functools import lru_cache
+    @lru_cache(None)
+    def land(x,y,target):
+        for t in range(23):
+            old=y
+            x+=4*((target>x)-(target<x))
+            y+=min(7,t-10)
+            edge=(old+7)&~7
+            if y>=edge and edge>=old and solid(x,edge):return x,edge
+        return x,y
+    @lru_cache(None)
+    def solve(x,y):
+        if y<=96:return []
+        steps=[]
+        for d in [0,2,-2]:
+            a=x
+            while 6<=a<=122 and solid(a,y):
+                for target in range(a-80,a+81,4):
+                    if not 6<=target<=122:continue
+                    b,h=land(a,y,target)
+                    if h<y:steps.append((h,abs(x-a),abs(b-64),a,b))
+                if not d:break
+                a+=d
+        for h,_,_,a,b in sorted(set(steps)):
+            tail=solve(b,h)
+            if tail is not None:return [(y//8,a,b)]+tail
+        return None
+    plan=solve(32,1120)
+    assert plan
+    print('Waterfall jumps',len(plan))
+    return [v for step in plan for v in step]+[0,64,64]
+
+
+def data(project,out,preview=False,extended=False,bonus=False):
+    rom,parts=game['cartridge'](project)
+    z=ZipFile(project/'games/nes-contra-us-main.zip')
+    prefix,=[n[:-len('src/bank2.asm')] for n in z.namelist() if n.endswith('src/bank2.asm')]
+    def bank(i):return z.read(prefix+f'src/bank{i}.asm').decode('utf-8-sig')
+    base,eye,falls=terrain(parts,bank)
+    if extended:
+        second,gemini,_=terrain(parts,bank,True)
+    if bonus:
+        snow,=terrain(parts,bank,layouts=[(5,[61,62,4,98])],encounters=True)
+    climb=sum(reversed(falls),[])
+    rows=sum(base+eye,[])+climb
+    if extended:rows+=sum(second+gemini,[])
+    if bonus:rows+=sum(snow,[])
+    if preview:
+        pic=Image.new('RGB',(128,len(rows)*8))
+        pic.putdata([tuple(((v>>s)&3)*85 for s in [0,2,4]) for row in rows for y in range(8)
+                     for cell,_ in row for v in cell[8*y:8*y+8]])
+        pic.save(out/'campaign-terrain.png')
+    masks=[sum(int(flag)<<i for i,(_,flag) in enumerate(row)) for row in climb]
+    text=['typedef unsigned char U8;',f'#define EXTENDED {int(extended)}',f'#define BONUS {int(bonus)}']
+    def emit(name,values,kind='byte'):
+        text.append(f'static const {kind} {name}[]='+array(values)+';')
+    emit('font',gfx['intro'](parts,bank)[1])
+    emit('floors',masks,'unsigned')
+    emit('rowRing',[v for a in range(16,128) for v in (a,0)]*2)
+    emit('route',route(masks))
+    rooms=[]
+    wall_mask=[]
+    for ordinal in range(15 if extended else 6):
+        level,i,last=(2,ordinal,5) if ordinal<6 else (4,ordinal-6,8)
+        raw=block(bank(2),f'level_{level}_enemy_screen_{i:02x}')
+        targets=[]
+        for pos,code,attr in zip(raw[1::3],raw[2::3],raw[3::3]):
+            kind=code&63
+            if kind in (0x19,0x1a,0x20):continue
+            x=(pos&15)*8+(4 if code&64 else 0)
+            y=(pos>>4)*8+(4 if code&128 else 0)
+            hp={20:16 if attr&8 else 8,19:4,8:6,10:5,16:28,28:10}[kind]
+            if i!=last:y-=4
+            if extended:
+                radius=9 if i==last else 6
+                assert radius<=x<=127-radius and 5<=y<=106,(level,i,x,y)
+            targets.extend([x,y,kind,hp])
+        if i<last:
+            targets=sum(sorted([targets[j:j+4] for j in range(0,len(targets),4)],key=lambda v:-v[2]),[])
+            assert targets[2]==20
+        assert len(targets)<=28
+        rooms.extend(targets+[0]*(28-len(targets)))
+        if extended:continue
+        # Project the seven hit boxes onto each axis. The intersection
+        # preserves ascending target priority, including the eye gate.
+        for axis,width,radius in [(0,128,9 if i==5 else 6),(1,112,5)]:
+            wall_mask.extend(sum(1<<(n//4) for n in range(0,len(targets),4)
+                                 if abs(targets[n+axis]-p)<=radius) for p in range(width))
+    emit('rooms',rooms)
+    if not extended:emit('wallMask',wall_mask)
+    if extended:
+        emit('geminiFrames',block(bank(0),'boss_gemini_sprite_tbl'))
+        emit('backgrounds',[0,0,0,4,5,6,0,0,0,0,0,4,0,5,6])
+    events=[]
+    for i in range(8):
+        it=iter(block(bank(2),f'level_3_enemy_screen_{i:02x}'))
+        for pos in it:
+            if pos==255:break
+            kind=next(it)
+            for _ in range(1+(kind>>6)):
+                p=next(it)
+                events.append((i*128+pos//2,(p>>4)*8,kind&63,p&7))
+    emit('waveY',[a for a,*_ in events]+[65535],'unsigned')
+    emit('waveInfo',[n for _,*v in events for n in v])
+    # Art pages are reused after the eye fight. The row table is 32 bytes
+    # wide and contains the actual upper-window addresses for BLIT.
+    common=[0x08,0x09,0x1f,0x20,0x22,0x23,0x27,0x28,0x35,0x36,0x37,0x43,0x4a,0x64]
+    sets=[common+list(range(0x50,0x59))+list(range(0x5d,0x63)),
+          common+[2,3,4,5,6,0xc,0xd,0xe,0xf,0x10,0x11,0x12,0x16,0x17,0x48,0x49,0x4c,0x4d,0x79,0x7a,0x7b]+list(range(0x2f,0x35))]
+    banks=[]
+    layers=[sum(base+eye,[]),climb]
+    if extended:
+        layers.append(sum(second+gemini,[]))
+        sets[0]+=list(range(0x68,0x6d))
+    if bonus:
+        layers.append(sum(snow,[]))
+        # These IDs have no call sites in the corresponding renderer.
+        sets[0]=[i for i in sets[0] if i not in (9,0x43,0x61,0x62)]
+        sets[1].remove(0x64)
+        sets[1].extend([0x7c,0x7d,0x7e])
+    for stage,lines in enumerate(layers):
+        phase=stage&1
+        cells=list(dict.fromkeys(c for line in lines for c,_ in line))
+        atlas=(len(lines)*32+255)&~255
+        end=atlas+((len(cells)+31)//32)*2048
+        if stage==3:
+            assert end<=banks[1][2]
+            end=banks[1][2]
+        buf=bytearray(end)
+        offsets={}
+        for i,c in enumerate(cells):
+            a=atlas+(i//32)*2048+(i%32)*8
+            offsets[c]=a+32768
+            for y in range(8):buf[a+y*256:a+y*256+8]=c[y*8:y*8+8]
+        for j,line in enumerate(lines):
+            for k,(c,_) in enumerate(line):
+                a=32*j+2*k
+                buf[a:a+2]=offsets[c].to_bytes(2,'little')
+        poses=[0]*160
+        def store_pose(i,w,h,raw):
+            # DEEK and SYS_Runs both need the dx,dy word in one page.
+            starts=set()
+            k=0
+            while k<len(raw):
+                starts.add(k&255)
+                k+=3+raw[k+2]
+            while ((253-len(buf))&255) in starts:buf.append(0)
+            poses[i]=32768+len(buf)
+            buf.extend([w,h,*raw])
+        def add(i,im,mirror=False,badge=None):
+            w,h,raw=game['mask'](im,mirror,False,badge)
+            assert w<=16 and h<=24,(i,w,h)
+            store_pose(i,w,h,raw)
+        def picture(i,p2=''):
+            return Image.open(BytesIO(z.read(prefix+game['helpers']['SPRITES']+f'sprite_{i:02x}{p2}.png')))
+        for i in sets[phase]:
+            im=picture(i)
+            add(i,im,badge='SLFBRM'[i-47] if 47<=i<=52 else None)
+            if phase and i in (1,2,3,4,5,6,13,14,15,16,17,18):add(i+128,im,True)
+        for i in ([0x50,0x51,0x52] if not phase else [13,14,15]):add(150+i-(13 if phase else 80),picture(i,'_p2'))
+        if not phase:
+            ppu=bytearray(0x4000)
+            gfx['decode'](parts['graphic_data_11'][2],ppu)
+            for n in range(11):
+                if bonus and n not in (2,3,7,9,10):continue
+                raw=block(bank(3),'level_2_4_tile_animation')[5*n+1:5*n+5]
+                pic=[bytearray(16) for _ in range(16)]
+                for k,t in enumerate(raw):
+                    pix=gfx['pixels'](ppu,t,[0,7,63,42])
+                    for y in range(8):pic[y+8*(k//2)][8*(k%2):8*(k%2)+8]=bytes(pix[8*y:8*y+8])
+                raw=[]
+                for y,line in enumerate(gfx['half'](pic)):raw.extend([0,y,8,*line])
+                store_pose(n+128,8,8,raw+[0,0,0])
+        # Page-local vCPU7 leaves for frequent poses. Keep all span lists
+        # for actors straddling the wrap, and for the native renderer.
+        compile_pose=runpy.run_path(str(HERE/'artcode.py'))['compile_pose']
+        leaves=[0]*160
+        hot=([84,0x27,0x28,0x20,0x64,0x1f,0x5d,0x5e,0x5f,0x60,150,151] if not phase else
+             [8,9,22,0x20,0x79,0x1f,0x27,0x28,0x7a,0x7b,0x4d,0x48,150,151])
+        for i in ([] if extended else hot):
+            code,literals,_=compile_pose(buf[poses[i]-32766:])
+            if len(code)>256:continue
+            start=len(buf)
+            if (start&255)+len(code)>256:start=(start+255)&~255
+            if start+len(code)+len(literals)>127*256:continue
+            buf.extend(bytes(start-len(buf)))
+            leaves[i]=32768+start
+            code[2:4]=(leaves[i]+len(code)).to_bytes(2,'big')
+            buf.extend(code+literals)
+        if not extended:emit('fallsLeaves' if phase else 'baseLeaves',leaves,'unsigned')
+        print('art',phase,len(buf),'leaf count',sum(bool(p) for p in leaves))
+        assert len(buf)<=127*256
+        if stage>=2:
+            assert end==banks[phase][2] and buf[end:]==banks[phase][0][end:]
+        else:
+            emit('fallsPics' if phase else 'basePics',poses,'unsigned')
+            emit('fallsSize' if phase else 'baseSize',[int.from_bytes(buf[a-32768:a-32766],'little') if a else 0 for a in poses],'unsigned')
+        banks.append((bytes(buf),atlas,end))
+    tracks={**songs,0x32:'SNOW'} if bonus else songs
+    text.append(runpy.run_path(str(HERE/'music.py'))['compile_music'](rom,array,tracks,0x32 if bonus else None))
+    return '\n'.join(text),banks
+
+
+def indexed_art(src,start,end):
+    """Keep the live 8x8 BLIT layout. Only the on-disk atlas uses 4x4 cells."""
+    assert 0<start<end<=len(src) and not (start|end)&255
+    sprite_pages=(len(src)-end+255)//256
+    out=bytearray([start>>8,128+(end>>8),sprite_pages])
+    out.extend(src[:start])
+    out.extend(src[end:].ljust(sprite_pages*256,b'\0'))
+    shapes=set()
+    colors=set()
+    for y in range(start,end,1024):
+        for x in range(0,256,4):
+            cell=b''.join(src[y+x+i:y+x+i+4] for i in range(0,1024,256))
+            # First-use order makes recolored cells produce identical shape
+            # bytes regardless of the numerical order of their GT colors.
+            palette=bytes(dict.fromkeys(cell))
+            assert len(palette)<=4
+            shape=bytes(sum(palette.index(cell[i+j])<<(6-2*j) for j in range(4))
+                        for i in range(0,16,4))
+            colors.add(cell)
+            shapes.add(shape)
+            out.extend(palette.ljust(4,b'\0')+shape)
+    assert len(out)<=0x6000-0x800, 'work buffer overlaps the stage card'
+    print('4x4 colors',len(colors),'shapes',len(shapes),'variants',len(colors)-len(shapes))
+    return out
+
+def pack(src,dictionary=b'',mutable=()):
+    """Shortest parse using literals and nonoverlapping near and far copies.
+
+    The optional dictionary precedes the output. Matches must exclude every
+    mutable offset because those bytes can change while Jungle is running.
+    """
+    from collections import defaultdict,deque
+    src=bytes(dictionary)+bytes(src)
+    start=len(dictionary)
+    n=len(src)
+    seen=defaultdict(lambda:deque(maxlen=96))
+    cost=[0]+[n*2]*n
+    prev=[None]*(n+1)
+    for pos in range(start-2):
+        if pos not in mutable:seen[src[pos:pos+3]].append(pos)
+    cost[start]=0
+    for i in range(start,n):
+        best=cost[i]+1
+        for j in range(i+1,min(n,i+63)+1):
+            if best+j-i<cost[j]:
+                cost[j]=best+j-i
+                prev[j]=i,0
+        key=src[i:i+3]
+        longest=2
+        for pos in reversed(seen[key]):
+            d=i-pos
+            limit=min(n-i,d,67)
+            if pos<start:
+                limit=min(limit,start-pos)
+                if mutable:
+                    for hole in mutable:
+                        if pos<=hole<pos+limit:limit=hole-pos
+            if limit<=longest or src[pos+longest]!=src[i+longest]:continue
+            k=3
+            while k<limit and src[pos+k]==src[i+k]:k+=1
+            for length in range(longest+1,k+1):
+                size=2 if d<=2048 and length<=18 else 3
+                if length==3 and size==3:continue
+                j=i+length
+                if cost[i]+size<cost[j]:
+                    cost[j]=cost[i]+size
+                    prev[j]=i,d
+            longest=max(k,longest)
+            if longest==67:break
+        seen[key].append(i)
+    out=[]
+    while n>start:
+        i,d=prev[n]
+        size=n-i
+        if not d:chunk=bytes([size])+src[i:n]
+        elif d<=2048 and size<=18:chunk=bytes([128+((size-3)<<3)+((d-1)>>8),(d-1)&255])
+        else:chunk=bytes([64+size-4,d&255,d>>8])
+        out.append(chunk)
+        n=i
+    return b''.join(reversed(out))+bytes(1)
+def ram(gt):
+    mem=bytearray(65536)
+    i=0
+    while not i or gt[i]:
+        a=int.from_bytes(gt[i:i+2],'big')
+        n=gt[i+2] or 256
+        mem[a:a+n]=gt[i+3:i+n+3]
+        i+=n+3
+    assert gt[i:]==bytes([0,2,0])
+    return mem
+
+
+def segment(a,s):
+    data=bytearray()
+    while s:
+        n=min(len(s),256-(a&255))
+        data.extend([a>>8,a&255,n&255])
+        data.extend(s[:n])
+        s=s[n:]
+        a+=n
+    return data
+
+
+def build(project,out,preview,extended=False,recycle=False):
+    assert not recycle or extended
+    name='contra-plus' if recycle else 'contra-base2' if extended else 'contra-campaign'
+    prefix=project/'build'/('contra-prefix4.gt1' if extended else 'contra-prefix.gt1')
+    first=ram(prefix.read_bytes())
+    layout=json.loads(prefix.with_suffix('.gt1.map.json').read_text())
+    seed_pages=[(0xd000,8),(0xe800,1),(0xf300,7)]
+    dictionary=bytearray()
+    holes=set()
+    if extended:
+        for addr,count in seed_pages:
+            for f in layout['fragments']:
+                if f['kind']=='BSS':
+                    holes.update(len(dictionary)+p-addr for p in range(max(addr,f['start']),min(addr+count*256,f['end'])))
+            dictionary.extend(first[addr:addr+256*count])
+        assert len(dictionary)==4096
+    out.mkdir(parents=True,exist_ok=True)
+    header,art=data(project,out,preview,extended,recycle)
+    sprite_pages=[(len(src)-end+255)//256 for src,_,end in art[:2]]
+    cc=project/'toolchain/glcc-20251127-2.6.37/lib/gigatron-lcc/glcc'
+    compile_gt1=runpy.run_path(str(ROOT/'scripts/build.py'))['compile_gt1']
+    with tempfile.TemporaryDirectory(dir=out) as tmp:
+        work=Path(tmp)
+        (work/'campaign.h').write_text(header,'ascii')
+        for f in ['campaign.c','rect.s']:shutil.copyfile(HERE/f,work/f)
+        (work/'campaign.s').write_text(f'EXTENDED={extended}\nSEED_PAGES={seed_pages!r}\nRECYCLE={recycle}\nSPRITE_PAGES={sprite_pages}\n'+(HERE/'campaign.s').read_text('utf8'),'utf8')
+        (work/'score.s').write_text('CAMPAIGN=True\nSUSTAIN=True\nTONES=True\n'+(HERE/'score.s').read_text('utf8'),'utf8')
+        overlay=(ROOT/'games/block-shooter/game.ovl').read_text('utf8')
+        overlay=overlay.replace('(0x7800, 0x0800, None,   None,   7)','(0x7600,0x0800,None,None,7),(95,0x7e00,None,None,0),(417,0x7e5f,None,None,7)')
+        if recycle:overlay=overlay.replace('(0x7600,0x0800,None,None,7)','(0x7500,0x0800,None,None,7),(144,0x7d00,None,None,0),(112,0x7d90,None,None,7)')
+        (work/'game.ovl').write_text(overlay,'utf8')
+        compile_gt1.__globals__['BUILD']=work
+        compile_gt1(cc,work,'late','game.ovl',['campaign.c','score.s','campaign.s','rect.s'])
+        image=ram((work/'late.gt1').read_bytes())
+        info=json.loads((work/'late.gt1.map.json').read_text())
+    end=max(f['end'] for f in info['fragments'])
+    symbols={f['name']:f['start'] for f in info['fragments']}
+    if extended:
+        seed=[(f['start'],f['end']) for f in info['fragments'] if f['name']=='seed']
+        assert len(seed)==1 and seed[0][0]==0x59a and seed[0][1]<=0x600,seed
+    for symbol,length in [('fxTracks',28),('volume',16),('pulseGain',16)]:
+        assert (symbols[symbol]&255)+length<=256,symbol+' crosses a mixer page'
+    assert not (symbols['tonekeys']|symbols['fxkeys'])&1
+    assert end<=0xe000,hex(end)
+    pages=(end-0x8000+255)//256
+    assert pages<=110,(pages,end)
+    escaped=[f for f in info['fragments'] if 0x800<=f['start']<0x8000 and f['name'] not in ('first_stage','recycle')]
+    assert not escaped,escaped
+    program=image[0x200:0x700]+image[0x8000:0x8000+pages*256]
+    assert len(program)+len(dictionary)<=0x7400,(len(program),len(dictionary))
+    (out/'campaign-program.bin').write_bytes(program)
+    (out/'late-map.json').write_text(json.dumps(info))
+    bank=bytearray(256)
+    bank[:2]=b'G3'
+    bank[6]=pages
+    bank.extend(image[0x8100:0x8200]+image[0x500:0x600])
+    bank.extend(pack(program,dictionary,holes))
+    print('overlay',len(program),'packed',len(bank)-768)
+    pieces={}
+    if recycle:
+        bank[64:256]=image[0x7d00:0x7dc0]
+        bank[8:10]=(0x8000+len(bank)).to_bytes(2,'little')
+        poses=bytearray()
+        pos=768
+        for (src,_,end),count in zip(art,sprite_pages):
+            raw=src[end:].ljust(count*256,b'\0')
+            pieces[raw]=pos
+            pos+=len(raw)+(len(raw)+62)//63+1
+            poses.extend(raw)
+        assert 0x4200+len(poses)<=0x7c00
+        bank.extend(pack(poses,first[0x800:0x4200]))
+        assert pos<=len(bank)
+        print('recycled sprite bytes',len(poses),'packed',len(bank)-(int.from_bytes(bank[8:10],'little')-32768))
+        layout['recycled']=[768,pos]
+    for i,(src,start,end) in enumerate(art):
+        if extended:
+            raw=indexed_art(src,start,end)
+            n=start+3
+            m=n+256*raw[2]
+            for j,chunk in enumerate([bytes(raw[:n]),bytes(raw[n:m]),bytes(raw[m:])]):
+                ptr=16+6*i+2*j
+                if chunk not in pieces:
+                    pieces[chunk]=len(bank)
+                    packed=pack(chunk)
+                    print('stage',2+i,'part',j,'packed',len(packed))
+                    bank.extend(packed)
+                bank[ptr:ptr+2]=((32768+pieces[chunk])&65535).to_bytes(2,'little')
+            continue
+        assert len(bank)<32768,len(bank)
+        bank[2+2*i:4+2*i]=(32768+len(bank)).to_bytes(2,'little')
+        indexed=pack(indexed_art(src,start,end))
+        plain=pack(src)
+        print('art',i,'plain LZ',len(plain),'indexed LZ',len(indexed))
+        assert len(indexed)<len(plain)
+        bank.extend(indexed)
+    print('bank 3 total',len(bank),'free',32768-len(bank))
+    assert len(bank)<=32768
+    bank.extend(bytes(32768-len(bank)))
+    assets=pack(first[0x800:0x8000])
+    code=pack(first[0x8000:])
+    assert len(assets)<0x7000 and len(code)<28416
+    print('jungle packed',len(assets),len(code))
+    dark=segment(0x7f00,bytes(256))+segment(0x100,bytes([127,0])*120)
+    decoder=segment(0x500,image[0x500:0x600])+segment(0x7e00,image[0x7e00:0x7f00])
+    gt=dark+decoder+segment(0x7800,first[0x200:0x700])+segment(0x0800,assets)+segment(0x8000,code)
+    gt+=bytes([0,126,0])+b'GTB3'+bank
+    layout.update(sha256=hashlib.sha256(gt).hexdigest(),overlay=info['fragments'],
+                  overlayMatch=dict(address=0x8100,data=list(image[0x8100:0x8110])))
+    (out/(name+'.gt1.map.json')).write_text(json.dumps(layout,indent=2))
+    (out/(name+'.gt1')).write_bytes(gt)
+    if extended:
+        for suffix in ['.gt1.map.json','.gt1']:
+            shutil.copyfile(out/(name+suffix),out.parent/(name+suffix))
+    (out/'campaign-program.bin').write_bytes(program)
+    for i,(buf,_,_) in enumerate(art):(out/f'campaign-art{i}.bin').write_bytes(buf)
+    print('campaign',len(gt),layout['sha256'])
+
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser()
+    p.add_argument('--project',type=Path,default=ROOT)
+    p.add_argument('--preview',action='store_true')
+    p.add_argument('--base2',action='store_true')
+    p.add_argument('--plus',action='store_true')
+    args=p.parse_args()
+    build(args.project.resolve(),ROOT/('build/plus' if args.plus else 'build/base2' if args.base2 else 'build'),args.preview,args.base2 or args.plus,args.plus)

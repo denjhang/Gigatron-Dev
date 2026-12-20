@@ -74,12 +74,21 @@ def scope():
         return [('CODE',name,body),('DATA',data,literals,len(pixels),1)]
 
     def masked():
-        nohop();label('masked');enter()
+        nohop();label('masked')
+        if RUNS:
+            # romPath is in the program bank. Save it before mapping art.
+            LDWI('romPath');PEEK();ST(R22)
+        enter()
         if BANKED:
             # An ordinary run starts with X < 32. All banked leaf
             # routines start with MOVIW ($b1). The stack stays unmapped.
             PEEKV(R9);XORI(0xb1);BNE('.raw');CALL(R9);BRA('.done')
             label('.raw')
+        if RUNS:
+            LD(R22);ANDI(64);BEQ('.portable')
+            MOVIW(0xfa00,'sysFn');SYS(36)
+            MOVIW('SYS_ExpanderControl_v4_40','sysFn');BRA('.done')
+            label('.portable')
         MOVW(R9,T3)
         label('.run')
         DEEKV(T3);ADDW(R8);STW(T2);ADDSV(2,T3)
@@ -97,9 +106,17 @@ def scope():
         nohop();label('paint_smoke');PUSH();MOVW(R8,R10);MOVIW('cloudOffset',R11)
         label('.next');LD(R9);ANDI(3);BEQ('.skip');STW(R12)
         LSLW();ADDW(R11);DEEK();ADDW(R10);STW(R8)
-        LD(R12);XORI(1);BNE('.large');CALLI('mask%d'%BURSTS[0]);BRA('.skip')
+        LD(R12);XORI(1);BNE('.large')
+        if BURSTS[0] in HOT:
+            CALLI('mask%d'%BURSTS[0])
+        else:
+            MOVW(R9,R19);MOVIW(BURSTS[0],R9);CALLI('paint');MOVW(R19,R9)
+        BRA('.skip')
         label('.large');XORI(3);BNE('.last');CALLI('mask%d'%BURSTS[1]);BRA('.skip')
-        label('.last');CALLI('mask%d'%BURSTS[2])
+        label('.last')
+        if BURSTS[2] in HOT:CALLI('mask%d'%BURSTS[2])
+        else:
+            MOVW(R9,R19);MOVIW(BURSTS[2],R9);CALLI('paint');MOVW(R19,R9)
         label('.skip');ADDSV(8,R11);LD(R9);LSLW(6);STW(R12);LD(R12+1);ST(R9);BNE('.next')
         POP();RET()
 
@@ -107,6 +124,7 @@ def scope():
              ('EXPORT','paint'),('CODE','paint',paint)]
     for address,runs in HOT.items():
         exports.extend(compile_mask(address,runs))
+    if RUNS:exports.append(('IMPORT','romPath'))
     for name,fn in [('load_art',load),('show_art',show),('masked',masked),('write_tile',tile)]:
         exports.extend([('EXPORT',name),('CODE',name,fn),('PLACE',name,0x0200,0x6ff)])
     module(name='mask.s',code=exports)

@@ -53,3 +53,18 @@
 #gt-files details details { margin-left: 12px; }
 #gt-files details details button { padding-left: 22px; }
 #gt-files details > button span { font-family: system-ui, sans-serif; }
+#gt-files > details > button { padding-left: 12px; }
+#gt-files > details > button span { overflow-wrap: anywhere; white-space: normal; }
+#gt-files > details + details { margin-top: 5px; }
+#gt-files > details > summary small { line-height: 21px; }
+#rom-bar {
+    display: flex; align-items: center; gap: 12px; padding: 9px 12px;
+    margin: 7px 0 9px; background: #192536; border: 1px solid #36475e;
+    border-radius: 8px; font: 600 14px/1.4 system-ui, sans-serif; color: #dbe7fb;
+    --accent: #9ecbff;
+}
+#rom-bar[data-kind="lab"] { --accent: #76e5c8; }
+#rom-bar[data-kind="unknown"] { --accent: #ffd194; }
+#rom-kind { color: #121621; background: var(--accent); padding: 3px 8px; border-radius: 4px; font-size: 12px; }
+#rom-file { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: bold 17px/1.4 monospace; }
+#rom-version { color: var(--accent); font-variant-numeric: tabular-nums; }

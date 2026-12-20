@@ -1,5 +1,7 @@
 # BLIT experiments on the Preview 6 Jungle build
 
+The [compatibility and scrolling follow-up](contra-rom-compatibility.md) covers the portable GT1, the extended BLIT paths, vertical mapping tests and the upstream review.
+
 ## Result
 
 Two experimental 128k7s8 ROMs ran the same [Preview 6](https://github.com/denjhang/Gigatron-Dev/releases/tag/contra-2026.12.20-preview.6) Mode 2 executable at 6.25 MHz. Both changed the native implementation of vCPU7 BLIT. The GT1, audio, input script and JavaScript CPU implementation stayed fixed. No experimental ROM is part of the release.

@@ -42,6 +42,58 @@ export function traceTransfers(cpu,names,audit,artCode){
         }else if(bank===0)lastVisit={key,end:time};
     }
     const widthCounts=new Map();
+    // The pinned upstream application set extends two pages further.
+    // A stock image jumps to page $23 and has no extension states.
+    const labPage=cpu.rom[0x1748]&255;
+    const labStart=labPage<<8;
+    const labEnd=labStart+(labPage===0xea||labPage===0xec?0x300:0);
+    let strip=null,stripPixels=0;
+    function checkStrip(pc){
+        if(pc===0xf600){
+            assert.equal(strip,null);
+            assert.equal(cpu.bank,0x18000);
+            const from=word(160)-0xc200,base=word(164),rows=16*r[168],width=r[24];
+            const world=((base&255)-16)&255;
+            assert(from>=0&&from<728&&from%7===0&&rows===112);
+            assert.equal(((from/7)*16)&255,world&240);
+            assert((width===1||width===2)&&(world&7)+width<=8);
+            const expected=[];
+            for(let y=0;y<rows;y++){
+                const id=r[0x14200+from+(y>>4)];
+                const q=0x14500+8*id+((world&8)>>2)+((y&8)>>1);
+                const p=32768+word(q)+256*(y&7)+(world&7);
+                for(let x=0;x<width;x++)
+                    expected.push([(base&0xff00)+y*256+((base+x)&255),r[p+x]]);
+            }
+            strip=expected;
+        }else if(strip&&pc===0x307){
+            // vIRQ may run between tile states while the strip is incomplete.
+            if(names[word(22)]==='music_irq')return;
+            assert.equal(r[168],0);
+            for(const [p,v] of strip)if(r[p]!==v)
+                assert.fail(JSON.stringify({p,actual:r[p],expected:v,vpc:word(22),owner:names[word(22)],remaining:r[168],ac:word(24),regs:[...r.slice(160,170)]}));
+            stripPixels+=strip.length;
+            strip=null;
+        }
+    }
+    let spans;
+    function checkRuns(pc){
+        if(pc===0xfa00){
+            assert.equal(cpu.bank,0x18000);
+            assert(!spans);
+            const dst=word(160);
+            spans=[];
+            for(let p=32768+word(162);r[p+2];p+=3+r[p+2]){
+                assert((p&255)!==255&&spans.length<1024);
+                const start=dst+word(p);
+                for(let i=0;i<r[p+2];i++)spans.push([start+i,r[p+3+i]]);
+            }
+        }else if(names[word(22)]!=='music_irq'){
+            for(const [addr,color] of spans)assert.equal(r[addr],color,'native span '+addr);
+            audit?.nativeRuns(spans.length);
+            spans=null;
+        }
+    }
     let activeBlit;
     function transfer(code){
         const pc=word(22),n=word(24);
@@ -118,6 +170,8 @@ export function traceTransfers(cpu,names,audit,artCode){
         // A JMP at $1749 executes $174a in its delay slot. Count FILL
         // only on sequential entry, never as a side effect of BLIT.
         const pc=this.pc;
+        if(pc===0xf600||strip&&pc===0x307)checkStrip(pc);
+        if(pc===0xfa00||spans&&pc===0x307)checkRuns(pc);
         // vPC can briefly equal a function address during a page change.
         // Observe the ROM's actual opcode fetch (Core/dev.asm.py:2036).
         if(audit&&pc===0x307&&(word(22)<32768||this.bank===0))audit.observe(word(22));
@@ -130,9 +184,10 @@ export function traceTransfers(cpu,names,audit,artCode){
             samples.set(name,(samples.get(name)??0)+1);
         }
         if((pc>>>8)===0x17&&this.nextpc===pc+1&&op[pc&255])transfer(pc&255);
-        // Include the two experimental pages, excluding the scheduler
+        // Include the experimental pages, excluding the scheduler
         // prefix on each. Count fallback dispatch in the calling width.
-        if((pc>=0x230a&&pc<=0x23f3)||(pc>=0xea0a&&pc<0xeaff)||(pc>=0xeb0a&&pc<0xec00)){
+        const labBody=pc>=labStart&&pc<labEnd&&(pc&255)>=10&&(pc&255)<255;
+        if((pc>=0x230a&&pc<=0x23f3)||labBody){
             clocks[2]++;
             activeBlit.clocks++;
         }
@@ -177,7 +232,21 @@ export function traceTransfers(cpu,names,audit,artCode){
             }
         }
     }
-    return (camera,clouds,finish)=>{
+    // The gate flag can change midway through an actor update. Keep
+    // watching the real CPU until that draw returns, without injecting
+    // ticks or extending the timed interval used by the game profiler.
+    function endScan(camera,clouds,finish,drawCounter){
+        if(finish&&drawCounter!==undefined&&(patch||audit?.pending())){
+            const before=r[drawCounter],probe=cpu.tick;
+            let remaining=104200*32;
+            console.log('Finishing pending draw after timing boundary',names[word(22)]);
+            cpu.tick=function(){
+                assert(--remaining>0,'unfinished gate draw');
+                probe.call(this);
+                if(r[drawCounter]!==before)endScan(camera,clouds,true);
+            };
+            return;
+        }
         audit?.endScan(camera,clouds,finish);
         record('all');
         if(clouds)record('blast');
@@ -186,6 +255,11 @@ export function traceTransfers(cpu,names,audit,artCode){
         if(finish){
             cpu.tick=tick;
             assert.equal(patch,null);
+            assert.equal(strip,null);
+            if(stripPixels){
+                assert.equal(stripPixels,1536*112);
+                console.log('Verified native strip pixels',stripPixels);
+            }
             assert(sections.get('all').area>0);
             const all=sections.get('all'),widths=[...widthCounts.values()];
             assert.equal(widths.reduce((s,x)=>s+x.clocks,0),all.bodyClocks.blit);
@@ -193,5 +267,6 @@ export function traceTransfers(cpu,names,audit,artCode){
             console.log('BLIT widths',JSON.stringify(Object.fromEntries(widthCounts)));
             for(const [name,s] of sections)console.log('transfers',name,JSON.stringify(s));
         }
-    };
+    }
+    return endScan;
 }

@@ -1,0 +1,310 @@
+// Real vCPU handoff through the campaign and optional bonus. No RAM writes.
+import assert from 'node:assert/strict';
+import {readFileSync,writeFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {Gigatron} from '../emulator/runjs/resources/gigatron.js';
+import {loadGt1,findSysExec} from '../emulator/runjs/resources/gt1.js';
+import {ROM_128K7S8} from '../emulator/runjs/resources/profile.js';
+import {loadExperiment} from '../rom/experiments/blit-test.mjs';
+
+const file=name=>readFileSync('build/'+name);
+const cpu=new Gigatron({ramAddressWidth:17}),r=cpu.ram;
+const plus=process.argv.includes('--plus');
+const extended=plus||process.argv.includes('--base2');
+const filename=plus?'contra-plus.gt1':extended?'contra-base2.gt1':'contra-campaign.gt1';
+const folder=plus?'plus/':extended?'base2/':'';
+const gt=file(filename),layout=JSON.parse(file(filename+'.map.json'));
+const name=process.argv[2]||'unpack';
+const rom=name==='stock'?file('emulator/resources/gigatron.rom'):loadExperiment(name);
+const sha=b=>createHash('sha256').update(b).digest('hex');
+if(name==='stock')assert.equal(sha(rom),ROM_128K7S8);
+assert.equal(sha(gt),layout.sha256);
+for(let i=0;i<65536;i++)cpu.rom[i]=rom.readUInt16BE(2*i);
+r.fill(0);
+let boots=0;
+const exec=findSysExec(cpu);
+for(let i=0;i<cpu.hz&&boots<2;i++){cpu.tick();if(cpu.pc===0xaf||cpu.nextpc===exec)boots++;}
+assert.equal(boots,2);
+loadGt1(cpu,new DataView(gt.buffer,gt.byteOffset,gt.length));
+const w=p=>r[p]+(r[p+1]<<8);
+const symbols=fs=>Object.fromEntries(fs.map(f=>[f.name,f.start]));
+const first=symbols(layout.fragments),late=symbols(layout.overlay);
+const prefix=readFileSync('../../../build/contra-prefix'+(extended?'4':'')+'.gt1');
+const expected=new Uint8Array(65536);
+for(let i=0;!i||prefix[i];){
+    const n=prefix[i+2]||256;
+    expected.set(prefix.subarray(i+3,i+3+n),prefix.readUInt16BE(i));
+    i+=3+n;
+}
+const program=file(folder+'campaign-program.bin');
+const moreRooms=new Set();
+let gemini=false,duo=false,clearScans=0;
+const snowRooms=new Set();
+const label=level=>['','','Base','Waterfall','Base2','Snow'][level];
+let starts=0,stage=0,prev='',camera=1040,min=1040,air=0,frames=0,stops=0;
+const rooms=new Set(),stages=new Set();
+const quick=process.argv.includes('--boot');
+const mate=process.argv.includes('--mate');
+const inputs=[[1,4],[1,4],[1,128],[2,4],[2,4],[2,128],[2,64],[1,4],[1,16]];
+let step=0,wait=0,escort=false;
+const captures=new Set(),cards=new Set();
+const rates=new Map(),costs=new Map();
+const hot=process.argv.includes('--hot');
+const labels=[null,...[layout.fragments,layout.overlay].map(fs=>{
+    const a=Array(65536).fill('?');
+    for(const f of fs)if(f.kind==='CODE')a.fill(f.name,f.start,f.end);
+    return a;
+})];
+let active,slide=0;
+let pending=false,checked=0,edgeCount=0,snowChecks=0;
+const audit=process.argv.includes('--pixels');
+const changes=new Map();
+function sample(key,left){
+    if(!changes.has(key))changes.set(key,{last:null,frames:0,distinct:0});
+    const meter=changes.get(key),pixels=Buffer.alloc(128*112);
+    for(let y=0;y<112;y++){
+        const row=r[272+2*y]*256;
+        for(let x=0;x<128;x++)pixels[y*128+x]=r[row+((left+x)&255)];
+    }
+    if(!meter.last||!pixels.equals(meter.last))meter.distinct++;
+    meter.frames++;meter.last=pixels;
+}
+// Recompose Waterfall and bonus images from the map and raw transparent
+// runs. This catches stale underlays, destruction errors and ring errors.
+function checkPlayfield(snow=false){
+    const cam=w(late.cam),phase=r[late.phase],origin=name==='stock'?16:0;
+    const visible=new Uint8Array(128*112);
+    for(let y=0;y<112;y++)for(let x=0;x<128;x+=8){
+        const tile=65536+32*((snow?14*r[late.room]:0)+((cam+y)>>3))+(x>>2);
+        const src=32768+w(tile)+256*((cam+y)&7);
+        visible.set(r.subarray(src,src+8),y*128+x);
+    }
+    if(snow&&!r[late.armor]){
+        const room=r[late.room], t=r[late.retreat];
+        const left=[80,64,48][room], top=room===2?16:48;
+        const width=16*Math.min(room===2?2:3,Math.floor((32-t)/8));
+        for(let y=top;y<top+32;y++)visible.fill(0,128*y+left,128*y+left+width);
+    }
+    const count=r[late.sprite_state];
+    assert(count<=32);
+    for(let k=0;k<count;k+=2){
+        const id=w(late.priorID+k),pos=w(late.saved+k);
+        if(snow&&([0x1f,0x20,0x22,0x23,0x79].includes(id)))
+            assert((w(late.priorXY+k)>>8)<=80,'round below ice');
+        let p=32768+w(w(late.pics)+2*id);
+        const x=(pos&255)-(name==='stock'?16:128),y=((pos>>8)-16+112-phase)%112;
+        if((pos>>8)+r[p+1]>128)edgeCount++;
+        p+=2;
+        while(r[p+2]){
+            const n=r[p+2];
+            visible.set(r.subarray(p+3,p+3+n),128*(y+r[p+1])+x+r[p]);
+            p+=3+n;
+        }
+    }
+    for(let y=0;y<112;y++){
+        const src=r[272+2*y]*256+origin;
+        for(let x=0;x<128;x++)if(visible[y*128+x]!==r[src+x])
+            assert.fail(label(r[late.stage])+' pixel '+[checked,x,y,cam,phase,count,visible[y*128+x],r[src+x]]);
+    }
+    if(snow)snowChecks++;
+    else checked++;
+}
+function count(key,tick){
+    if(!rates.has(key))rates.set(key,{scans:0,draws:0,tick});
+    const c=rates.get(key);
+    if(c.scans){c.draws+=(tick-c.tick)&255;}
+    c.tick=tick;c.scans++;
+}
+function capture(id){
+    if(!process.argv.includes('--capture')||captures.has(id))return;
+    const data=Buffer.alloc(160*120);
+    for(let y=0;y<120;y++)for(let x=0;x<160;x++){
+        if(starts===2&&r[11]===251&&y>=8&&(x<16||x>=144))continue;
+        data[y*160+x]=r[r[256+2*y]*256+((x+(y>=8?r[273]:0))&255)];
+    }
+    writeFileSync('build/'+folder+'campaign-'+name+'-'+id+'.bin',data);
+    captures.add(id);
+}
+const match=(offset,bytes)=>assert.equal(sha(r.subarray(offset,offset+bytes.length)),sha(bytes),'memory at '+offset);
+for(let f=0;f<36000;f++){
+    if(mate&&starts===1){
+        if(wait)wait--;
+        else if(step<inputs.length&&r[first.state]===inputs[step][0]&&!r[first.busy]){step++;wait=13;}
+        cpu.inReg=wait>9?255^inputs[step-1][1]:255;
+    }
+    for(let i=0;i<104200;i++){
+        cpu.tick();
+        if(cpu.pc!==0x307)continue;
+        if(active)active[w(22)]++;
+        if(audit&&starts===2&&r[late.ready]&&!r[late.done]){
+            if(w(22)===late.publish)pending=true;
+            if(pending&&w(22)===(late.audio??late.music)){
+                pending=false;
+                if(r[late.stage]===3)checkPlayfield();
+                if(r[late.stage]===5)checkPlayfield(true);
+                sample(label(r[late.stage]),name==='stock'?16:0);
+            }
+        }
+        if(w(22)!==0x200)continue;
+        if(starts===0){
+            assert.notDeepEqual([...r.slice(layout.overlayMatch.address,layout.overlayMatch.address+16)],layout.overlayMatch.data);
+            match(512,expected.slice(512,1792));
+            match(32768,expected.slice(32768));
+            match(65536,expected.slice(2048,32768));
+            console.log(name,'Jungle unpacked at scan',f);
+            if(quick)process.exit(0);
+        }else{
+            assert.equal(starts,1);
+            assert.deepEqual([...r.slice(layout.overlayMatch.address,layout.overlayMatch.address+16)],layout.overlayMatch.data);
+            match(512,program.slice(0,1280));match(32768,program.slice(1280));
+            console.log(name,'continuation unpacked at scan',f);
+        }
+        starts++;
+    }
+    active=null;
+    if(!starts)continue;
+    if(starts===1){
+        if(!stages.size&&r[257]){
+            if(r[257]===112&&!slide)slide=f;
+            if(slide)count('Title slide',r[257]);
+        }
+        if(r[first.state]===1&&!r[first.busy]&&!captures.has('title')){
+            const dot=(x,y)=>r[256*r[256+y*2]+16+x];
+            assert.deepEqual([dot(51,66),dot(52,65),dot(53,66),dot(54,67),dot(55,66)],[63,63,63,63,63]);
+            assert.deepEqual([dot(81,69),dot(82,69),dot(93,68),dot(96,68),dot(90,76)],[0,63,0,0,7]);
+            capture('title');captures.add('title');
+        }
+        if(r[first.state]===4&&!r[first.busy]&&!w(first.finish)){
+            if(audit&&rates.get('Jungle')?.tick!==r[first.ticks])sample('Jungle',16+w(first.camera));
+            count('Jungle',r[first.ticks]);
+            if(hot){
+                if(!costs.has(1))costs.set(1,new Uint32Array(65536));
+                active=costs.get(1);
+            }
+        }
+        if(r[first.state]===4&&r[first.demo])stages.add(1);
+        if(r[first.state]===7){assert.equal(r[first.kills],20);stops++;}
+        if(f%1800===0)console.log(f,'state',r[first.state],'camera',w(first.camera));
+        continue;
+    }
+    if(!r[late.ready]||!label(r[late.stage])){
+        if(r[356]===96&&r[396]===116&&r[256]===125){
+            const id=r[late.stage];cards.add(id);capture('card'+id);
+        }
+        continue;
+    }
+    if(stage!==r[late.stage]){
+        stage=r[late.stage];
+        match(65536,file(folder+'campaign-art'+(stage-2)+'.bin'));
+        assert.equal(r[late.rowsPath],name==='stock'?0:2);
+        assert.equal(r[late.demo],1);
+        assert.equal(r[late.partner],Number(mate));
+        assert(cards.has(stage));
+        stages.add(stage);
+    }
+    const room=r[late.room],cam=w(late.cam);
+    if(!r[late.done]){
+        count(label(stage),r[late.ticks]);
+        if(stage===3)count(cam?'Climb':'Summit',r[late.ticks]);
+        if(hot){
+            if(!costs.has(stage))costs.set(stage,new Uint32Array(65536));
+            active=costs.get(stage);
+        }
+    }
+    if(r[late.companion])escort=true;
+    if(r[late.ticks]>15&&!r[late.panning]){
+        if(stage===5){
+            if(r[late.armor]&&r[late.wait]<9&&r[late.sprite_state])capture('snow'+room);
+            if(r[late.retreat]===13)capture('blast'+room);
+        }else capture(stage===2?'base'+room:stage===4?'second'+room:'falls'+(cam>>7));
+        if(stage===3&&!cam&&r[late.dragon]<26)capture('boss');
+        if(stage===2&&room===5&&r[late.eye])capture('eye');
+    }
+    const key=[stage,room,r[late.lives],r[late.done]].join('/');
+    if(key!==prev||f%1200===0){
+        console.log(f,key,'cam',cam,'dragon',r[late.dragon],'player',w(late.px),w(late.py),'points',w(late.points));
+        prev=key;
+    }
+    if(stage===2)rooms.add(room);
+    if(stage===4){
+        moreRooms.add(room);
+        if(room===8&&r[late.eye]){
+            gemini=true;
+            let twins=0;
+            for(let k=0;k<r[late.sprite_state];k+=2){
+                const id=w(late.priorID+k);
+                if(id>=0x68&&id<=0x6c)twins++;
+            }
+            if(twins===2&&r[late.hps]<10){duo=true;capture('gemini');}
+        }
+        if(plus&&r[late.done])assert.equal(w(late.hps),0);
+        if(!plus&&r[late.done]&&r[late.exitTime]===75&&++clearScans===30){
+            assert.equal(w(late.hps),0);
+            capture('clear4');
+            break;
+        }
+    }
+    if(stage===5){
+        if(!r[late.done]){
+            const n=layout.overlay.find(f=>f.name==='snowEnv').end-late.snowEnv;
+            assert.deepEqual(r.subarray(late.envdata+1,late.envdata+1+n),r.subarray(late.snowEnv,late.snowEnv+n));
+        }
+        if(r[late.armor])snowRooms.add(room);
+        if(r[late.done]&&r[late.exitTime]===75&&++clearScans===30){
+            assert.equal(r[late.armor],0);
+            capture('clear5');
+            break;
+        }
+    }
+    if(stage===3){
+        if(cam<camera){air++;min=Math.min(min,cam);}
+        camera=cam;
+        if(!r[late.panning]&&!r[late.done]){
+            const phase=(cam-1040+1120)%112;
+            assert.equal(r[late.phase],phase);
+            for(let y=0;y<8;y++)assert.equal(r[256+2*y],8+y);
+            for(let y=0;y<112;y++)assert.equal(r[272+2*y],16+(y+phase)%112);
+            frames++;
+        }
+        if(r[late.done]&&r[late.exitTime]>10){
+            assert.equal(r[late.dragon],0);
+            assert.equal(r[late.wave],48);
+            assert.equal(cam,0);
+            if(!extended)break;
+        }
+    }
+}
+assert.deepEqual([...stages],plus?[1,2,3,4,5]:extended?[1,2,3,4]:[1,2,3]);
+if(plus){
+    assert.deepEqual([...snowRooms],[0,1,2]);
+    if(audit){console.log('Snow pixel checks',snowChecks);assert(snowChecks>150);}
+    const n=layout.overlay.find(f=>f.name==='normalEnv').end-late.normalEnv;
+    assert.deepEqual(r.subarray(late.envdata+1,late.envdata+1+n),r.subarray(late.normalEnv,late.normalEnv+n));
+}
+if(extended){
+    assert.deepEqual([...moreRooms],[0,1,2,3,4,5,6,7,8]);
+    assert(gemini&&duo&&clearScans===30);
+}
+assert.deepEqual([...rooms],[0,1,2,3,4,5]);
+assert(stops>0&&air>100&&frames>100&&min===0);
+assert.equal(r[late.done],1);
+assert.equal(r[late.dragon],0);
+assert.equal(r[late.exitTime]>10,true);
+assert.equal(escort,mate);
+assert(captures.has('title'));
+if(audit){console.log('Waterfall pixel checks',checked,edgeCount);assert(checked>500&&edgeCount>10);}
+const [lo,hi]=layout.recycled??[0,0];
+match(0x18000,gt.subarray(-32768,-32768+lo));
+match(0x18000+hi,gt.subarray(-32768+hi));
+for(const [key,{scans,draws}] of rates)console.log('rate',key,scans,draws,(draws*cpu.hz/104200/scans).toFixed(2));
+for(const [key,{frames,distinct}] of changes)console.log('changed',key,distinct,'/',frames,(distinct*cpu.hz/104200/rates.get(key).scans).toFixed(2));
+for(const [level,counters] of costs){
+    const buckets=new Map();
+    let total=0;
+    counters.forEach((n,p)=>{
+        const key=labels[level===1?1:2][p];total+=n;
+        buckets.set(key,(buckets.get(key)||0)+n);
+    });
+    console.log('hot',level,total,[...buckets].sort((a,b)=>b[1]-a[1]).slice(0,23).map(([k,n])=>k+' '+(100*n/total).toFixed(1)).join(', '));
+}
+console.log(name,'campaign clear, lives',r[late.lives],'scroll samples',air,'stable row checks',frames);

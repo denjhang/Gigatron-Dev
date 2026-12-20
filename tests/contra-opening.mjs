@@ -14,12 +14,14 @@ const mode=Number(process.argv.find(x=>x.startsWith('--mode='))?.slice(7)??2);
 assert([1,2,3].includes(mode));
 const batch=process.argv.includes('--batch');
 const decks=process.argv.includes('--decks');
-const variants=['batch','decks','strips','columns','optimized','preview5'].filter(k=>process.argv.includes('--'+k));
+const featureMasks={portable:1,window:5,tones:13,tiles:29,sustain:61,runs:125};
+const romFeatures={rim:1,scroll:3,rows3:3,window:7,tones:15,tiles:31,sustain:63,runs:127,unpack:255};
+const variants=['batch','decks','strips','columns','optimized','preview5',...Object.keys(featureMasks)].filter(k=>process.argv.includes('--'+k));
 assert(variants.length<=1,'select one rendering experiment');
 const auditDrawing=process.argv.includes('--render-audit');
 if(auditDrawing){
     assert(process.argv.includes('--demo')&&process.argv.includes('--profile'),'--render-audit needs --demo --profile');
-    assert(!variants.length||['optimized','preview5'].includes(variants[0]),'audit needs the reference or integrated build');
+    assert(!variants.length||['optimized','preview5',...Object.keys(featureMasks)].includes(variants[0]),'audit needs the reference or integrated build');
 }
 const game=(mode===2?'contra':'contra-m'+mode)+(variants.length?'-'+variants[0]:'');
 const gt=file(game+'.gt1');
@@ -30,6 +32,9 @@ assert.equal(sha(gt),map.sha256);
 // Always authenticate the standard image. An explicit lab run also
 // requires the independently pinned native build in this worktree.
 const experiment=process.argv.find(x=>x.startsWith('--rom-lab='))?.split('=')[1];
+const selectedMask=(featureMasks[variants[0]]??0)&(romFeatures[experiment]??0);
+const viewportMask=variants.some(k=>['tiles','sustain','runs'].includes(k))?20:4;
+const windowActive=(selectedMask&viewportMask)===viewportMask;
 const compareBlit=process.argv.includes('--blit-test');
 let image=rom,lab;
 if(experiment!==undefined){
@@ -37,7 +42,7 @@ if(experiment!==undefined){
     lab=loadExperiment(experiment);
     if(!compareBlit)image=lab;
     console.log('ROM experiment',experiment,sha(lab));
-}else assert(!compareBlit,'specify --rom-lab=column or --rom-lab=wide');
+}else assert(!compareBlit,'specify a pinned --rom-lab variant');
 const cpu=new Gigatron({ramAddressWidth:17});
 const r=cpu.ram;
 const ptr=n=>map.fragments.find(f=>f.name===n).start;
@@ -74,6 +79,35 @@ function scan(){
 const profile=process.argv.includes('--profile');
 const names=Array(65536);
 for(const {start,end,name} of map.fragments)names.fill(name,start,end);
+if(process.argv.includes('--probe-test')){
+    assert.equal(experiment,'runs');
+    assert.equal(game,'contra-runs');
+    const pc=()=>r[22]+256*r[23];
+    let budget=104200*60;
+    while(--budget&&!(cpu.pc===0x307&&pc()===ptr('probe_blit')))cpu.tick();
+    assert(budget,'missing feature lookup');
+    const initial={...cpu},ram=r.slice(),tag=cpu.rom.slice(0x9f0,0x9f5);
+    assert.deepEqual(Array.from(tag,x=>x&255),[71,84,82,1,127]);
+    function check(index,value,expected){
+        Object.assign(cpu,initial);
+        r.set(ram);
+        cpu.rom.set(tag,0x9f0);
+        cpu.rom[0x9f0+index]=(tag[index]&0xff00)|value;
+        let clocks=104200;
+        do {
+            cpu.tick();
+            assert(cpu.pc<0xf000,'extension called during discovery');
+        } while(--clocks&&(cpu.pc!==0x307||names[pc()]==='probe_blit'));
+        assert(clocks&&names[pc()]==='main','probe did not return to main');
+        assert.equal(r[24]+256*r[25],expected,'field '+index+' byte '+value);
+    }
+    for(let value=0;value<256;value++){
+        check(4,value,value&125);
+        for(let i=0;i<4;i++)if(value!==(tag[i]&255))check(i,value,0);
+    }
+    console.log('Verified 256 feature masks and 1020 invalid signatures or ABI versions');
+    process.exit(0);
+}
 const cycles={};
 let profiling=false;
 const logic=ptr('logicFrame');
@@ -115,7 +149,8 @@ function scene(id,key=0){
     // Holding Start through the whole title cue invokes the ROM's reset.
     if(id===3&&key===16){tick(4,16);key=0;}
     const frames=wait(()=>v('state')===id&&!v('busy'),520,key);
-    assert.deepEqual([...r.slice(10,13)],[null,[10,10,246],[246,10,246],[246,246,246]][mode]);
+    const centered=windowActive&&(id===4||id===5);
+    assert.deepEqual([...r.slice(10,13)],[null,[10,10,246],[246,centered?251:10,246],[246,246,246]][mode]);
     console.log('state',id,'frames',frames,'mode',mode,'partner',v('partner'),'lives',v('lives'));
 }
 function capture(name,width=160,height=120,scale=4) {
@@ -320,6 +355,26 @@ if(process.argv.includes('--noise-test')){
 if(process.argv.includes('--options')||process.argv.includes('--demo')||process.argv.includes('--idle')){
     const read=n=>r[ptr(n)],word=n=>read(n)+256*r[ptr(n)+1];
     function tap(key){tick(4,key);tick(5);}
+    // Compare the centered image at the exact tick publication, before
+    // any writes from the next draw. Ignore off-screen scratch and high
+    // color bits. This metric excludes a completed but unchanged pose.
+    let compareFrame,changed=0,completed=0;
+    if(process.argv.includes('--unique')){
+        assert(profile&&process.argv.includes('--demo'));
+        const previous=new Uint8Array(128*120);
+        compareFrame=()=>{
+            let diff=0,k=0;
+            for(let y=0;y<120;y++){
+                const p=(8+y)*256,dx=y<8?0:r[273];
+                for(let x=16;x<144;x++,k++){
+                    const color=r[p+((x+dx)&255)]&63;
+                    diff|=previous[k]^color;
+                    previous[k]=color;
+                }
+            }
+            return Number(diff!==0);
+        };
+    }
     // Count from field entry to destruction of the core. Include the
     // approach to the first scroll and overlapping drops only once.
     if(profile&&process.argv.includes('--demo')){
@@ -340,7 +395,17 @@ if(process.argv.includes('--options')||process.argv.includes('--demo')||process.
         onScan=n=>{
             if(v('state')!==4||v('busy'))return;
             if(!started){
+                if(featureMasks[variants[0]]){
+                    const selected=r[ptr('romPath')];
+                    console.log('ROM patch path',selected);
+                    assert.equal(selected,selectedMask);
+                }
                 started=true;prev=v('ticks');last=r[logic];
+                if(compareFrame){
+                    compareFrame();
+                    onUpdate=()=>{};
+                    onDraw=()=>{changed+=compareFrame();completed++;};
+                }
                 transfers=study?.traceTransfers(cpu,names,audit?.auditDrawing(cpu,names,ptr,map.artCode),map.artCode);
                 return;
             }
@@ -363,7 +428,7 @@ if(process.argv.includes('--options')||process.argv.includes('--demo')||process.
             }
             const cam=word('camera');
             measure('all',dt,dd);
-            transfers?.(cam,read('clouds'),word('finish'));
+            transfers?.(cam,read('clouds'),word('finish'),addr.ticks);
             if(falling){air++;measure('air',dt,dd);}
             if(read('clouds'))measure('blast',dt,dd);
             if(cam>=320&&cam<576)measure('bridges',dt,dd);
@@ -377,9 +442,35 @@ if(process.argv.includes('--options')||process.argv.includes('--demo')||process.
                         (s.ticks*hz).toFixed(2),'logic Hz',(s.draws*hz).toFixed(2),'draw Hz',s.stall,'max gap',s.slow,'intervals >=5 scans');
                 }
                 const rate=cpu.hz/104200/frames;
+                if(compareFrame){
+                    assert.equal(completed,draws);
+                    console.log('Verified gameplay images',changed,'changed of',draws,(changed*rate).toFixed(2),'per second');
+                }
                 console.log('showcase performance',frames,'scans',ticks,'ticks',draws,'draws',
                     (ticks*rate).toFixed(2),'logic Hz',(draws*rate).toFixed(2),'draw Hz',air,'reward scans');
-                onScan=null;
+                // Keep the fixed-work benchmark above and also measure
+                // every draw through the last tunnel and exit animation.
+                const gate=frames;
+                onScan=n=>{
+                    assert.equal(n,1);
+                    if(v('state')!==4||v('busy')){
+                        assert.equal(read('tunnelStep'),8);
+                        assert(frames>gate);
+                        draws+=(v('ticks')-prev)&255;
+                        if(compareFrame){
+                            assert.equal(completed,draws);
+                            console.log('Verified stage images',changed,'changed of',draws,
+                                (changed*cpu.hz/104200/frames).toFixed(2),'per second');
+                        }
+                        console.log('section complete',frames,'scans',draws,'draws',
+                            (draws*cpu.hz/104200/frames).toFixed(2),'draw Hz',frames-gate,'exit scans');
+                        onScan=null;
+                        return;
+                    }
+                    frames++;
+                    draws+=(v('ticks')-prev)&255;
+                    prev=v('ticks');
+                };
             }
         };
     }
@@ -469,17 +560,36 @@ if(process.argv.includes('--options')||process.argv.includes('--demo')||process.
     const drop=ptr('drop'),lastDrop=[false,false];
     const stride=(map.fragments.find(f=>f.name==='drop').end-drop)/2;
     const lastY=[0,0];
+    // Compare every published letter to the initial cache, including
+    // high arcs that previously retired the slot until Y returned to 12.
+    const auditFaces=process.argv.includes('--badge-faces');
+    const atlas=r.slice(0x800,0x1000);
+    let faces=0,highFaces=0;
     // oldY describes the last rendered pose. Sampling it with the
     // live physics flags on a VGA boundary can mix two updates, e.g.
     // the item is already at rest but its landing has not been drawn.
     let moves=0,airMoves=0,largest=0;
     onUpdate=()=>{};
+    const publish=onDraw;
     onDraw=()=>{
+        publish?.();
         for(let j=0;j<2;j++){
             const p=drop+j*stride;
             const slot=j?6:1;
             const id=r[ptr('oldPose')+slot];
             const y=r[ptr('oldW')+slot]&&id>=124&&id<=129?r[ptr('oldY')+slot]:0;
+            if(auditFaces && r[p+8]>=22 && r[p+8]<=138 && !r[p+11] && r[p+9]<=116){
+                const expected=[128,129,126,124,125,127][r[p+10]];
+                const x=r[p+8]+word('camera')-6;
+                assert.equal(id,expected);
+                assert.equal(y,Math.max(12,r[p+9])-4);
+                for(let j=2;j<=6;j++)for(let i=3;i<=8;i++){
+                    assert.equal(r[(y+j+8)*256+((x+i)&255)],atlas[j*256+184+12*(id-124)+i],
+                        'badge '+id+' slot '+slot+' camera '+word('camera')+' at '+i+','+j);
+                }
+                faces++;
+                if(r[p+9]<12)highFaces++;
+            }
             if(y&&lastY[j]&&y!==lastY[j]){
                 moves++;
                 if(r[p+8]&&!r[p+11]&&!r[p+14])airMoves++;
@@ -558,6 +668,10 @@ if(process.argv.includes('--options')||process.argv.includes('--demo')||process.
     console.log('showcase',loot.join(''),cleared.join(','),'points',word('points'),'cannons',word('cannon'));
     console.log('released',released.join(''),'badge moves',moves,'airborne',airMoves,'max step',largest);
     console.log('visible', [...visible].sort().join(''),pairs,'paired scans');
+    if(auditFaces){
+        console.log('complete faces',faces,'above HUD boundary',highFaces);
+        assert(faces>300&&highFaces>20);
+    }
     assert.deepEqual([...visible].sort(),['F','L','M','R','S']);
     assert(pairs>0);
     assert.deepEqual([...equipped].sort(),['M','R','S']);
@@ -809,7 +923,7 @@ if(process.argv.includes('--masks')){
     for(let id=0;id<146;id++){
         const address=word(pics+2*id);
         const leaf=map.artCode?.[id];
-        if(!leaf&&!map.fragments.some(f=>f.name==='mask'+address))continue;
+        if(!leaf&&!map.fragments.some(f=>f.name==='mask'+address)&&!(variants.includes('runs')&&[108,109].includes(id)))continue;
         Object.assign(cpu,save);r.set(ram);
         r[160]=dst&255;r[161]=dst>>8;r[162]=address&255;r[163]=address>>8;
         const patch=new Uint8Array(1024);
@@ -828,7 +942,7 @@ if(process.argv.includes('--masks')){
         count++;
     }
     assert.equal(count,map.artCode?17:11);
-    console.log('Verified',count,'compiled masks against art bank');
+    console.log('Verified',count,'masks against art bank');
     process.exit(0);
 }
 if(process.argv.includes('--patches')){

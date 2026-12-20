@@ -1,17 +1,24 @@
-// The development server publishes only GT1 filenames and optional track names.
+import {romVersion} from './profile.js';
+
+export function category(file) {
+    if (/\.rom$/i.test(file.name)) return 'ROM';
+    if (file.tracks?.length || /^(?:(?:pt3|pator|comet|adventura)(?:-\d+)?|[a-z]+(?:-[a-z]+)*-(?:\d{4}|unknown)-\d+|listen-[\w.-]+|music[\w.-]*|bwv[\w.-]+|(?:84[67]f|883f|variation\d|quodlibet|aria[ _-]da)[\w. -]*)\.gt1$/i.test(file.name)) return '音乐';
+    return '游戏';
+}
+
 // A standalone copy of the emulator still works without the directory endpoint.
-export function attachLibrary(current, load) {
+export function attachLibrary(current, rom, load) {
     const panel = document.getElementById('library');
     const search = document.getElementById('gt-search');
     const files = document.getElementById('gt-files');
     const status = document.getElementById('gt-status');
     const refresh = document.getElementById('gt-refresh');
-    const groups = ['Pator', 'MmcM', '旧引擎 · 128K 合集', '旧引擎 · 巴赫 Bach', '旧引擎 · 其他音乐', '其他程序'];
+    const groups = ['Pator', 'MmcM', '旧引擎 · 128K 合集', '旧引擎 · 巴赫 Bach', '旧引擎 · 其他音乐', '其他音乐'];
     const artists = {mmcm:'MmcM', pator:'Pator', nq:'NQ', oisee:'Oisee', jaan:'Jaan',
         fatalsnipe:'Fatal Snipe', kuvo:'Kuvo', scalesmann:'Scalesmann', yerzmyey:'Yerzmyey', 'sergey-bulba':'Sergey Bulba', ironman:'Ironman', ea:'EA'};
     const folders = new Map();
     let entries = [];
-    let active = current;
+    let active = new Set([current, rom]);
 
     function render() {
         const term = search.value.trim().toLowerCase();
@@ -25,7 +32,7 @@ export function attachLibrary(current, load) {
             total.textContent = counter;
             header.append(label, total);
             section.append(header);
-            section.open = !!term || (folders.get(key) ?? items.some(f => f.name === active));
+            section.open = !!term || (folders.get(key) ?? (key === '游戏' || key === 'ROM' || items.some(f => active.has(f.name))));
             section.ontoggle = () => {
                 if (!term && section.isConnected) folders.set(key, section.open);
             };
@@ -37,25 +44,37 @@ export function attachLibrary(current, load) {
             row.type = 'button';
             row.dataset.name = item.name;
             row.setAttribute('aria-label', item.name);
-            row.setAttribute('aria-current', String(item.name === active));
+            row.setAttribute('aria-current', String(active.has(item.name)));
             row.title = [item.name, ...item.tracks].join('\n');
             const label = document.createElement('span');
             label.textContent = labelText;
             const size = document.createElement('small');
             size.textContent = item.tracks.length ? `${item.tracks.length} 首` : `${(item.bytes / 1024).toFixed(1)} K`;
             row.append(label, size);
-            if (item.tracks.length && item.tracks[0] !== labelText) {
+            if (item.version || (item.tracks.length && item.tracks[0] !== labelText)) {
                 const preview = document.createElement('em');
                 const hit = term && item.tracks.find(t => t.toLowerCase().includes(term));
-                preview.textContent = hit || item.tracks.join(' · ');
+                preview.textContent = item.version || hit || item.tracks.join(' · ');
                 row.append(preview);
             }
             parent.append(row);
         }
+        const sections = {};
+        for (const kind of ['游戏','音乐','ROM']) {
+            const items = matches.filter(f => f.kind === kind);
+            if (term && !items.length) continue;
+            const parent = sections[kind] = folder(content, kind, kind, items, items.length);
+            if (kind !== '音乐') for (const item of items) button(parent, item, item.name);
+        }
+        const music = matches.filter(f => f.kind === '音乐');
         for (const group of [...Object.values(artists), ...groups.slice(2)]) {
-            const items = matches.filter(f => f.group === group);
+            const items = music.filter(f => f.group === group);
             if (!items.length) continue;
-            const artist = folder(content, group, group, items, items.length + ' 个文件');
+            if (items.length === 1 && groups.slice(2).includes(group)) {
+                button(sections['音乐'], items[0], items[0].name);
+                continue;
+            }
+            const artist = folder(sections['音乐'], group, group, items, items.length + ' 个文件');
             if (groups.slice(2).includes(group)) {
                 for (const item of items) button(artist, item, item.display);
                 continue;
@@ -75,14 +94,14 @@ export function attachLibrary(current, load) {
             }
         }
         files.replaceChildren(content);
-        status.textContent = matches.length ? '点击载入 · 再点重新启动' : '没有匹配的 GT1';
+        status.textContent = matches.length ? '点击载入 · 切换 ROM 会重启当前程序' : '没有匹配的文件';
     }
 
     function choose(row) {
         search.blur();
         row.blur();
         status.textContent = `正在载入 ${row.dataset.name}`;
-        load(row.dataset.name);
+        load(entries.find(f => f.name === row.dataset.name));
     }
     files.onclick = e => {
         const row = e.target.closest('button[data-name]');
@@ -109,6 +128,11 @@ export function attachLibrary(current, load) {
             if (!response.ok) throw new Error('No local catalog');
             const data = await response.json();
             entries = data.map(f => {
+                const kind = category(f);
+                if (kind === 'ROM') {
+                    const version = romVersion(f.sha256);
+                    return {...f, kind, version, search: [kind, f.name, version].join(' ').toLowerCase()};
+                }
                 const demos = {'comet.gt1': ['yerzmyey','2010'], 'adventura.gt1': ['nq','2025']};
                 const demo = Object.hasOwn(demos, f.name) && demos[f.name];
                 const yearly = demo ? [f.name, ...demo, '0'] : /^([a-z]+(?:-[a-z]+)*)-(\d{4}|unknown)-(\d+)\.gt1$/i.exec(f.name);
@@ -127,9 +151,10 @@ export function attachLibrary(current, load) {
                 const number = Number(yearly?.[3] || album?.[2] || 1);
                 const volume = number >= 8006 && number < 9000 && number % 5
                     ? (number - 8000) / 5 : number;
-                return {...f, display, group, year: yearly?.[2] || '', volume,
-                    search: [group, display, f.name, ...f.tracks].join(' ').toLowerCase()};
-            }).sort((a, b) => (Number(b.year) || 0) - (Number(a.year) || 0) || a.volume - b.volume || a.display.localeCompare(b.display, 'en', {numeric: true}));
+                return {...f, kind, display, group, year: yearly?.[2] || '', volume,
+                    search: [kind, kind === '音乐' ? group : '', display, f.name, ...f.tracks].join(' ').toLowerCase()};
+            }).sort((a, b) => a.kind.localeCompare(b.kind) || (a.kind === 'ROM' ? 0 :
+                (Number(b.year) || 0) - (Number(a.year) || 0) || a.volume - b.volume || a.display.localeCompare(b.display, 'en', {numeric: true})));
             panel.hidden = false;
             document.body.classList.add('with-library');
             render();
@@ -141,11 +166,11 @@ export function attachLibrary(current, load) {
     }
     refresh.onclick = update;
     update();
-    return name => {
-        active = name;
-        status.textContent = name ? `当前 · ${name}` : '已载入外部文件';
+    return (name, rom, message) => {
+        active = new Set([name, rom]);
+        status.textContent = message || (name ? `当前 · ${name}` : '已载入 ROM');
         for (const row of files.querySelectorAll('button')) {
-            row.setAttribute('aria-current', String(row.dataset.name === name));
+            row.setAttribute('aria-current', String(active.has(row.dataset.name)));
         }
     };
 }

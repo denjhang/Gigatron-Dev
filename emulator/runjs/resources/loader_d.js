@@ -4,23 +4,9 @@
 
 import { findSysExec, loadGt1 } from './gt1.js';
 
-const {
-    Observable,
-    Subject,
-    concat,
-    defer,
-    range,
-    EMPTY,
-} = rxjs;
-
-const {
-    concatMap,
-    concatAll,
-} = rxjs.operators;
-
-const {
-    fromFetch
-} = rxjs.fetch;
+const {Observable, Subject, concat, defer, EMPTY, forkJoin, of} = rxjs;
+const {concatMap} = rxjs.operators;
+const {fromFetch} = rxjs.fetch;
 
 
 /** Loader */
@@ -34,91 +20,50 @@ export class Loader {
         this.sysexecaddr = -1;
     }
 
-    /** Find alternate exec address (sys_Exec vs SYS_Exec_88)
-     */
-
-    findsysexec() {
-        this.sysexecaddr = findSysExec(this.cpu);
-    }
-    
-    /* loading gt1 files */
-    loadSub(obs) {
-        this.findsysexec();
-        return obs.pipe(
-            concatMap((buffer) => {
-                let data = new DataView(buffer);
-                return concat(
-                    defer(() => {
-                        this.cpu.reset();
-                        return this.atSysExec()  /* exec Reset */
-                    }),
-                    this.atSysExec(),            /* exec Main  */
-                    defer(() => {
-                        this.loadGt1(data);
-                        return EMPTY;
-                    }) );
-            }) );
-    }
-    /** load a gt1 file
-     * @param {File} file
-     * @return {Observable}
-     */
-    load(file) {
-        return this.loadSub(this.readFile(file));
-    }
-    /** load a gt1 url
-     * @param {String} url
-     * @return {Observable}
-     */
-    loadUrl(url) {
-        return this.loadSub(fromFetch(url, {
+    readImage(source, kind) {
+        if (!source) return of(null);
+        if (typeof source !== 'string') return this.readFile(source);
+        return fromFetch(source, {
             cache: 'no-store',
             selector: response => {
-                if (!response.ok) throw new Error(`GT1: HTTP ${response.status}`);
-                this.gt1Tag = response.headers.get('ETag');
+                if (!response.ok) throw new Error(`${source} (HTTP ${response.status})`);
+                if (kind === 'GT1') this.gt1Tag = response.headers.get('ETag');
                 return response.arrayBuffer();
             },
-        }));
+        });
     }
 
-    /* loading rom files */
-    loadRomSub(obs) {
-        return obs.pipe(
-            concatMap((buffer) => {
-                let data = new DataView(buffer);
-                for(let i = 0; i < 65536; i++) {
-                    this.cpu.rom[i] = data.getUint16(i * 2);
+    // Fetch both images before changing CPU state. Unsubscribing cancels
+    // an obsolete selection. The current ROM is reused on GT1-only loads.
+    start(rom, program) {
+        this.gt1Tag = null;
+        return forkJoin([this.readImage(rom, 'ROM'), this.readImage(program, 'GT1')]).pipe(
+            concatMap(([image, binary]) => {
+                if (image) {
+                    const data = new DataView(image);
+                    if (data.byteLength !== this.cpu.rom.byteLength)
+                        throw new Error('Expected a 128 KiB ROM');
+                    const name = typeof rom === 'string' ?
+                        new URL(rom, document.baseURI).pathname.split('/').pop() : rom.name;
+                    for (let i = 0; i < this.cpu.rom.length; i++)
+                        this.cpu.rom[i] = data.getUint16(i * 2);
+                    this.onRom?.(data, name);
                 }
-                this.onRom?.(data);
-                this.findsysexec();
+                this.sysexecaddr = findSysExec(this.cpu);
+                this.cpu.reset();
                 return concat(
+                    this.atSysExec(), // Reset
+                    this.atSysExec(), // Main
                     defer(() => {
-                        this.cpu.reset();
-                        return this.atSysExec()  /* exec Reset */
+                        if (binary) this.loadGt1(new DataView(binary));
+                        return EMPTY;
                     }),
-                    this.atSysExec(),            /* exec Main  */
-                    EMPTY ) })
+                );
+            }),
         );
     }
-    /** load a rom file
-     * @paran {File} file
-     * @return {Observable}
-     */
-    loadRom(file) {
-        return this.loadRomSub(this.readFile(file));
-    }
-    /** load a rom url
-     * @paran {String} url
-     * @return {Observable}
-     */
-    loadRomUrl(url) {
-        return this.loadRomSub(fromFetch(url, {
-            selector: response => response.arrayBuffer()
-        }));
-    }
 
-    
-    /** read a file returning a Promise
+    /** read a file
      * @param {File} file
      * @return {Observable}
      */
@@ -133,6 +78,7 @@ export class Loader {
                 observer.error(new Error('FileReader error'));
             };
             reader.readAsArrayBuffer(file);
+            return () => { if (reader.readyState === FileReader.LOADING) reader.abort(); };
         });
     }
 

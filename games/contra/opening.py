@@ -177,11 +177,11 @@ def deck_cache(terrain,shapes,bridges,updates,phases):
     return bytes((t&255)|((t-0xc800)>>11) for t in tiles)
 
 
-def make(archive,prefix,parts,decks=False,columns=False,optimized=False):
+def make(archive,prefix,parts,decks=False,columns=False,optimized=False,campaign=False):
     def bank(i):return archive.read(prefix+f'src/bank{i}.asm').decode('utf-8-sig')
     b=bank(2)
     pages,shapes,terrain,floors,updates,bridges,collision,water=scenery(parts,bank,columns)
-    title,font,_=graphics['intro'](parts,bank)
+    title,font,_=graphics['intro'](parts,bank,campaign)
     # Only 96 pixels fit outside a 160-pixel viewport on a 256-byte
     # row. Decode the last 32 separately once the left edge has entered.
     packed=bytearray()
@@ -404,8 +404,16 @@ def bullet_shapes(archive,prefix):
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--project',type=Path,default=ROOT)
+    parser.add_argument('--campaign',action='store_true',help='Build the campaign prefix with a bank 3 handoff')
+    parser.add_argument('--base2',action='store_true',help='Build the separate four-stage prefix')
     parser.add_argument('--modes',nargs='+',type=int,choices=(1,2,3),default=[2])
     experiments=parser.add_mutually_exclusive_group()
+    experiments.add_argument('--portable',action='store_true',help='Build a separate GT1 with optional ROM acceleration')
+    experiments.add_argument('--window',action='store_true',help='Probe for the centered Mode 2 viewport as well')
+    experiments.add_argument('--tones',action='store_true',help='Enable optional viewport and tracker extensions')
+    experiments.add_argument('--tiles',action='store_true',help='Probe for tile strips, viewport and tracker extensions')
+    experiments.add_argument('--sustain',action='store_true',help='Also accelerate tracker sustain and decay')
+    experiments.add_argument('--runs',action='store_true',help='Also accelerate transparent sprite spans')
     experiments.add_argument('--preview5',action='store_true',help='Build the previous renderer separately for comparison')
     experiments.add_argument('--optimized',action='store_true',help='Build the integrated renderer separately')
     experiments.add_argument('--columns',action='store_true',help='Pack frequent terrain halves into 16-row BLITs')
@@ -413,6 +421,9 @@ def main():
     experiments.add_argument('--batch',action='store_true',help='Group underlay transfers in one art bank visit')
     experiments.add_argument('--strips',action='store_true',help='Build a separate experimental GT1 with exposed-strip copies')
     args=parser.parse_args()
+    if args.base2:args.campaign=4
+    if args.campaign and not args.runs:parser.error('--campaign requires --runs')
+    if (args.window or args.tones or args.tiles or args.sustain or args.runs) and args.modes!=[2]:parser.error('The viewport requires Mode 2')
     project=args.project.resolve()
     out=project/'build'
     out.mkdir(exist_ok=True)
@@ -423,7 +434,7 @@ def main():
         prefix,=[n[:-len('src/bank2.asm')] for n in z.namelist() if n.endswith('src/bank2.asm')]
         rom,parts=cartridge(project)
         integrated=not any((args.preview5,args.columns,args.decks,args.batch,args.strips))
-        header,raw,packed,meta=make(z,prefix,parts,args.decks,args.columns or integrated,integrated)
+        header,raw,packed,meta=make(z,prefix,parts,args.decks,args.columns or integrated,integrated,args.campaign)
         bolts=bullet_shapes(z,prefix)
         header+=runpy.run_path(str(HERE/'music.py'))['compile_music'](rom,array)
     for mode in args.modes:
@@ -434,24 +445,44 @@ def main():
         if args.decks:name+='-decks'
         if args.columns:name+='-columns'
         if args.optimized:name+='-optimized'
+        if args.portable:name+='-portable'
+        if args.window:name+='-window'
+        if args.tones:name+='-tones'
+        if args.tiles:name+='-tiles'
+        if args.sustain:name+='-sustain'
+        if args.runs:name+='-runs'
         print(f'Mode {mode}')
-        build(out,header,raw,packed,bolts,cc,compile_gt1,mode,name,meta)
+        build(out,header,raw,packed,bolts,cc,compile_gt1,mode,name,meta,args.campaign)
 
 
-def build(out,header,raw,packed,bolts,cc,compile_gt1,mode,name,meta):
+def build(out,header,raw,packed,bolts,cc,compile_gt1,mode,name,meta,campaign=False):
     batch=name.endswith('-batch')
     decks=name.endswith('-decks')
-    header=f'#define VIDEO_MODE {mode}\n#define BATCH {int(batch)}\n#define OPTIMIZED {int(bool(meta))}\n'+header
+    native_runs=name.endswith('-runs')
+    sustain=name.endswith('-sustain') or native_runs
+    tiles=name.endswith('-tiles') or sustain
+    tones=name.endswith('-tones') or tiles
+    window=name.endswith('-window') or tones
+    portable=name.endswith('-portable') or window
+    if campaign:
+        name='contra-prefix4' if campaign==4 else 'contra-prefix'
+        header='#define CAMPAIGN 1\n'+header
+    header=f'#define VIEWPORT {int(window)}\n#define WINDOW_MASK {20 if tiles else 4}\n#define TILE_STREAM {int(tiles)}\n'+header
+    header=f'#define VIDEO_MODE {mode}\n#define BATCH {int(batch)}\n#define OPTIMIZED {int(bool(meta))}\n#define PORTABLE {int(portable)}\n'+header
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         work=Path(tmp)
         (work/'opening.h').write_text(header,encoding='ascii')
-        for f in ['opening.c','stage.h','rect.s','score.s']:shutil.copyfile(HERE/f,work/f)
+        for f in ['opening.c','stage.h','rect.s']:shutil.copyfile(HERE/f,work/f)
+        (work/'score.s').write_text(f'CAMPAIGN={campaign}\nSUSTAIN={sustain}\nTONES={tones}\n'+(HERE/'score.s').read_text('utf8'),encoding='utf8')
         # Keep the original masked stream available for pixel comparisons.
         # Specialize the high-frequency poses without embedding any artwork
         # in the checked-in assembler.
         pics=re.search(r'pics\[\]=\{([^}]+)',header).group(1).split(',')
         hot={}
         for i in (13,14,15,108,120,107,109,8,9,24,25):
+            # Free program space for the pickup compositor. The capsule
+            # and the small burst already have identical art-bank spans.
+            if native_runs and i in (108,109) or campaign and i==107:continue
             if i in meta:continue
             address=int(pics[i])
             data=raw[i]
@@ -472,14 +503,19 @@ def build(out,header,raw,packed,bolts,cc,compile_gt1,mode,name,meta):
             hot[address]=hot[address][7:]
         hot['torso']=torso
         bursts=[int(pics[i]) for i in (108,120,107)]
-        (work/'mask.s').write_text(f'BANKED={bool(meta)}\nDECKS={decks}\nSTRIDE={stride!r}\nBURSTS={bursts!r}\nHOT={hot!r}\n'+(HERE/'mask.s').read_text(encoding='utf8'),encoding='utf8')
+        (work/'mask.s').write_text(f'RUNS={native_runs}\nBANKED={bool(meta)}\nDECKS={decks}\nSTRIDE={stride!r}\nBURSTS={bursts!r}\nHOT={hot!r}\n'+(HERE/'mask.s').read_text(encoding='utf8'),encoding='utf8')
         strips=name.endswith('-strips')
         columns=name.endswith('-columns') or bool(meta)
-        (work/'fast.s').write_text(f'OPTIMIZED={bool(meta)}\nCOLUMNS={columns}\nDECKS={decks}\nBATCH={batch}\nSTRIPS={strips}\nVIDEO_MODE={mode}\nBOLTS={bolts}\n'+(HERE/'fast.s').read_text(encoding='utf8'),encoding='utf8')
+        flags=f'RUNS={native_runs}\nSUSTAIN={sustain}\nTILES={tiles}\nTONES={tones}\nWINDOW={window}\nPORTABLE={portable}\n'
+        (work/'fast.s').write_text(flags+f'OPTIMIZED={bool(meta)}\nCOLUMNS={columns}\nDECKS={decks}\nBATCH={batch}\nSTRIPS={strips}\nVIDEO_MODE={mode}\nBOLTS={bolts}\n'+(HERE/'fast.s').read_text(encoding='utf8'),encoding='utf8')
         overlay=(ROOT/'games/block-shooter/game.ovl').read_text(encoding='utf8')
         (work/'game.ovl').write_text(overlay,encoding='ascii')
         compile_gt1.__globals__['BUILD']=work
-        compile_gt1(cc,work,'contra','game.ovl',['opening.c','score.s','fast.s','mask.s','rect.s'])
+        extra=[]
+        if campaign:
+            shutil.copyfile(HERE/'handoff.s',work/'handoff.s')
+            extra=['handoff.s']
+        compile_gt1(cc,work,'contra','game.ovl',['opening.c','score.s','fast.s','mask.s','rect.s']+extra)
         binary=work/'contra.gt1'
         gt=binary.read_bytes()
         off=0
@@ -498,6 +534,11 @@ def build(out,header,raw,packed,bolts,cc,compile_gt1,mode,name,meta):
         binary.write_bytes(gt)
         side=work/'contra.gt1.map.json'
         info=json.loads(side.read_text())
+        if tones:
+            symbols={f['name']:f['start'] for f in info['fragments']}
+            for symbol,length in [('fxTracks',28),('volume',16),('pulseGain',16)]:
+                if (symbols[symbol]&255)+length>256:raise ValueError(symbol+' crosses a mixer page')
+            if (symbols['tonekeys']|symbols['fxkeys'])&1:raise ValueError('unaligned keys')
         if meta:
             bounds,=[f for f in info['fragments'] if f['name']=='plumeBounds']
             if bounds['start']&1:raise ValueError('Unaligned smoke bounds for LDXW')

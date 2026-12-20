@@ -1,4 +1,4 @@
-import { Profile, FrameMeter, ROM_128K7S8, digest, hex, memoryLayout, validMap } from './profile.js';
+import { Profile, FrameMeter, canProfile, digest, hex, memoryLayout, validMap, ROM_128K7S8, romVersion } from './profile.js';
 
 const number = n => n.toLocaleString('en-US');
 const byId = id => document.getElementById(id);
@@ -13,6 +13,7 @@ export function attachMonitor(cpu, vga, loader, programName, audio) {
     let pendingRom = 0;
     let romHash = '', programHash = '', layout = {segments: []};
     let pages, source, generation = 0, tab = 'hot';
+    let overlay;
     let metrics = {}, history = [];
     const pageButtons = Array.from({length: 256}, (_, i) => {
         const button = document.createElement('button');
@@ -64,7 +65,7 @@ export function attachMonitor(cpu, vga, loader, programName, audio) {
 
     function render() {
         if (!panel.open) return;
-        const supported = romHash === ROM_128K7S8;
+        const supported = canProfile(romHash);
         text('map-state', supported ? source : romHash ? '其他 ROM · 仅显示视频与内存' :
             globalThis.crypto?.subtle ? '等待 ROM' : '无法校验 ROM · 取指关闭');
         text('fetch-count', `${number(profile.total)} 次取指`);
@@ -96,6 +97,7 @@ export function attachMonitor(cpu, vga, loader, programName, audio) {
 
     function clear() {
         generation++;
+        overlay = undefined;
         layout = {segments: []};
         programHash = '';
         source = '地址模式';
@@ -105,14 +107,22 @@ export function attachMonitor(cpu, vga, loader, programName, audio) {
         render();
     }
     clear();
-    loader.onRom = async data => {
+    loader.onRom = async (data, name) => {
         romHash = '';
         const id = ++pendingRom;
+        const bar = byId('rom-bar');
+        bar.dataset.kind = 'unknown';
+        bar.title = name;
+        text('rom-file', name);
+        text('rom-version', romVersion(''));
         clear();
         if (!globalThis.crypto?.subtle) return;
         const hash = await digest(data);
         if (id !== pendingRom) return;
         romHash = hash;
+        bar.dataset.kind = hash === ROM_128K7S8 ? 'stock' : canProfile(hash) ? 'lab' : 'unknown';
+        bar.title = name + ' · SHA-256 ' + hash;
+        text('rom-version', romVersion(hash));
         render();
     };
     loader.onProgram = async (info, data) => {
@@ -134,6 +144,13 @@ export function attachMonitor(cpu, vga, loader, programName, audio) {
             if (validMap(map, hash)) {
                 profile.setLayout(map.fragments);
                 source = 'GLCC · 指纹匹配';
+                const match = map.overlayMatch;
+                if (match && Number.isInteger(match.address) && match.address >= 0 &&
+                    Array.isArray(match.data) && match.data.length >= 16 &&
+                    match.address + match.data.length <= 65536 &&
+                    validMap({sha256: hash, fragments: map.overlay}, hash)) {
+                    overlay = { ...match, fragments: map.overlay };
+                }
                 memory();
             } else source = '映射不匹配 · 地址模式';
         } catch {
@@ -171,12 +188,20 @@ export function attachMonitor(cpu, vga, loader, programName, audio) {
     panel.ontoggle = () => { profile.last = -1; render(); };
     vga.onFrame = pixels => meter.frame(pixels);
     return {
-        active: () => panel.open && profile.enabled && romHash === ROM_128K7S8,
+        active: () => panel.open && profile.enabled && canProfile(romHash),
         profile,
         update(cycles) {
             meter.cycles += cycles;
             const now = performance.now();
             if (now - meter.start < 500) return;
+            // A banked program can replace its executable once after boot.
+            // Drop the old samples when the replacement signature appears.
+            if (overlay && overlay.data.every((v, i) => v === cpu.ram[overlay.address + i])) {
+                profile.setLayout(overlay.fragments);
+                source = 'GLCC · 已切换程序段';
+                overlay = undefined;
+                memory();
+            }
             metrics = meter.read(now, cpu.hz);
             history.push(metrics);
             if (history.length > 60) history.shift();
