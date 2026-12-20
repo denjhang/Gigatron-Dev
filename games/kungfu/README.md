@@ -1,6 +1,6 @@
 # GT Kung Fu · Build and test guide
 
-[Preview 4 archive with source](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.20-preview.4/GT-Kung-Fu-128K7-2026.12.20-preview.4.zip) · [Controls](../../README.md#controls) · [Main screenshot gallery](../../README.md#mode-1-screenshots) · [Frame rates](#performance)
+[Preview 5 with both GT1 files and source](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.21-preview.5/GT-Kung-Fu-128K7-2026.12.21-preview.5.zip) · [Controls](../../README.md#controls) · [Main screenshot gallery](../../README.md#mode-1-screenshots) · [Frame rates](#performance)
 
 | Stage 1 · Wang | Stage 3 · Chen |
 | :---: | :---: |
@@ -64,7 +64,7 @@ The first build uses WebNES to capture source frames, audio events and character
 
 ## Performance
 
-The table covers the branch builds with Chen's chain fix. The target is one fighter animation update every two game ticks, or about 30 updates per second. A VGA refresh takes 104,200 cycles at 6.25 MHz, giving 59.98 Hz. The two short captures cover the first 9,799 refreshes. The long capture follows the same demo for ten minutes. The table includes only active gameplay and excludes introductions, knockouts, results and scene changes.
+The table covers Preview 5 with Chen's chain fix. The target is one fighter animation update every two game ticks, or about 30 updates per second. A VGA refresh takes 104,200 cycles at 6.25 MHz, giving 59.98 Hz. The two short captures cover the first 9,799 refreshes. The long capture follows the same demo for ten minutes. The table includes only active gameplay and excludes introductions, knockouts, results and scene changes.
 
 | Measurement | Mode 2 opening | Mode 1 opening | Mode 1, 10 min |
 | --- | ---: | ---: | ---: |
@@ -154,7 +154,7 @@ The 20 rounds use eight groups of controller recordings. Opponent speed and the 
 
 On startup, the loader expands 40 narrow picture rows from paired palette indices. The saved space carries 40 controller sequences of up to 40 bytes each. Bank 3 stores them to the right of the mirrored opponent cells. The game loads only the current sequence when the fight begins.
 
-The short `--cycle` test checks the first six victories. The longer `--wrap` test starts at the title, watches 101 knockouts and 20 bonus results, then presses Start to check that the demo exits. The Preview 4 emulator runs completed both modes without damage, with 10/10 every time. The release includes the per-stage results in `reports/pressure-wrap.json` and `reports/m1-pressure-wrap.json`. Those runs check game state. The shorter pressure and VGA tests inspect actual scanout.
+The short `--cycle` test checks the first six victories. The longer `--wrap` test starts at the title, watches 101 knockouts and 20 bonus results, then presses Start to check that the demo exits. Separate accelerated emulator runs of Preview 5 completed both modes without damage and scored 10/10 in all 20 bonus rounds per mode. The release includes the per-stage results in `reports/pressure-wrap.json` and `reports/m1-pressure-wrap.json`. Those runs check game state. The shorter pressure and VGA tests inspect actual scanout.
 
 ```sh
 node tests/kungfu-controls.mjs

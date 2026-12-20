@@ -1,6 +1,6 @@
 # GT Kung Fu · Yie Ar Kung-Fu for Gigatron 128K7
 
-**[Preview 4 archive with source](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.20-preview.4/GT-Kung-Fu-128K7-2026.12.20-preview.4.zip)** · [Browse the source](games/kungfu/) · [Compare frame rates](#video-modes-and-frame-rates) · [Controls](#controls)
+**[Preview 5 with both GT1 files and source](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.21-preview.5/GT-Kung-Fu-128K7-2026.12.21-preview.5.zip)** · [Browse the source](games/kungfu/) · [Compare frame rates](#video-modes-and-frame-rates) · [Controls](#controls)
 
 Take on Wang's staff, punch through Tao's fireballs and dodge Mu's diving attack. After the third fight, try to knock down all ten weapons in the bonus round. Beat all five opponents and Lee leaps up to kick the gong before the next round begins.
 
@@ -24,12 +24,12 @@ These eight frames come directly from the web emulator's 640 × 480 VGA output d
 
 ## Play
 
-The two branch builds below include the [Chen chain fix](games/kungfu/README.md#chen-and-the-overhead-chain) added after Preview 4. Load one GT1 file on a Gigatron or emulator with 128K7 support. The video mode is fixed when you load the file. You can play without the NES game archive.
+Both builds include the [Chen chain fix](games/kungfu/README.md#chen-and-the-overhead-chain) in Preview 5. Load one GT1 file on a Gigatron or emulator with 128K7 support. The video mode is fixed when you load the file. You can play without the NES game archive.
 
 | Build | Best for | Local web emulator |
 | --- | --- | --- |
-| [kungfu.gt1](games/kungfu/kungfu.gt1) · Mode 2 | Smoother movement and faster responses | [Play Mode 2](http://127.0.0.1:8767/?gt1=kungfu.gt1&watch=1&sd=0) |
-| [kungfu-mode1.gt1](games/kungfu/kungfu-mode1.gt1) · Mode 1 | The brighter picture shown above | [Play Mode 1](http://127.0.0.1:8767/?gt1=kungfu-m1.gt1&watch=1&sd=0) |
+| [kungfu.gt1](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.21-preview.5/kungfu.gt1) · Mode 2 | Smoother movement and faster responses | [Play Mode 2](http://127.0.0.1:8767/?gt1=kungfu.gt1&watch=1&sd=0) |
+| [kungfu-mode1.gt1](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.21-preview.5/kungfu-mode1.gt1) · Mode 1 | The brighter picture shown above | [Play Mode 1](http://127.0.0.1:8767/?gt1=kungfu-m1.gt1&watch=1&sd=0) |
 
 The local links require the [web server](#run-the-local-web-emulator) on your computer. If the browser pauses audio, click the audio button in the emulator.
 
@@ -52,7 +52,7 @@ Hold left or right and press B for a high kick. Use **OPTIONS** to try music and
 
 ## Video modes and frame rates
 
-The opening samples from the two branch builds cover 9,799 VGA refreshes each. Both include the first five opponents, the bonus round and stage 06. The demo keeps playing after this sample. The gameplay measurements exclude the title, introductions, results and transitions.
+The opening samples from both Preview 5 builds cover 9,799 VGA refreshes each. Both include the first five opponents, the bonus round and stage 06. The demo keeps playing after this sample. The gameplay measurements exclude the title, introductions, results and transitions.
 
 | Measurement | Mode 2 · Default | Mode 1 · Experimental |
 | :--- | ---: | ---: |
@@ -69,7 +69,7 @@ The opening samples from the two branch builds cover 9,799 VGA refreshes each. B
 
 **Why does Mode 1 slow down?** Both builds use the same pixel grid. Lighting a third scanline leaves less CPU time to draw fighters and copy pixels. Mode 1 combines some consecutive frames during jumps and dives to keep up. The difference is easiest to see in the bonus round. Mode 3 only runs while the screen is blank at startup to load graphics.
 
-Both Preview 4 builds passed a full run from 01 through 99, 00 and back to 01 in the emulator. Each run covered 101 wins without damage and 20 perfect bonus rounds. Pressing Start after the wrap returned to the title.
+Both Preview 5 builds passed a full run from 01 through 99, 00 and back to 01 in the emulator. Each run covered 101 wins without damage and 20 perfect bonus rounds.
 
 In ten minutes of Mode 1 video capture, the emulator checked 1,882 grounded score samples. A separate wall test monitored Mu's dives and retreats in both video modes. All 3,746 samples preserved the right pillar. Physical hardware remains untested.
 
@@ -83,6 +83,6 @@ python games/kungfu/build.py --mode 1
 python -I games/kungfu/serve.py
 ```
 
-The [release ZIP](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.20-preview.4/GT-Kung-Fu-128K7-2026.12.20-preview.4.zip) includes both GT1 files at the top level, [game logic](games/kungfu/game.c), [graphics](games/kungfu/draw.s), [audio](games/kungfu/audio.s), build scripts, the emulator frontend, tests and five JSON reports in `reports/`. Rebuilding requires a local copy of the NES game, WebNES, GLCC and the other dependencies listed in the guide. The archive excludes the original game, emulator ROM and external tools.
+The [release ZIP](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.21-preview.5/GT-Kung-Fu-128K7-2026.12.21-preview.5.zip) includes both GT1 files at the top level, [game logic](games/kungfu/game.c), [graphics](games/kungfu/draw.s), [audio](games/kungfu/audio.s), build scripts, the emulator frontend, tests and nine JSON reports in `reports/`. Rebuilding requires a local copy of the NES game, WebNES, GLCC and the other dependencies listed in the guide. The archive excludes the original game, emulator ROM and external tools.
 
-[Build and test guide](games/kungfu/README.md) · [Preview 4 checksums](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.20-preview.4/SHA256SUMS.txt) · [PT3 player documentation](https://github.com/denjhang/Gigatron-Dev/blob/codex/kung-fu/README-PT3.md)
+[Build and test guide](games/kungfu/README.md) · [Preview 5 checksums](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.21-preview.5/SHA256SUMS.txt) · [PT3 player documentation](https://github.com/denjhang/Gigatron-Dev/blob/codex/kung-fu/README-PT3.md)
