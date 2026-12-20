@@ -5,8 +5,8 @@ import {findSysExec,loadGt1} from '../../emulator/runjs/resources/gt1.js';
 import {loadExperiment} from './blit-test.mjs';
 
 const cpu=new Gigatron({ramAddressWidth:17});
-const rom=['pairs','unpack','runs','sustain','tiles','tones','rows3'].find(k=>process.argv.includes('--'+k))??'scroll';
-const variant=['pairs','unpack'].includes(rom)?'runs':rom;
+const rom=['place','pairs','unpack','runs','sustain','tiles','tones','rows3'].find(k=>process.argv.includes('--'+k))??'scroll';
+const variant=['place','pairs','unpack'].includes(rom)?'runs':rom;
 const r=cpu.ram,image=loadExperiment(rom);
 r.fill(0);
 for(let i=0;i<cpu.rom.length;i++)cpu.rom[i]=image.readUInt16BE(2*i);
@@ -51,6 +51,16 @@ const call=(addr,clocks)=>[...mov(0x22,addr),0xb4,(15-clocks/2)&255];
 // Use the game's video schedule before taking the test snapshot.
 run([0x59,2,...call(0x0b00,80)]);
 saved={...cpu};ram=r.slice();
+if(rom==='place'){
+    const original=loadExperiment('pairs');
+    assert.deepEqual(image.subarray(0x09f5*2,0x09f7*2),Buffer.from([0,0xa6,0,1]));
+    for(const [start,end] of [[0,0x09f5],[0x09f7,0xed00],[0xee00,0x10000]]){
+        assert.deepEqual(image.subarray(2*start,2*end),original.subarray(2*start,2*end));
+    }
+    const {checkPlace}=await import('./place-test.mjs');
+    checkPlace({r,word,put,reset,run,call});
+    reset();
+}
 if(variant==='runs'){
     const {checkRuns}=await import('./runs-test.mjs');
     checkRuns({r,word,put,reset,run,call});

@@ -14,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 BUILD = HERE.parents[1] / 'build'
 ASSETS = BUILD / 'emulator/resources'
 GT1 = re.compile(r'[a-zA-Z0-9_][a-zA-Z0-9_.-]*\.[gG][tT]1')
-LAB_ROMS = ('pairs.rom', 'unpack.rom', 'runs.rom', 'rows3.rom', 'scroll.rom')
+LAB_ROMS = ('place.rom', 'pairs.rom', 'unpack.rom', 'runs.rom', 'rows3.rom', 'scroll.rom')
 
 
 def roms(directory):

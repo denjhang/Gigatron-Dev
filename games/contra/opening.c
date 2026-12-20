@@ -536,7 +536,9 @@ static void draw(void)
        oldW[5] && oldPose[5]==heroPose && oldY[5]+oldH[5]==heroY &&
        oldX[5]+(oldW[5]>>1)==camera+heroX-16){
         /* Same displayed pixel and pose. */
-    }else if(scrolled && !(dirtyActors&(partner?3:2)) && oldW[5] && oldW[5]==widths[heroPose] && oldH[5]==heights[heroPose] &&
+    /* A second update can reverse P1 after the first has moved the
+       camera. Slide only while P1 still occupies the scroll anchor. */
+    }else if(scrolled && heroX==80 && !(dirtyActors&(partner?3:2)) && oldW[5] && oldW[5]==widths[heroPose] && oldH[5]==heights[heroPose] &&
        oldY[5]+oldH[5]==heroY && (!clouds || oldY[5]>=72 || heroY<=48 || oldX[5]>=oldX[2]+32) && !blast &&
        (!drop[1].x||drop[1].x>99||drop[1].x<61)&&(!drop[0].x||drop[0].x>99||drop[0].x<61) && ((!enemyHP&&!flash)||enemyX>94||enemyX<56) &&
        (!partner||mateX<=63)){
@@ -806,7 +808,7 @@ static void fire(byte keys)
     }
 }
 
-static void assist(void)
+static void assist(byte before)
 {
     int goal=heroX-17;
     byte moved=1;
@@ -815,7 +817,7 @@ static void assist(void)
 
     if(mateX<goal)mateX++;
     else if(mateX>goal)mateX--;
-    else moved=scrolled || (pad&3);
+    else moved=scrolled!=before || (pad&3);
     aim=(mateX==63 && room<12)?land[(camera+47)>>4]:ground(mateX);
     if(mateY<aim)mateY++;
     else if(mateY>aim)mateY--;
@@ -1065,7 +1067,7 @@ static void step(byte keys,byte press)
         simulated+=2;
         if(room==12)fortress();
         fight(scrolled-before);
-        if(partner)assist();
+        if(partner)assist(before);
         if(!dying&&!finish)fire(keys);
         press=0;
         if((byte)(frame-simulated)<2||dying||finish)break;

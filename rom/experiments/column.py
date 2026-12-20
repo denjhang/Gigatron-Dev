@@ -211,7 +211,9 @@ def main():
     variants.add_argument('--runs',action='store_true',help='Add transparent sprite span writes')
     variants.add_argument('--unpack',action='store_true',help='Add the linear LZ block decoder')
     variants.add_argument('--pairs',action='store_true',help='Unpack with paired SYS_Runs transfers')
+    variants.add_argument('--place',action='store_true',help='Pairs with native sprite placement')
     args=parser.parse_args()
+    if args.place:args.pairs=True
     if args.pairs:args.unpack=True
     if args.unpack:args.runs=True
     if args.runs: args.sustain=True
@@ -243,6 +245,9 @@ def main():
         stock=assemble()
         assert sha256(stock).hexdigest()==expected
         text=add_blit(original,variant)
+        if args.place:
+            code=runpy.run_path(str(Path(__file__).with_name('place.py')))['PLACE']
+            text=text.replace('\nend()\n',code+'\nend()\n')
         if args.rim:
             text=runpy.run_path(str(Path(__file__).with_name('rim.py')))['extend'](text,args.scroll,args.rows3)
         if args.window:
@@ -262,6 +267,8 @@ def main():
         if args.unpack:
             code=runpy.run_path(str(Path(__file__).with_name('unpack.py')))['UNPACK']
             text=text.replace(r'GTR\x01\x7f',r'GTR\x01\xff').replace('\nend()\n',code+'\nend()\n')
+        if args.place:
+            text=text.replace(r'GTR\x01\xff',r'GTR\x01\xff\xa6\x01')
         src.write_text(text,encoding='utf8')
         assembled=assemble()
         if args.rim:
@@ -269,6 +276,10 @@ def main():
             stamped=bytearray(stock)
             assert stamped[0x09f0*2:0x09f5*2]==bytes([2,0])*5
             stamped[0x09f0*2:0x09f5*2]=assembled[0x09f0*2:0x09f5*2]
+            if args.place:
+                assert stamped[0x09f5*2:0x09f7*2]==bytes([2,0])*2
+                stamped[0x09f5*2:0x09f7*2]=assembled[0x09f5*2:0x09f7*2]
+                stamped[0xed00*2:0xee00*2]=assembled[0xed00*2:0xee00*2]
             limit=0xf300 if args.scroll else 0xf100
             if args.window:
                 assert stamped[0x2fb*2:0x2fe*2]==bytes([2,0])*3
@@ -292,6 +303,7 @@ def main():
         if args.runs: variant='runs'
         if args.unpack:variant='unpack'
         if args.pairs:variant='pairs'
+        if args.place:variant='place'
         target=OUT/(variant+'.rom')
         target.write_bytes(rom)
         (OUT/(variant+'.lst')).write_bytes((work/(name+'.lst')).read_bytes())

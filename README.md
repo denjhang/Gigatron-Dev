@@ -1,6 +1,6 @@
 # Contra Plus on Gigatron 128K
 
-This branch, `codex/contra-rom`, explores how far a Gigatron can take a scrolling action game in **Mode 2**. The same GT1 runs on the standard **128k7s8** ROM and the experimental **Unpack** ROM. The vCPU handles gameplay, scrolling, sprite composition, music and stage decompression. The loader supplies the initial image and can reload it when the game asks to return to the title.
+This branch, `codex/contra-rom`, explores how far a Gigatron can take a scrolling action game in **Mode 2**. The same GT1 runs on the standard **128k7s8** ROM and the experimental **Unpack**, **Pairs** and **Place** ROMs. The vCPU handles gameplay, scrolling, sprite composition, music and stage decompression. The loader supplies the initial image and can reload it when the game asks to return to the title.
 
 [Play locally](#play-locally) · [Build from source](#build-from-source) · [Performance and tests](#performance-and-tests) · [Technical report](docs/graphics/contra-plus.md) · [PT3 player and downloads](README-PT3.md)
 
@@ -25,7 +25,7 @@ After building the game and staging the ROMs, run this from the repository root.
 python -I emulator/runjs/serve.py --port 8769 contra-plus.gt1
 ```
 
-Open [standard 128k7s8](http://127.0.0.1:8769/?gt1=contra-plus.gt1&rom=gigatron.rom&watch=1), [Unpack](http://127.0.0.1:8769/?gt1=contra-plus.gt1&rom=unpack.rom&watch=1) or the [Pairs experiment](http://127.0.0.1:8769/?gt1=contra-plus.gt1&rom=pairs.rom&watch=1). Check the ROM name and version above the display. The links require a local server. Refresh the page after changing the frontend code.
+Open [Place](http://127.0.0.1:8769/?gt1=contra-plus.gt1&rom=place.rom&watch=1) for the latest experiment. Compare [standard 128k7s8](http://127.0.0.1:8769/?gt1=contra-plus.gt1&rom=gigatron.rom&watch=1), [Unpack](http://127.0.0.1:8769/?gt1=contra-plus.gt1&rom=unpack.rom&watch=1) and [Pairs](http://127.0.0.1:8769/?gt1=contra-plus.gt1&rom=pairs.rom&watch=1) using the same game file. Check the ROM name and version above the display. The links require a local server. Refresh the page after changing the frontend code.
 
 **Loader requirement.** The GT1 carries a `GTB3` trailer for the fourth 32 KiB RAM bank. Use this branch's 128K frontend. A conventional uploader may discard the trailer. ROM feature detection selects compatible drawing and decompression routines, but cannot recover a missing bank.
 
@@ -44,6 +44,7 @@ PROJECT=../../..
 export GLCC_ROOT="$(cygpath -am "$PROJECT/toolchain/glcc-20251127-2.6.37")"
 python -I rom/experiments/column.py --source "$PROJECT/.local/rom/source" --unpack
 python -I rom/experiments/column.py --source "$PROJECT/.local/rom/source" --pairs
+python -I rom/experiments/column.py --source "$PROJECT/.local/rom/source" --place
 python -I games/contra/opening.py --project "$PROJECT" --modes 2 --runs --base2
 python -I games/contra/campaign.py --project "$PROJECT" --base2
 python -I games/contra/campaign.py --project "$PROJECT" --plus
@@ -57,14 +58,16 @@ The goal is to approach **30 actual draws per second** without dropping actors o
 
 | Mode 2 replay | Jungle | Base 1 | Waterfall | Base 2 | Snow bonus | Overall FPS |
 |---|---:|---:|---:|---:|---:|---:|
-| Standard solo | 20.88 | 22.05 | 20.54 | 22.76 | 29.33 | **22.58** |
-| Unpack solo | 27.27 | 21.56 | 20.79 | 22.68 | 29.30 | **24.60** |
-| Standard companion | 15.71 | 19.63 | 17.41 | 19.50 | 27.56 | **18.82** |
-| Unpack companion | 20.90 | 19.22 | 17.41 | 19.47 | 27.36 | **20.57** |
-| Pairs solo | 27.31 | 22.01 | 21.20 | 23.05 | 29.33 | **24.86** |
-| Pairs companion | 21.01 | 19.79 | 17.81 | 19.98 | 27.76 | **20.95** |
+| Standard solo | 20.85 | 22.80 | 20.54 | 23.56 | 29.33 | **22.89** |
+| Unpack solo | 27.24 | 22.31 | 20.79 | 23.48 | 29.30 | **24.96** |
+| Pairs solo | 27.31 | 22.84 | 21.20 | 23.95 | 29.33 | **25.27** |
+| Place solo | 27.31 | 23.08 | 21.55 | 24.15 | 29.36 | **25.42** |
+| Standard companion | 15.69 | 20.17 | 17.41 | 20.08 | 27.56 | **19.04** |
+| Unpack companion | 20.84 | 19.80 | 17.41 | 20.08 | 27.36 | **20.84** |
+| Pairs companion | 20.93 | 20.38 | 17.81 | 20.63 | 27.76 | **21.22** |
+| Place companion | 20.93 | 20.68 | 18.18 | 20.91 | 28.05 | **21.42** |
 
-**Experimental result.** Pairs accelerates the existing transparent sprite call. Every checked Jungle call produced the expected pixels. The sampled Jungle frame sequence differs from Unpack and the companion drew five additional frames. The [Pairs report](docs/graphics/contra-plus.md#pairs-rom-experiment) explains the remaining comparison failure.
+**Experimental result.** Place accelerates sprite positioning in the bases, Waterfall and Snow Field. Pairs and Place have identical draw counts and sampled playfield sequences across all ten stage and route comparisons. In Jungle, ROM timing affects which simulation ticks reach the screen. The [Place report](docs/graphics/contra-plus.md#place-and-the-shared-base-border) explains how the comparison caught a one-pixel alignment error and an incorrect companion pose.
 
 ```sh
 python -I tests/verify.py
@@ -77,6 +80,9 @@ node tests/contra-campaign.mjs unpack --plus --pixels --mate --reload
 node tests/contra-campaign.mjs unpack --plus --reload --exit-demo
 node tests/contra-campaign.mjs unpack --plus --reload --game-over
 node rom/experiments/rows-test.mjs --pairs
+node rom/experiments/rows-test.mjs --place
+node tests/contra-campaign.mjs place --plus --reload --pixels
+node tests/contra-campaign.mjs place --plus --reload --pixels --mate
 node tests/contra-campaign.mjs pairs --plus --reload --pixels --check-spans
 ```
 

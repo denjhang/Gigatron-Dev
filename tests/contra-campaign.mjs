@@ -67,7 +67,28 @@ let active,slide=0;
 let pending=false,checked=0,edgeCount=0,snowChecks=0;
 const audit=process.argv.includes('--pixels');
 const auditRuns=process.argv.includes('--check-spans');
+const timeline=process.argv.includes('--jungle-timeline');
+const captureLogic=Number(process.argv.find(a=>a.startsWith('--logic='))?.slice(8));
+if(captureLogic)assert(timeline&&captureLogic>0&&Number.isInteger(captureLogic));
+const draws=[];
+let previousDraw=0,previousLogic=0,logic=0;
+function recordDraw(scan){
+    const step=r[first.logicFrame];
+    logic+=(step-previousLogic)&255;
+    previousLogic=step;
+    previousDraw=r[first.ticks];
+    const camera=w(first.camera);
+    if(logic===captureLogic){
+        writeFileSync('build/'+folder+'logic-'+name+'-'+logic+'.bin',r);
+        console.log(name,'Captured Jungle RAM at logic',logic);
+        process.exit(0);
+    }
+    draws.push({scan,logic,camera,x:r[first.heroX],y:r[first.heroY],pose:r[first.heroPose],
+        room:r[first.room],lives:r[first.lives],kills:r[first.kills],score:w(first.points),
+        goal:r[first.goal],hold:r[first.hold],pixels:sha(playfield(16+camera))});
+}
 let runChecks=0,runPixels=0;
+let placements=0,placed=null;
 let painting=null;
 function predictRuns(){
     assert.equal(painting,null);
@@ -87,13 +108,17 @@ function predictRuns(){
 }
 if(leave||gameOver)assert(reload&&!audit&&!hot&&leave!==gameOver);
 const changes=new Map();
-function sample(key,left){
-    if(!changes.has(key))changes.set(key,{last:null,frames:0,distinct:0,hash:createHash('sha256')});
-    const meter=changes.get(key),pixels=Buffer.alloc(128*112);
+function playfield(left){
+    const pixels=Buffer.alloc(128*112);
     for(let y=0;y<112;y++){
         const row=r[272+2*y]*256;
         for(let x=0;x<128;x++)pixels[y*128+x]=r[row+((left+x)&255)];
     }
+    return pixels;
+}
+function sample(key,left){
+    if(!changes.has(key))changes.set(key,{last:null,frames:0,distinct:0,hash:createHash('sha256')});
+    const meter=changes.get(key),pixels=playfield(left);
     if(!meter.last||!pixels.equals(meter.last))meter.distinct++;
     meter.frames++;meter.last=pixels;meter.hash.update(pixels);
 }
@@ -233,8 +258,22 @@ for(let f=0;f<36000;f++){
     }
     for(let i=0;i<104200;i++){
         cpu.tick();
+        if(audit&&cpu.pc===0xed00&&starts===2){
+            assert.equal(name,'place','Unexpected extended ROM call');
+            const x=r[162],y=r[163],width=r[174],height=r[175],scroll=r[late.phase];
+            assert(x<128&&y>0&&y<=112&&width>0&&width<=16&&height>0&&height<=24);
+            placed=128+Math.max(0,Math.min(128-width,x-(width>>1)))+
+                256*(16+(Math.max(0,y-height)+scroll)%112);
+            placements++;
+        }
         if(auditRuns&&cpu.pc===0xfa00)predictRuns();
         if(cpu.pc!==0x307)continue;
+        if(timeline&&starts===1&&r[first.ticks]!==previousDraw&&
+           r[first.state]===4&&!r[first.busy]&&!w(first.finish))recordDraw(f);
+        if(placed!==null){
+            assert.equal(w(24),placed,'Native sprite position');
+            placed=null;
+        }
         // An IRQ can fetch vCPU instructions while SYS_Runs is suspended.
         // Compare only on the return to the instruction after the SYS.
         if(painting&&w(22)===((painting.code&0xff00)|((painting.code+2)&255))){
@@ -270,6 +309,14 @@ for(let f=0;f<36000;f++){
             assert.deepEqual([...r.slice(layout.overlayMatch.address,layout.overlayMatch.address+16)],layout.overlayMatch.data);
             match(512,program.slice(0,1280));match(32768,program.slice(1280));
             console.log(name,'continuation unpacked at scan',f);
+            if(timeline){
+                assert(!captureLogic,'Requested logic tick had no completed draw');
+                assert(draws.length>1000&&stops>0);
+                const filename='build/'+folder+'jungle-'+name+(mate?'-mate':'-solo')+'.json';
+                writeFileSync(filename,JSON.stringify({rom:name,gt:sha(gt),mate,draws}));
+                console.log(name,'Jungle completed draws',draws.length,'logic',logic);
+                process.exit(0);
+            }
         }
         starts++;
     }
@@ -411,6 +458,10 @@ for(let f=0;f<36000;f++){
     }
 }
 assert.deepEqual([...stages],plus?[1,2,3,4,5]:extended?[1,2,3,4]:[1,2,3]);
+if(audit&&plus&&name==='place'){
+    assert(placements>1000&&placed===null);
+    console.log('Native sprite placements',placements);
+}
 if(auditRuns){
     assert(runChecks>0);
     console.log(name,'campaign spans checked',runChecks,'pixels',runPixels);

@@ -215,6 +215,14 @@ def data(project,out,preview=False,extended=False,bonus=False,shots=None):
         sets[1].extend([0x7c,0x7d,0x7e])
     for stage,lines in enumerate(layers):
         phase=stage&1
+        if bonus and not phase:
+            # The two bases share a static border during the approach.
+            # Only the boss (screen 6) and the first room need full draws.
+            for screen in range(1,6):
+                for y in range(14):
+                    for x in range(16):
+                        if 2<=y<12 and 2<=x<14:continue
+                        assert lines[14*screen+y][x][0]==lines[y][x][0], (stage,screen,x,y)
         cells=list(dict.fromkeys(c for line in lines for c,_ in line))
         atlas=(len(lines)*32+255)&~255
         end=atlas+((len(cells)+31)//32)*2048
@@ -338,7 +346,7 @@ def indexed_art(src,start,end):
     print('4x4 colors',len(colors),'shapes',len(shapes),'variants',len(colors)-len(shapes))
     return out
 
-def pack(src,dictionary=b'',mutable=()):
+def pack(src,dictionary=b'',mutable=(),*,candidates=96):
     """Shortest parse using literals and nonoverlapping near and far copies.
 
     The optional dictionary precedes the output. Matches must exclude every
@@ -348,7 +356,12 @@ def pack(src,dictionary=b'',mutable=()):
     src=bytes(dictionary)+bytes(src)
     start=len(dictionary)
     n=len(src)
-    seen=defaultdict(lambda:deque(maxlen=96))
+    seen=defaultdict(lambda:deque(maxlen=candidates))
+    # Limit each dictionary match at the next mutable byte in O(1).
+    safe=[start]*(start+1)
+    if mutable:
+        for p in range(start-1,-1,-1):
+            safe[p]=p if p in mutable else safe[p+1]
     cost=[0]+[n*2]*n
     prev=[None]*(n+1)
     for pos in range(start-2):
@@ -366,10 +379,7 @@ def pack(src,dictionary=b'',mutable=()):
             d=i-pos
             limit=min(n-i,d,67)
             if pos<start:
-                limit=min(limit,start-pos)
-                if mutable:
-                    for hole in mutable:
-                        if pos<=hole<pos+limit:limit=hole-pos
+                limit=min(limit,safe[pos]-pos)
             if limit<=longest or src[pos+longest]!=src[i+longest]:continue
             k=3
             while k<limit and src[pos+k]==src[i+k]:k+=1
@@ -473,7 +483,8 @@ def build(project,out,preview,extended=False,recycle=False):
     bank[:2]=b'G3'
     bank[6]=pages
     bank.extend(image[0x8100:0x8200]+image[0x500:0x600])
-    bank.extend(pack(program,dictionary,holes))
+    depth=2048 if recycle else 96
+    bank.extend(pack(program,dictionary,holes,candidates=depth))
     print('overlay',len(program),'packed',len(bank)-768)
     pieces={}
     if recycle:
@@ -489,7 +500,7 @@ def build(project,out,preview,extended=False,recycle=False):
             pos+=len(raw)+(len(raw)+62)//63+1
             poses.extend(raw)
         assert 0x4200+len(poses)<=0x7c00
-        bank.extend(pack(poses,first[0x800:0x4200]))
+        bank.extend(pack(poses,first[0x800:0x4200],candidates=depth))
         assert pos<=len(bank)
         print('recycled sprite bytes',len(poses),'packed',len(bank)-(int.from_bytes(bank[8:10],'little')-32768))
         layout['recycled']=[768,pos]
@@ -500,12 +511,17 @@ def build(project,out,preview,extended=False,recycle=False):
             m=n+256*raw[2]
             for j,chunk in enumerate([bytes(raw[:n]),bytes(raw[n:m]),bytes(raw[m:])]):
                 ptr=16+6*i+2*j
-                if chunk not in pieces:
-                    pieces[chunk]=len(bank)
-                    packed=pack(chunk)
+                # stage_art expands map, sprites and atlas consecutively.
+                # Keep shared sprites independent of each room's map, but
+                # allow a private atlas to read both preceding blocks.
+                history=bytes(raw[:m]) if recycle and j==2 else b''
+                key=(chunk,history) if history else chunk
+                if key not in pieces:
+                    pieces[key]=len(bank)
+                    packed=pack(chunk,history,candidates=depth)
                     print('stage',2+i,'part',j,'packed',len(packed))
                     bank.extend(packed)
-                bank[ptr:ptr+2]=((32768+pieces[chunk])&65535).to_bytes(2,'little')
+                bank[ptr:ptr+2]=((32768+pieces[key])&65535).to_bytes(2,'little')
             continue
         assert len(bank)<32768,len(bank)
         bank[2+2*i:4+2*i]=(32768+len(bank)).to_bytes(2,'little')

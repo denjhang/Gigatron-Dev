@@ -125,6 +125,84 @@ The last command needs matching Unpack logs with the prefix `build/plus/clip`. I
 
 The full solo run with `--check-spans --pixels` checked 10,417 calls writing 925,789 pixels. The independent Waterfall and Snow compositors checked 626 and 1,001 images. The older standalone `contra.gt1` replay completed Jungle on Pairs with 950 points. With both standalone builds present, `node tests/contra-rom-audio.mjs build --pairs` compared 372 shot rows, 379 noise rows and 4,048 score rows successfully against the reference player. These are event checks, not waveform identity or a listening test.
 
+## Place and the shared base border
+
+[Play with Place](http://127.0.0.1:8769/?gt1=contra-plus.gt1&rom=place.rom&watch=1). The ROM SHA-256 is `44a34be5ec0cd4335fe55904d1e6aaa6bc4111ce82a1fcd2c4bec96b0b46f0cb`. The 72,568-byte GT1 SHA-256 is `de2981b1999c6b42347c49d50b319862ed8b5eae4224cd1c1439a53227014db3`.
+
+### Native sprite coordinates
+
+SYS_Place at $ED00 consumes 60 native clocks including SYS entry and return. It takes a bottom-centre anchor in R9, viewport origin in R11, viewport dimensions in R12, sprite dimensions in R15 and vertical phase in the low byte of vAC. Each packed pair holds x or width in the low byte. The caller checks the anchor before entry. The window can measure up to 128 by 128, the sprite must fit it and the width is limited to 63. The vertical phase must be below the row count. The result is the page-pitched top-left address in vAC. The call clamps the left edge to the interval from zero through window width minus sprite width, clamps the top edge at zero, then rotates the top row. The renderer still splits a sprite crossing the last physical row.
+
+Only $09F5–$09F6 and $ED00–$EDFF differ from Pairs. The GT1 requires the existing GTR signature, ABI 1 and the full first capability byte before reading the extension tag $A6 at $09F5. Bit zero at $09F6 then enables Place. A test build checked just one bit at $09F5 and mistook an old ROM's NOP slot for a capability. The explicit tag fixes that failure. The startup probe installs a 23-byte sequence into RAM once. The portable placement code remains untouched on other ROMs.
+
+The native test covers 28,928 placements including every Waterfall phase. The campaign test calculates the expected address independently at each native call and checks the returned vAC. It rejects a new call on an older image.
+
+### Memory and room transitions
+
+The Plus compressor looks back through up to 2,048 matching candidates. A precomputed boundary prevents dictionary copies from including mutable bytes. Stage loading expands the map and sprite data into adjacent RAM before decoding the atlas. The compressor can now refer to both blocks when encoding the atlas. Unchanged sprites still share a stream between stages. No new runtime decoder is required.
+
+Compression alone recovered 268 bytes in bank 3. With the new code installed, 32,522 bytes are occupied and **246 bytes remain free**. The independent decoder reconstructs every two-bit row and compares all four atlases to their live byte layouts.
+
+Both bases have a two-cell border that is identical across the first six backgrounds. The build checks all those cells. The first room and boss still draw all 224 cells. Intermediate changes restore the old moving layers, draw the central 120 cells and publish the remaining dirty rectangles with the regular frame. Each transition retains the original animation steps.
+
+### Comparing Jungle at the same simulation time
+
+The previous comparison sampled the playfield on video boundaries. Jungle can advance two simulation steps before one draw, so two different ROMs can finish at the same logic tick after different numbers of draws. The additional test records each completed draw at the next vCPU fetch. It compares the whole 128×112 playfield, player state, camera, score, kills and demo position at every common tick. It reports how many draws only occurred on one route. The original scan-based comparison remains available.
+
+Before the fixes, two shared ticks differed. At solo tick 1,478 the camera had moved before a direction reversal. Reusing the old sprite position placed the player one pixel too far right. At companion tick 3,440 the AI took a previous simulation step's scroll as current movement. The fast slide now requires the lead player to be at the scroll anchor, and the companion checks the scroll delta for its own step.
+
+On the updated GT1, both previously failing ticks matched. Unpack and Pairs agreed on all 2,315 shared solo draws and all 1,954 shared companion draws. Solo had 18 Unpack-only and 20 Pairs-only draws. Companion had 41 and 44 respectively. The complete sampled sequences therefore still differ. Place matched all 1,942 solo and 1,831 companion draws also made by the standard ROM and completed an additional 393 and 167 draws respectively.
+
+### Measured impact
+
+| ROM | Solo before | Solo after | Companion before | Companion after |
+|---|---:|---:|---:|---:|
+| Standard | 22.58 | 22.89 | 18.82 | 19.04 |
+| Unpack | 24.60 | 24.96 | 20.57 | 20.84 |
+| Pairs | 24.86 | 25.27 | 20.95 | 21.22 |
+| Place | — | 25.42 | — | 21.42 |
+
+The previous GT1 is the replay build at 9703409. The [stage table](../../README.md#performance-and-tests) gives the new measured rates. Relative to the previous build, the first-stage fixes cost up to 0.08 FPS in Jungle. Strict comparisons against that build flag the changed Jungle frames and timing. The remaining four sections kept their playfield hashes and draw counts on all three existing images.
+
+With the new GT1 held constant, Place and Pairs matched on all ten playfield sequences and draw counts. No section needed additional video scans. The two Place runs checked 16,005 solo and 19,651 companion placement calls. The other ROMs made zero calls. The overall rate is still below 30 FPS. Waterfall is the slowest solo section at 21.55 draws per second, with 19.97 distinct sampled playfield images per second.
+
+```sh
+python -I rom/experiments/column.py --source ../../../.local/rom/source --place
+node rom/experiments/rows-test.mjs --place
+for image in stock unpack pairs place
+do
+  node tests/contra-campaign.mjs "$image" --plus --jungle-timeline
+  node tests/contra-campaign.mjs "$image" --plus --jungle-timeline --mate
+done
+python -I tests/contra-compare-jungle.py unpack pairs
+python -I tests/contra-compare-jungle.py stock place
+python -I tests/contra-compare-jungle.py pairs place
+for image in pairs place
+do
+  node tests/contra-campaign.mjs "$image" --plus --pixels --reload >"build/plus/anchorsolo$image.log"
+  node tests/contra-campaign.mjs "$image" --plus --pixels --reload --mate >"build/plus/anchormate$image.log"
+done
+python -I tests/contra-compare-routes.py build/plus/anchor build/plus/anchor --place
+```
+
+To inspect one completed draw, add `--logic=1478` to the solo timeline command. It saves a local RAM snapshot in the build directory and stops there.
+
+### Replay and compatibility checks on Place
+
+The older standalone Jungle GT1 finished its solo demo on Place with 950 points and returned to the title. The Plus test for Game Over clears the demo flag in Base 1 so enemy fire can take all three lives. After 300 video frames on the card, Start returned to the title and a new manual game began in Jungle. Separate runs checked leaving the demo with A on Unpack solo and standard companion. The standard solo run with the older loader returned to Base 1 after victory.
+
+The standalone audio test on Place matched the Preview 6 reference on 372 gunshot rows, 379 noise rows and 4,048 score events. The noise comparison checks pitch, gain, attenuation and key. It allows the write position within a tick to vary. This test does not establish identical audio waveforms across the campaign.
+
+These checks use the emulator core and the loader test harness. HTTP checks verified the locally served files. Physical hardware and a full browser session remain unverified.
+
+```sh
+node tests/contra-opening.mjs build --demo --profile --rom-lab=place --solo
+node tests/contra-campaign.mjs place --plus --reload --game-over
+node tests/contra-campaign.mjs unpack --plus --reload --exit-demo
+node tests/contra-campaign.mjs stock --plus --mate --reload --exit-demo
+node tests/contra-rom-audio.mjs build --place
+```
+
 ## Reproduction
 
 Use the same local cartridge, assembly archive and ROMs as the four-stage build. The artwork test requires a baseline build in `build/base2`. Run these commands from the research worktree.

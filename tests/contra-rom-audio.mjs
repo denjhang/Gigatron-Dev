@@ -22,7 +22,9 @@ function capture(mode,options){
 for(const mode of ['shot','noise','score']){
     const expected=capture(mode,[]);
     const cases=[['--runs'],['--runs','--rom-lab=runs']];
-    if(process.argv.includes('--pairs'))cases.push(['--runs','--rom-lab=pairs']);
+    for(const variant of ['pairs','place']){
+        if(process.argv.includes('--'+variant))cases.push(['--runs','--rom-lab='+variant]);
+    }
     for(const args of cases){
         const actual=capture(mode,args);
         assert.deepEqual(Object.keys(actual),Object.keys(expected));

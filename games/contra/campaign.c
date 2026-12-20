@@ -11,7 +11,11 @@ extern volatile __near byte gameFrame,pad,jumpSerial,fireSerial,muted;
 extern void audio_start(void),play_tick(void),first_stage(void),overlay_boot(void);
 extern void stage_art(unsigned),rect_fill(unsigned,unsigned,unsigned);
 extern void transfer(unsigned,unsigned,unsigned);
+#if BONUS
+extern void terrain_band(unsigned,unsigned,unsigned,unsigned,unsigned);
+#else
 extern void terrain_band(unsigned,unsigned,unsigned,unsigned);
+#endif
 extern void draw_pose(unsigned,unsigned,unsigned),map_rows(unsigned,unsigned);
 extern int features(void);
 
@@ -154,12 +158,32 @@ static void backdrop(byte n)
     int i;
     unsigned row=INDOOR?14*n:cam>>3;
 #if BONUS
+    byte inset=0,count=16;
+    unsigned at,span;
     if(stage==SNOW)row=14*n;
+    if(INDOOR&&n<6&&(room||n)){
+        /* Restore all moving layers before reusing the static border.
+           The packer checks it against every non-boss screen. */
+        used=0;
+        if(retained)erase();
+        inset=16;count=12;
+    }else
 #endif
-    phase=0;map_rows(0,rowsPath);used=retained=0;dirtyEnd=(unsigned)changes;
+    {
+        phase=0;map_rows(0,rowsPath);used=retained=0;dirtyEnd=(unsigned)changes;
+    }
+#if BONUS
+    at=0x8000+32*row;
+    if(inset)at+=68;
+    span=POS(count<<3,8);
+    for(i=16+inset;i<128-inset;i+=8,at+=32){
+        terrain_band(POS(origin+inset,i),at,0,0x808,count);
+        if(shadow)transfer(POS(inset,i),POS(128+inset,i),span);
+#else
     for(i=0;i<14;i++){
         terrain_band(POS(origin,16+8*i),0x8000+32*(row+i),0,0x808);
         if(shadow)transfer(POS(0,16+8*i),POS(128,16+8*i),0x880);
+#endif
         music();
     }
     hud();
@@ -607,7 +631,11 @@ static void climb(int top)
         if(!phase)phase=112;
         if(n>phase)n=phase;
         phase-=n;cam-=n;
+#if BONUS
+        terrain_band(POS(origin,16+phase),0x8000+((cam>>3)<<5),(cam&7)<<8,POS(8,n),16);
+#else
         terrain_band(POS(origin,16+phase),0x8000+((cam>>3)<<5),(cam&7)<<8,POS(8,n));
+#endif
         if(shadow)transfer(POS(0,16+phase),POS(128,16+phase),POS(128,n));
     }
 }

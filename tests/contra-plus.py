@@ -59,7 +59,6 @@ def verify(project):
         assert m == end
         header, end = read_stream(bank, m)
         assert a == end
-        _, end = read_stream(bank, a)
         art = (plus / f'campaign-art{i}.bin').read_bytes()
         cut = (header[1]-128)*256
         assert header[3:] == art[:header[0]*256]
@@ -74,6 +73,16 @@ def verify(project):
                 cache.extend(row)
             cache.append(0)
         assert read_stream(cache, s-start)[0] == data
+        atlas, end = read_stream(bank, a, header+data)
+        # Independently render the four-color cells from their two-bit rows.
+        offset = len(header)-3
+        assert len(atlas)*2 == cut-offset
+        for k in range(0,len(atlas),8):
+            palette=atlas[k:k+4]
+            dst=offset+(k//512)*1024+(k%512)//2
+            for y,indices in enumerate(atlas[k+4:k+8]):
+                row=bytes(palette[(indices>>shift)&3] for shift in (6,4,2,0))
+                assert row==art[dst+256*y:dst+256*y+4], (i,k,y)
         if i < 3:
             old = (base / f'campaign-art{i}.bin').read_bytes()
             assert old[:cut] == art[:cut]

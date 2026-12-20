@@ -20,9 +20,8 @@ def read_route(prefix, route, rom):
     return hashes, counts
 
 
-def compare(baseline, candidate, pairs=False):
+def compare(baseline, candidate, variants):
     errors = []
-    variants = [('unpack','pairs')] if pairs else [('stock','stock'),('unpack','unpack')]
     for previous,rom in variants:
         for route in ('solo', 'mate'):
             name = f'{rom} {route}'
@@ -49,6 +48,13 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('baseline', help='Log prefix before solo or mate and ROM name')
     parser.add_argument('candidate', help='Log prefix for the new build')
-    parser.add_argument('--pairs',action='store_true',help='Compare Unpack with Pairs on identical game binaries')
+    modes=parser.add_mutually_exclusive_group()
+    modes.add_argument('--pairs',action='store_true',help='Compare Unpack with Pairs on identical game binaries')
+    modes.add_argument('--place',action='store_true',help='Compare Pairs with Place')
+    modes.add_argument('--same',choices=('pairs','place'),help='Compare GT1 builds on one experimental ROM')
     options = parser.parse_args()
-    compare(options.baseline, options.candidate, options.pairs)
+    variants=[('stock','stock'),('unpack','unpack')]
+    if options.pairs:variants=[('unpack','pairs')]
+    if options.place:variants=[('pairs','place')]
+    if options.same:variants=[(options.same,options.same)]
+    compare(options.baseline, options.candidate, variants)

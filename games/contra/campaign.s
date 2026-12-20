@@ -166,9 +166,9 @@ def scope():
         label('.template');LDWI(0);ADDW(R8);STW(T2);ADDSV(3,T3);COPYN(1)
 
     def rows():
-        # dst, map address, pixel offset within cell, size
+        # dst, map address, pixel offset within cell, size, cell count
         nohop();label('terrain_band');switch(2)
-        MOVQB(16,R12)
+        if not RECYCLE:MOVQB(16,R12)
         label('.cell')
         DEEKV(R9);ADDW(R10);STW(T3);MOVW(R8,T2);LDW(R11);BLIT()
         ADDSV(2,R9);ADDSV(8,R8);DBNE(R12,'.cell')
@@ -212,6 +212,9 @@ def scope():
         if RECYCLE:LDW(R11);ADDW('sizes')
         else:LDWI('sizes');DEEK();ADDW(R11)
         DEEK();STW(R15);STXW(R16,'extent')
+        if RECYCLE:
+            label('place_entry')
+            portable=pc()
         LD(R15);STW(R12);ADDWI('.half');PEEK();STW(R13)
         LD(R9);SUBW(R13);BGE('.positive');LDI(0)
         label('.positive');STW(R14);ADDW(R12);SUBI(128);BLE('.fits')
@@ -229,6 +232,9 @@ def scope():
             LDWI('phase');PEEK();ADDW(R12)
             SUBI(112);BGE('.wrapFoot');ADDI(112)
         label('.wrapFoot');ADDI(16);ST(R14+1)
+        if RECYCLE:
+            assert pc()-portable>=23
+            label('place_done')
         LDW(R14);STW(R8);STXW(R16,'saved')
         MOVW(R15,R10);MOVW(R18,R9)
         LD(R16);ADDI(2);ST('used');ST('retained')
@@ -332,8 +338,27 @@ def scope():
         nohop();label('features')
         for i,b in enumerate(b'GTR\x01'):
             LDWI(0x09f0+i);LUP(0);XORI(b);BNE('.stock')
-        LDWI(0x09f4);LUP(0);RET()
+        LDWI(0x09f4);LUP(0)
+        if RECYCLE:
+            # The native template assumes the centered shadow viewport.
+            # Install it once in writable RAM, never branch on a ROM
+            # feature in the per-sprite portable path.
+            XORI(255);BNE('.older')
+            # A legacy LUP into a NOP slot can return the index itself.
+            # Require the extension tag before interpreting its flag byte.
+            LDWI(0x09f5);LUP(0);XORI(0xa6);BNE('.full')
+            LDWI(0x09f6);LUP(0);ANDI(1);BEQ('.full')
+            MOVIW('place_native',T3);MOVIW('place_entry',T2);COPYN(23)
+            label('.full');LDI(255);RET()
+            label('.older');XORI(255)
+        RET()
         label('.stock');LDI(0);RET()
+        if RECYCLE:
+            label('place_native')
+            native=pc()
+            MOVIW(0xed00,'sysFn');MOVIW(0x1080,R11);MOVIW(0x7080,R12)
+            LD('phase');SYS(60);STW(R14);LDI(0);JEQ('place_done')
+            assert pc()-native==23
 
     def rotate():
         nohop();label('map_rows')
@@ -380,6 +405,8 @@ def scope():
 
     code=[('IMPORT',key) for key in ['ringTable','priorXY','priorID','saved','extent']]
     if RECYCLE:
+        for symbol in ['place_entry','place_done','place_native']:
+            code.append(('EXPORT',symbol))
         code.extend([('EXPORT','replay'),('CODE','replay',replay),('PLACE','replay',0x200,0x6ff)])
         code.extend([('EXPORT','prepare_runs'),('CODE','prepare_runs',prepare_runs),('PLACE','prepare_runs',0x200,0x6ff)])
         for index,raw in SHOTS.items():
