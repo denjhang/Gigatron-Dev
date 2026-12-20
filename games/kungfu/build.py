@@ -506,7 +506,10 @@ with (OUT/'screens.h').open('w') as h:
             assert rows[116]==rows[0]
             encode(h,'arenaPages',[bytes(pages[:56])])
             if not opts.reference:
-                pages[116]=8
+                # Two black footer pages hold Chen's previous swing while
+                # the renderer replaces the links and the fist underneath.
+                assert rows[117]==rows[118]==rows[0]
+                pages[116:119]=[8]*3
                 for tag,table in [('blankMap',[127]*120),('plainMap',range(8,128)),('arenaMap',pages)]:
                     encode(h,tag,[bytes(v for p in table for v in (p,0))])
             # The mirrored staff poses are extracted individually below.

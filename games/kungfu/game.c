@@ -116,6 +116,8 @@ extern void blit(unsigned dst,const byte *src,unsigned size);
 extern void present(unsigned dst,const byte *src,unsigned size);
 extern void walk_copy(unsigned dst,const byte *src,unsigned size);
 extern void fan_copy(unsigned dst,const byte *src,unsigned size);
+extern void hold_chain(unsigned dst,unsigned size);
+extern void show_chain(void);
 extern void chain_copy(unsigned dst,const byte *src,unsigned size);
 #else
 #define present blit
@@ -350,33 +352,38 @@ static void extend_chain(void) {
    two scanlines under each stretch of links before compositing it. */
 static void chain_picture(byte prior) {
     byte w,right,x,skip=0;
-    unsigned y=0x5600;
+    unsigned y=0x4e00+((unsigned)state<<10);
     if (links && age==9 && lineWidth) {
         /* The chain hand appears one tick before the background links.
            The guard's spinning links have not changed yet. */
-        chain_copy(0x5610+((unsigned)(state-2)<<10)+(enemy>>1)+(facing?12:-12),(const byte*)0x76b9,0x0204);
+        chain_copy(y+(enemy>>1)+(facing?28:4),(const byte*)0x76b9,0x0204);
         chain_copy(lineAddr,(const byte*)(facing?0x76b8:0x78e0-lineWidth),0x0200+lineWidth);
         return;
     }
     if (links && age>=10) {
-        byte len=links;
+        byte len=links,edge=(leeX>>1)+22;
         right=facing;
         if (!returning) len--;
         w=4*len+3;
-        y=0x5600+((unsigned)(state-2)<<10);
         x=right?28+(enemy>>1):8+(enemy>>1)-w;
-        if (!right && !jump && x<(leeX>>1)+22 && x+w>(leeX>>1)+22) {
-            skip=(leeX>>1)+22-x;
+        if (!right && !jump && x<edge && x+w>edge) {
+            skip=edge-x;
             x+=skip;
             w-=skip;
         }
     } else {
-        byte a=swing&7;
-        if (a>=4) a=7-a;
+        static const byte widths[]={3,7,11,15,15,11,7,3};
+        y=0x5600;
         right=swing&8;
-        w=4*a+3;
+        w=widths[swing&7];
+#if REFERENCE
         x=20+(prior>>1)-(facing?4:0);
         if (swing==11 && state>=2) x+=facing?-8:8;
+#else
+        /* WebNES puts the guard chain behind the raised hand on
+           either side. Its inner edge is 12 GT columns off centre. */
+        x=(prior>>1)+((state>=2 && (swing&7)==3) ? (facing?4:28) : (facing?16:20));
+#endif
         if (!right) x-=w;
 #if !REFERENCE
         /* These two spinning rows are background tiles on the PPU.
@@ -583,6 +590,14 @@ publish:
        Include them in the same transfer as the moving opponent. */
     if (life && !jump && !shake)
         blit(base+marker-1,(const byte*)(0x74b6+12*(popup-1)),0x020c);
+    /* Two distant fighters can span almost the whole floor. The
+       beam can overtake a 98-column copy before it reaches the hand.
+       Each actor and its old footprint fit in the outer 44 columns. */
+    if ((byte)size>88) {
+        present(0x5400+l,(const byte*)(base+l),0x142c);
+        l=r-44;
+        size=0x142c;
+    }
 #endif
     present(0x5400+l,(const byte*)(base+l),size);
 }
@@ -1716,9 +1731,10 @@ step:
                 }
                 freeze=44;
                 cool=64;
-                /* A grounded hit can coincide with Wang leaving guard.
-                   Lee is stationary. Copy the changed guard rows once and
-                   restore his opaque spans, without first erasing him. */
+#if REFERENCE
+                /* Preserve the timing of the NES comparison recording.
+                   Release builds composite both fighters below. Drawing
+                   Wang first can expose the gap in Lee's low kick. */
                 if (dirty && level==1 && state>=3 && state==loaded && !facing &&
                         !jump && oldpose==pose && !(pose==4 && anim[4]==7)) {
                     other=staff;
@@ -1726,6 +1742,7 @@ step:
                     paint(0x5708+(x>>1),2*pose+(x&1));
                     continue;
                 }
+#endif
             }
         }
         /* Resolve contact before sprite copies so sound and HUD are on time. */
@@ -1800,8 +1817,14 @@ step:
             pendingTao=0;
             dirty=1;
         }
-        /* Consume every pad sample. Under load combine consecutive
-           in-flight transfers, leaving the hit and takeoff untouched. */
+        /* Publish the first rising pose and the completed landing.
+           Chen's two held link rows otherwise have to be copied for
+           each intermediate turn, even when the feet stay grounded.
+           Keep every input, collision and hit-stop tick. */
+        if (level==3 && !freeze && (jump>=51 || (jump<=4 && (turn || jump)))) {
+            if (!jump) oldpose=pose;
+            goto defer;
+        }
         /* On later rounds a walking opponent can advance every two
            ticks. When facing left the compositor redraws both bodies.
            Merge at most one moving step into the next pair of poses. */
@@ -1819,6 +1842,7 @@ step:
                 ((jump&2) || (jump>=21 && jump<=33 && (jump&4) && (byte)(ticks-t)>=3))))) ||
              (!jump && oldpose<7 && (pose==oldpose || (pose<2 && oldpose<2)) &&
                 ((t&3) || ((t&4) && (byte)(ticks-t)>=4))))) {
+defer:
             drawBall=0;
             if (dirty || (!jump && (next!=x || pose!=oldpose))) pendingTao=1;
             if (state<2 && (t&1)) swing++;
@@ -1844,7 +1868,7 @@ step:
                 continue;
             }
 restore_chain:
-            chain_copy(lineAddr,(const byte*)0x7cb8,0x0200+lineWidth);
+            hold_chain(lineAddr,0x0200+lineWidth);
             lineWidth=0;
         }
         /* Retire the previous fireball or shuriken even if neither
@@ -2017,7 +2041,14 @@ weapons:
         if (drawBall) render_ball();
         if (level==3) {
             if (state==2 && age>=2) swing=facing?3:11;
+#if !REFERENCE
+            /* WebNES removes the overhead links during a close strike
+               or hit stop. A ranged strike has its own link count. */
+            if (links || (state<3 && !stun)) chain_picture(prior);
+            show_chain();
+#else
             chain_picture(prior);
+#endif
             if (state<2 && (t&1)==(!REFERENCE)) swing++;
         }
     }

@@ -326,10 +326,11 @@ for(let i=0;i<duration;i++){
  else if(demo)cmd=0;
  else if(v('bonus')&&v('enemy')===255){
   cmd=0;
-  // The Mode 1 pad needs time for pending inputs. Step left between
-  // throws to separate close pairs on the route starting at stage 99.
-  const wrapBonus=mode===1&&!bonusOnly;
-  const reachFast=wrapBonus?50:40,reachSlow=wrapBonus?43:35;
+  // Account for the controller latch and Mode 1's longer input queue.
+  // From stage 03 step left between throws to separate the close pair.
+  const lead=mode===1?2+((v('ticks')-v('fightTick'))&255):2;
+  const reachFast=bonusOnly?41+2*lead:mode===1?50:40;
+  const reachSlow=bonusOnly?36+lead:mode===1?43:35;
   let best=256;
   for(let j=0;j<3;j++){
    const t=ram[vars.fan+j],u=ram[vars.fanX+j],gap=t&64?x-u:u-x;
@@ -337,7 +338,8 @@ for(let i=0;i<duration;i++){
     best=gap;cmd=(t&64?2:1)|(j===0?64:j===1?128:68);
    }
   }
-  if(wrapBonus&&!cmd&&(!v('thrown')||x>112))cmd=2;
+  const stop=bonusOnly?(mode===1?88+lead:88):112;
+  if((mode===1||bonusOnly)&&!cmd&&(!v('thrown')||x>stop))cmd=2;
  }else if(mode===1&&!bonusOnly&&(l===3||(l===1&&v('lives')<2))){
   // Mode 1 can miss the same jumping approach on every retry.
   // High kick just outside Chen's reach, or after losing a life to Wang.
@@ -394,6 +396,7 @@ if(shotStage){
  assert(groups.fight.maxLag<16,'Chen input backlog');
 }else if(bonusOnly){
  assert.deepEqual(wins,[3]);
+ assert.deepEqual(bonusHits,[10]);
  assert.equal(v('level'),4);
  assert(groups.bonus.refreshes>300);
  assert(groups.bonus.maxLag<16,'bonus input queue overrun');

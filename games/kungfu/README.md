@@ -1,6 +1,6 @@
 # GT Kung Fu · Build and test guide
 
-[Download both builds and the source](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.20-preview.4/GT-Kung-Fu-128K7-2026.12.20-preview.4.zip) · [Controls](../../README.md#controls) · [Main screenshot gallery](../../README.md#mode-1-screenshots) · [Frame rates](#performance)
+[Preview 4 archive with source](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.20-preview.4/GT-Kung-Fu-128K7-2026.12.20-preview.4.zip) · [Controls](../../README.md#controls) · [Main screenshot gallery](../../README.md#mode-1-screenshots) · [Frame rates](#performance)
 
 | Stage 1 · Wang | Stage 3 · Chen |
 | :---: | :---: |
@@ -64,30 +64,30 @@ The first build uses WebNES to capture source frames, audio events and character
 
 ## Performance
 
-The target is one fighter animation update every two game ticks, or about 30 updates per second. A VGA refresh takes 104,200 cycles at 6.25 MHz, giving 59.98 Hz. The two short captures cover the first 9,799 refreshes. The long capture follows the same demo for ten minutes. The table includes only active gameplay and excludes introductions, knockouts, results and scene changes.
+The table covers the branch builds with Chen's chain fix. The target is one fighter animation update every two game ticks, or about 30 updates per second. A VGA refresh takes 104,200 cycles at 6.25 MHz, giving 59.98 Hz. The two short captures cover the first 9,799 refreshes. The long capture follows the same demo for ten minutes. The table includes only active gameplay and excludes introductions, knockouts, results and scene changes.
 
 | Measurement | Mode 2 opening | Mode 1 opening | Mode 1, 10 min |
 | --- | ---: | ---: | ---: |
-| Active refreshes | 5,285 | 5,340 | 18,769 |
-| Logic ticks per second divided by two | 29.93 | 29.64 | 29.76 |
-| Arena changes outside hit pauses | 29.22 fps | 20.28 fps | 19.87 fps |
-| Arena changes including hit pauses | 21.28 fps | 17.54 fps | 16.87 fps |
-| Fights only, including hit pauses | 20.72 fps | 17.97 fps | 17.36 fps |
-| Bonus round only | 24.79 fps | 14.85 fps | 14.28 fps |
-| Peak backlog in ticks | 13 | 28 | 36 |
-| Monitored transfers | 3,687 | 2,124 | 7,219 |
-| Continuous music intervals checked | 7,845 | 7,932 | 29,034 |
-| Sound effect updates checked | 2,089 | 2,191 | 8,053 |
+| Active refreshes | 5,287 | 5,337 | 18,766 |
+| Logic ticks per second divided by two | 29.92 | 29.65 | 29.77 |
+| Arena changes outside hit pauses | 27.82 fps | 18.48 fps | 17.73 fps |
+| Arena changes including hit pauses | 20.43 fps | 16.26 fps | 15.35 fps |
+| Fights only, including hit pauses | 19.77 fps | 16.50 fps | 15.55 fps |
+| Bonus round only | 24.62 fps | 14.77 fps | 14.26 fps |
+| Peak backlog in ticks | 14 | 28 | 36 |
+| Monitored transfers | 3,619 | 2,007 | 6,737 |
+| Continuous music intervals checked | 7,847 | 7,929 | 29,029 |
+| Sound effect updates checked | 2,090 | 2,201 | 8,063 |
 
 The [pressure test](../../tests/kungfu-pressure.mjs) compares rows 48 through 95 of the 160 × 120 arena with the previous VGA refresh. A changed pixel counts that refresh once. Dividing by the time spent in each group gives its visible change rate. A moving chain can register changes while Lee holds a pose. Hit pauses reduce the average. Compare the opening columns to isolate the effect of video mode. The longer capture includes faster opponents and different bonus patterns.
 
 The backlog is the difference between the interrupt tick count and the last processed combat tick. It excludes browser and display latency. Mode 2 buffers 32 input samples and Mode 1 buffers 64. A larger queue protects pending inputs, though the player can still feel a delay while the game catches up.
 
 - **Mode 2** combines half steps within a pixel column, reuses the background under a stationary chain and redraws only the affected area when a fireball or throwing star moves. It draws the bonus round every two ticks.
-- **Mode 1** keeps sampling input each tick. Under load it combines some consecutive airborne, walking and diving frames while preserving takeoff and impact. It also draws fewer bonus frames. The extra lit scanline leaves less time for the CPU to compose and transfer graphics.
+- **Mode 1** keeps sampling input each tick. Under load it combines some consecutive airborne, walking and diving frames while preserving the first rising pose and impact. It also draws fewer bonus frames. The extra lit scanline leaves less time for the CPU to compose and transfer graphics.
 - **Mode 3** is used only to load graphics while the screen is blank at startup. The playable modes share the same pixel grid.
 
-Mode 2 remains the smoother build. The ten-minute Mode 1 capture averaged 19.87 visible changes per second outside hit pauses. The peak backlog reached 36 ticks.
+Mode 2 remains the smoother build. The ten-minute Mode 1 capture averaged 17.73 visible changes per second outside hit pauses. The peak backlog reached 36 ticks.
 
 None of these three runs detected a monitored transfer split across refreshes, inconsistent lit scanlines, a missed music interrupt or a missed effect update. Music checks exclude intentional silence between tracks. These are emulator checks and cannot rule out every possible overlap or measure physical speaker latency.
 
@@ -120,7 +120,7 @@ node tests/kungfu-text.mjs
 node tests/kungfu-pressure.mjs --mode1 --soak
 ```
 
-The second command runs for ten emulated minutes with no controller input. It recorded 35,988 VGA refreshes, 20 consecutive wins and 4 perfect bonus rounds. All five title label restores were complete. The probe checked 842 samples of 100 points, 701 of 200 and 327 of 300. It samples the middle of a grounded popup's lifetime and excludes airborne overlaps. See `m1-pressure-soak.json` for `bonusHits`, `damageAtKO` and `missingDigits`.
+The second command runs for ten emulated minutes with no controller input. It recorded 35,988 VGA refreshes, 20 consecutive wins and 4 perfect bonus rounds. All five title label restores were complete. The probe checked 847 samples of 100 points, 708 of 200 and 327 of 300. It samples the middle of a grounded popup's lifetime and excludes airborne overlaps. See `m1-pressure-soak.json` for `bonusHits`, `damageAtKO` and `missingDigits`.
 
 The audio check follows the melody interrupt only while enabled. The raw `late` counter also counts long pauses between tracks. All 140 post-jingle refreshes had a constant output on the four audio bits of OUTX.
 
@@ -132,7 +132,7 @@ When Mu retreats to X = 216, his 30-column cell starts at column 112. The two bl
 node tests/kungfu-wall.mjs
 ```
 
-The two modes produced 3,746 complete samples, including 472 while Mu was diving and 291 with Mu at the edge. These counts can overlap.
+The two modes produced 3,746 complete samples, including 623 while Mu was diving and 283 with Mu at the edge. These counts can overlap.
 
 ### Capture the screenshots
 
@@ -154,7 +154,7 @@ The 20 rounds use eight groups of controller recordings. Opponent speed and the 
 
 On startup, the loader expands 40 narrow picture rows from paired palette indices. The saved space carries 40 controller sequences of up to 40 bytes each. Bank 3 stores them to the right of the mirrored opponent cells. The game loads only the current sequence when the fight begins.
 
-The short `--cycle` test checks the first six victories. The longer `--wrap` test starts at the title, watches 101 knockouts and 20 bonus results, then presses Start to check that the demo exits. The emulator completed both modes without damage, with 10/10 every time. The release includes the per-stage results in `reports/pressure-wrap.json` and `reports/m1-pressure-wrap.json`. Those runs check game state. The shorter pressure and VGA tests inspect actual scanout.
+The short `--cycle` test checks the first six victories. The longer `--wrap` test starts at the title, watches 101 knockouts and 20 bonus results, then presses Start to check that the demo exits. The Preview 4 emulator runs completed both modes without damage, with 10/10 every time. The release includes the per-stage results in `reports/pressure-wrap.json` and `reports/m1-pressure-wrap.json`. Those runs check game state. The shorter pressure and VGA tests inspect actual scanout.
 
 ```sh
 node tests/kungfu-controls.mjs
@@ -167,6 +167,20 @@ node tests/kungfu-vga.mjs m2 demo --raster --save
 node tests/kungfu-vga.mjs m1 demo --raster
 ```
 
+### Chen and the overhead chain
+
+In the Japanese Rev 1.4 game, the chain spins over Chen's raised hand. The PPU changes its length or direction every two refreshes and holds the longest position for four. In the recorded close hit, the overhead links disappear on frame 300 and return on frame 346 as Chen steps back. The extended weapon uses a separate length and collision check.
+
+Earlier GT builds sometimes displayed the empty rows between removing the previous chain and drawing the next one. The renderer now shows a copy of rows 78 and 79 until the new hand and chain are ready. It clears the entire overhead chain for a close strike or hit pause. The counter below measures every lit VGA pass, including the return to the swing after recoil.
+
+```sh
+node tests/kungfu-chain.mjs --webnes
+node tests/kungfu-pressure.mjs --mode1 --chen
+node tests/kungfu-pressure.mjs --mode1 --bonus
+```
+
+With no movement input, the opening swing remained visible for all 107 sampled refreshes in Mode 1 and all 132 in Mode 2. Each mode also passed four close hits and four restarts. The fixed flying-kick recording peaked at 11 pending ticks in Mode 1 and 11 in Mode 2. The separate controller test beat Chen and countered all ten bonus weapons in both modes. Omit `--webnes` to run just the two GT builds.
+
 ### Projectiles, chains and bonus weapons
 
 ```sh
@@ -178,7 +192,7 @@ node tests/kungfu-vga.mjs m2 options 3 bonus --raster
 ```
 
 - Tao's fireballs and Lang's throwing stars used to leave pixels behind when both fighters stood still. The renderer now restores the old background before deciding whether to skip the fighters. The 600-tick tests retreat for 26 ticks, then stand still. They detect projectiles wider than four columns away from the fighters. The former 20 and 50 failures fell to zero in both builds. The checks exclude pixels hidden by fighters.
-- The fixed Chen recording measures chain drawing, input backlog and the 300-point flying-kick popup. All seven sampled flying scores were complete in Mode 2. The adaptive controller test plays through Chen and the bonus round. The tests check all eight weapon orientations.
+- The fixed Chen recording measures chain drawing, input backlog and the 300-point flying-kick popup. All sampled flying scores were complete in both modes. The adaptive controller test plays through Chen and the bonus round. The tests check all eight weapon orientations.
 - The PERFECT jingle used to advance a stopped melody by one tick, leaving a pulse channel active. Starting effect 10 alone eliminated the 90 unwanted pulse observations. Both builds showed 65 silent four-channel samples after the jingle and no change in the upper four OUTX bits over the last 35 monitored refreshes.
 
 ### Later stages and the gong

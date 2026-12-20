@@ -118,6 +118,22 @@ def clip_right(inside):
     STW(R11);LD(R10);SUBW(R11);ST(R10)
     label(inside)
 
+def hold_chain():
+    nohop();label('hold_chain')
+    LD(R8+1);XORI(86);BNE('.strike')
+    # The arena map frees $7d and $7e. Snapshot rows 78 and 79 and
+    # point their videoTable entries at the copies before erasing.
+    # Both pages are identical when switching to the held picture.
+    MOVIW(0x7d00,T2);MOVIW(0x5600,T3);LDWI(0x02a0);BLIT()
+    LDWI(0x019c);POKEQ(125);LDWI(0x019e);POKEQ(126)
+    label('.strike');MOVW(R9,R10);MOVIW(0x7cb8,R9);LDI(0);JEQ('chain_copy')
+
+def show_chain():
+    # Switch the pair back together outside the scan of the raised hand.
+    nohop();label('show_chain')
+    label('.swing');LD('videoY');SUBI(144);ANDI(255);SUBI(16);BLT('.swing')
+    LDWI(0x019c);POKEQ(86);LDWI(0x019e);POKEQ(87);RET()
+
 def chain_copy():
     # Two rows of chain links or a five-row digit need a shorter window.
     nohop();label('chain_copy')
@@ -351,7 +367,7 @@ items=[('EXPORT','erase'),('CODE','erase',clear),('EXPORT','blit'),('CODE','blit
 items.append(('CODE','unpack',unpack))
 if not REFERENCE:items.extend([('EXPORT','bank_mask'),('CODE','bank_mask',bank_mask),('PLACE','bank_mask',0x200,0x6ff)])
 if not REFERENCE:
-    for name,fn in [('fan_copy',fan_copy),('chain_copy',chain_copy),('walk_copy',walk_copy),('present',present),('tint',tint),('remap',remap)]:
+    for name,fn in [('hold_chain',hold_chain),('show_chain',show_chain),('fan_copy',fan_copy),('chain_copy',chain_copy),('walk_copy',walk_copy),('present',present),('tint',tint),('remap',remap)]:
         items.extend([('EXPORT',name),('CODE',name,fn)])
 if REFERENCE:
     items.append(('CODE','atlas_spans',atlas_spans))
