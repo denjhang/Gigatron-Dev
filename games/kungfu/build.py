@@ -6,10 +6,11 @@ import sample
 import menu
 import argparse
 args=argparse.ArgumentParser()
-args.add_argument('--mode',type=int,choices=(1,2),default=1)
+args.add_argument('--mode',type=int,choices=(1,2),default=2)
+args.add_argument('--reference',action='store_true',help='build original Mode 2 WebNES replay target')
 args.add_argument('--trial',action='store_true',help='leave the watched browser build unchanged')
 opts=args.parse_args()
-mode=opts.mode
+mode=2 if opts.reference else opts.mode
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -596,9 +597,9 @@ for tile in (0xd0,0xd1):
                 for x in (6,4,2,0)) for y in range(0,10,2)]
     sparks.append([(256*j+m.start(),list(m.group())) for j,r in enumerate(rows)
                    for m in re.finditer(rb'[^\x00]+',r)])
-(OUT/'game.c').write_text(f'#define VIDEO_MODE {mode}\n'+(HERE/'game.c').read_text())
-(OUT/'audio.s').write_text(f'VIDEO_MODE={mode}\n'+(HERE/'audio.s').read_text())
-(OUT/'draw.s').write_text(f'VIDEO_MODE={mode}\nORIGINS={origins!r}\nMASKS={masks!r}\nMIRRORS={mirrors!r}\nSPARKS={sparks!r}\n'+(HERE/'draw.s').read_text())
+(OUT/'game.c').write_text(f'#define VIDEO_MODE {mode}\n#define REFERENCE {int(opts.reference)}\n'+(HERE/'game.c').read_text())
+(OUT/'audio.s').write_text(f'REFERENCE={opts.reference}\n'+(HERE/'audio.s').read_text())
+(OUT/'draw.s').write_text(f'REFERENCE={opts.reference};VIDEO_MODE={mode}\nORIGINS={origins!r}\nMASKS={masks!r}\nMIRRORS={mirrors!r}\nSPARKS={sparks!r}\n'+(HERE/'draw.s').read_text())
 shutil.copy(ROOT/'games/block-shooter/game.ovl',OUT)
 compile_gt1 = runpy.run_path(str(ROOT/'scripts/build.py'))['compile_gt1']
 staging=OUT/'assembled'
@@ -628,7 +629,7 @@ print('With atlas:',target.stat().st_size)
 
 sidecar=target.with_suffix('.gt1.map.json')
 layout=json.loads(sidecar.read_text())
-if mode==1:
+if not opts.reference:
     # set_actor shadows the IRQ's banked code and data in bank 3.
     by_name={v['name']:v for v in layout['fragments']}
     for key in ('pulse0','pulse1','pulseGain','song13','song14','song15','song16'):
@@ -636,13 +637,13 @@ if mode==1:
         assert 0xc800<=v['start']<v['end']<=0xe000,(key,v)
 layout['sha256']=hashlib.sha256(target.read_bytes()).hexdigest()
 sidecar.write_text(json.dumps(layout,indent=2)+'\n')
-name=f'kungfu-m{mode}.gt1'
+name='kungfu-ref.gt1' if opts.reference else f'kungfu-m{mode}.gt1'
 sidecar.replace(OUT.parent/(name+'.map.json'))
 # Do not restart a running browser game just because the tests rebuilt it.
 live=OUT.parent/name
 if not live.exists() or live.read_bytes()!=target.read_bytes():
     target.replace(live)
-if mode==1 and not opts.trial:
+if mode==2 and not opts.reference and not opts.trial:
     # Publish a complete pair for the browser's watch endpoint.
     for ext in ('.map.json',''):
         src=OUT.parent/(name+ext)

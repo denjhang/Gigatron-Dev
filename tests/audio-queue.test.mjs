@@ -24,9 +24,42 @@ function output() {
     return new Audio({hz: 44100, outx: 128}, 8);
 }
 
+test('interactive GT1 keeps a 40 ms lead across short callback stalls and restart', async () => {
+    for (const rate of [44100, 48000]) {
+        FakeContext.prototype.sampleRate = rate;
+        const a = new Audio({hz: rate, outx: 128}, 8, false, true);
+        a.context.state = 'running';
+        a.elapsed(0, true);
+        let samples = 0;
+        for (let i = 0; i < 600; i++) {
+            a.context.currentTime += i % 29 ? .008 : .024;
+            samples += rate * a.elapsed(a.context.currentTime, true);
+            while (samples >= 1) { a.tick(); samples--; }
+        }
+        assert.equal(a.context.starts[0], .04);
+        assert.equal(a.underruns, 0);
+        assert.equal(a.droppedSamples, 0);
+        await a.restart();
+        assert.equal(a.tailTime, .04);
+        delete FakeContext.prototype.sampleRate;
+    }
+});
+
 function buffer(audio) {
     for (let i = 0; i < 882; i++) audio.tick();
 }
+
+test('switching GT1 program restores the music queue on the same device', () => {
+    const a = output(), device = a.context;
+    a.configure(false, true);
+    assert.equal(a.channelData.length, 441);
+    a.configure(true);
+    assert.equal(a.context, device);
+    assert.equal(a.channelData.length, 882);
+    assert.equal(a.buffers.length, 20);
+    assert.equal(a.tailTime, .2);
+    assert.equal(a.lowLatency, false);
+});
 
 test('steady output schedules every 20 ms with no samples dropped', () => {
     const a = output();

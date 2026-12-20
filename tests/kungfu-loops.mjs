@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {Gigatron} from '../emulator/runjs/resources/gigatron.js';
 import {findSysExec,loadGt1} from '../emulator/runjs/resources/gt1.js';
 import assert from 'node:assert/strict';
-const binary='build/kungfu-'+(process.argv[2]||'m1')+'.gt1',gt=read(binary);
+const binary='build/kungfu-'+(process.argv[2]||'m2')+'.gt1',gt=read(binary);
 const id=createHash('sha256').update(gt).digest('hex');
 const path='build/kungfu/loops/'+id.slice(0,12)+'/';
 const map=JSON.parse(read(binary+'.map.json'));
@@ -21,7 +21,10 @@ function play(seed){
  assert.equal(boots,2);
  loadGt1(cpu,new DataView(gt.buffer,gt.byteOffset,gt.byteLength));
  const masks=map.fragments.filter(m=>m.kind==='DATA'&&m.name.startsWith('pose_mask')).map(m=>[m.start,r.slice(m.start,m.end)]);
- const demo=seed<0,inputs=[],issues={},rows=Array.from({length:3},()=>Buffer.alloc(48*160));
+ const demo=seed<0,auto=demo&&vars.autoPlay!==undefined,inputs=[],issues={};
+ const passes=process.argv[2]==='m1'?[0,1,2]:[0,2];
+ const rows=passes.map(()=>Buffer.alloc(48*160));
+ const wins=[];
  let f=0,line=-1,col=0,last=0,period=-1,seen=0,ko=0,ended=0,quiet=0,legs=0,raised=false,old='',key=0;
  let pink=0,blue=0,stale=0,matched=0,down=0,commands=0,bonus=0,blows=[],wait=0;
  let rnd=seed+1;
@@ -49,7 +52,9 @@ function play(seed){
   if(!seen||ended)return;
   const d=v('damage'),l=v('loss');
   if(d>9||l>9)issue('health');
+  if(auto&&v('autoPlay')&&l===9&&old.endsWith('/8'))wins.push(v('level'));
   if(d+'/'+l!==old){old=d+'/'+l;blows.push([f,d,l]);}
+  if(auto&&(wins.length||!v('autoPlay')))return;
   if(!ko&&(d===9||l===9))ko=f;
   if(demo)commands=Math.max(commands,v('demoPC'));
   if(ko&&(v('level')!==1||v('lives')!==2)){ended=f;return;}
@@ -79,7 +84,7 @@ function play(seed){
   }
   if(residue&&(!ko||falling)){stale++;issue('popup');}
  }
- for(;f<4400;f++){
+ for(;f<(auto?18000:4400);f++){
   cpu.inReg=input();inputs.push(255^cpu.inReg);
   for(let i=0;i<104200;i++){
    cpu.tick();
@@ -92,20 +97,20 @@ function play(seed){
    }
    if(fall&64){line++;col=0;}
    if(line>=227&&line<419&&col>=36&&col<196){
-    const a=(line-227)&3;if(a<3)rows[a][160*((line-227)>>2)+col-36]=out&63;
+    const a=passes.indexOf((line-227)&3);if(a>=0)rows[a][160*((line-227)>>2)+col-36]=out&63;
    }
    if(line===418&&col===196)scan();
    last=out;col++;
   }
   if(!seen&&v('enemy')===152&&v('leeX')&&f>180)seen=f;
-  if(demo&&seen&&!v('demo')){ended=f;break;}
+  if(demo&&seen&&!v(auto?'autoPlay':'demo')){ended=f;break;}
   if(ended&&f>ended+135)break;
  }
  if(!seen||!ended)issue('unfinished');
- if(demo&&commands!==40)issue('demo');
+ if(auto?wins.join(',')!=='1,2,3,4,5':demo&&commands!==40)issue('demo');
  if(seed===0&&(legs!==6||raised||matched<95))issue('legs');
  for(const [a,b] of masks)if(!r.slice(a,a+b.length).every((n,i)=>n===b[i]))issue('mask');
- const result={seed,f,seen,ko,ended,commands,down,legs,matched,bonus,pink,blue,stale,blows,issues};
+ const result={seed,f,seen,ko,ended,commands,wins,down,legs,matched,bonus,pink,blue,stale,blows,issues};
  write(path+seed+'.json',JSON.stringify({...result,id,inputs}));
  return result;
 }

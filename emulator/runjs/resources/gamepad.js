@@ -52,6 +52,8 @@ export class Gamepad {
         this.cpu = cpu;
         this.enabled = false;
         this.pressed = 0;
+        this.tapCycles = 0;
+        this.taps = new Map();
         this.keyMap = {};
 
         /* build map from keyboard key to controller button name */
@@ -81,7 +83,15 @@ export class Gamepad {
             const bit = this.keyMap[event.key];
             if (bit) {
                 // A repeat delivered after focus returns is not a fresh press.
-                if (!event.repeat) this.pressed |= bit;
+                if (!event.repeat) {
+                    this.pressed |= bit;
+                    if (this.enabled && this.tapCycles) {
+                        // A fast tap can begin and end between two browser
+                        // callbacks. Keep it through one ROM input sample.
+                        this.cpu.inReg &= ~bit;
+                        this.taps.set(bit, this.tapCycles);
+                    }
+                }
                 event.preventDefault();
                 return;
             }
@@ -103,6 +113,7 @@ export class Gamepad {
         };
         this.release = () => {
             this.pressed = 0;
+            this.taps.clear();
             if (this.enabled) this.cpu.inReg = 0xff;
         };
         this.onVisibility = () => {
@@ -135,8 +146,17 @@ export class Gamepad {
     }
 
     /** check gamepads */
-    tick() {
+    tick(elapsedCycles = 0) {
         let pressed = this.pressed;
+        if (this.taps.size) {
+            for (const [bit, remaining] of this.taps) {
+                if (elapsedCycles >= remaining) this.taps.delete(bit);
+                else {
+                    this.taps.set(bit, remaining - elapsedCycles);
+                    pressed |= bit;
+                }
+            }
+        }
 
         if (navigator.getGamepads) {
             let gamepads = navigator.getGamepads();

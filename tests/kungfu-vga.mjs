@@ -4,7 +4,7 @@ import {findSysExec,loadGt1} from '../emulator/runjs/resources/gt1.js';
 import assert from 'node:assert/strict';
 import {probe} from './kungfu-raster.mjs';
 
-const binary='build/kungfu-'+(process.argv[2]||'m1')+'.gt1';
+const binary='build/kungfu-'+(process.argv[2]||'m2')+'.gt1';
 const cpu=new Gigatron({ramAddressWidth:17});
 cpu.ram.fill(0);
 const rom=read('../../../build/emulator/resources/gigatron.rom');
@@ -27,11 +27,11 @@ function report(){
  if(!result)return;
  const stats=result();
  console.log(JSON.stringify(stats));
- if(process.argv[2]!=='m1')return;
+ if(vars.autoPlay===undefined)return;
  assert(stats.transfers>10,'missing v7 BLIT observations');
  assert.equal(stats.splits,0,'a visible BLIT straddled the VGA scan');
- assert.equal(stats.mixed,0,'the three bright passes disagree');
- if(scene!=='demo'){
+ assert.equal(stats.mixed,0,'the bright passes disagree');
+ if(scene!=='demo'||vars.autoPlay!==undefined){
   assert(stats.intervals>50,'not enough active music samples');
   assert.equal(stats.irqMiss,0,'missing melody update');
   assert.equal(stats.uneven,0,'irregular melody clock during playback');
@@ -68,6 +68,7 @@ if(scene==='options'){
  assert(picture().equals(read(dir+'title.gtpixels')));
  tick(320);
  assert.equal(v('demo'),0);
+ if(vars.autoPlay!==undefined)assert.equal(v('autoPlay'),0);
  tap(16,208);
  assert.equal(v('level'),stage);
  snap('stage-'+stage);
@@ -80,7 +81,7 @@ if(scene==='options'){
    ...[93,94,95,96,97,99,100].map(x=>87*160+x)],'WebNES opening frame');
  }
  if(stage>1){
-  if(process.argv[2]==='m1'){
+  if(vars.autoPlay!==undefined){
    for(const name of ['pulse0','pulse1','pulseGain','song13','song14','song15','song16']){
     const {start,end}=fragments.find(v=>v.name===name);
     assert.deepEqual(cpu.ram.slice(0x10000+start,0x10000+end),cpu.ram.slice(start,end),
@@ -89,7 +90,7 @@ if(scene==='options'){
   }
   for(let i=0;i<(stage===3?8:9);i++){
    const ref=read(dir+'actor-'+stage+'-'+i+'.raw');
-   const count=process.argv[2]==='m1'?3:4;
+   const count=vars.autoPlay!==undefined?3:4;
    const addr=0x18000+(i%count)*0x1400+64*Math.floor(i/count);
    for(let y=0;y<20;y++){
     const row=ref.subarray(30*y,30*y+30),a=addr+256*y;
@@ -98,7 +99,7 @@ if(scene==='options'){
    }
   }
  }
- if(audit)result=probe(cpu,vars);
+ if(audit)result=probe(cpu,vars,process.argv[2]==='m1'?1:2);
  const route=process.argv[5];
  if(route==='special' || route==='win'){
   assert(stage===4||stage===5);
@@ -162,28 +163,51 @@ const trace=JSON.parse(read(dir+scene+'/trace.json'));
 let line=-1,col=0,last=0,vsync=-1;
 const images=Array.from({length:4},()=>Buffer.alloc(19200));
 const bg=read(dir+'arena.gtpixels'),title=read(dir+'title.gtpixels');
-const passes=process.argv[2]==='m2'?[0,2]:[0,1,2];
+const passes=process.argv[2]==='m1'?[0,1,2]:[0,2];
 const masks=fragments.filter(r=>r.kind==='DATA'&&r.name.startsWith('pose_mask'))
  .map(r=>[r.start,cpu.ram.slice(r.start,r.end)]);
 let start=-1,firstTitle=-1,attract=-1,commands=0,minPink=Infinity,minBlue=Infinity;
 let frames=0,noPink=0,noBlue=0,thin=0,changes=0,prev;
 const missing=[],flash=[],popup=[];
+const strides=[];
 const demo=scene==='demo',scored=scene==='hit',strike=scored?300:330;
+const auto=demo&&vars.autoPlay!==undefined;
+const running=()=>v(auto?'autoPlay':'demo');
+const wins=[],audible=new Set();
+let lastLoss=0,lastScore=0;
+function trackGame(f){
+ const stage=v('level'),loss=v('loss');
+ if(loss===0&&cpu.ram[vars.ticks+23]&&Math.min(cpu.ram[0x1fa],cpu.ram[0x2fa])<127)
+  audible.add(stage);
+ if(loss===9&&lastLoss===8){
+  const score=Number(cpu.ram.slice(vars.score,vars.score+4).join(''));
+  assert(score>lastScore);
+  lastScore=score;
+  wins.push(stage);
+  console.log('KO',stage,f,'damage',v('damage'),'score before bonus',score*100);
+ }
+ lastLoss=loss;
+ assert(cpu.ram.slice(vars.best,vars.best+4).every(b=>!b),'auto score changed high score');
+}
 const oam=demo?null:read(dir+scene+'/'+(strike-1)+'.ram');
 const anchor=demo?0:16+(oam[0x21b]>>1)+160*((1+oam[0x218])>>1);
 const tips=scored?[0,3,160,163,480,481,483]:[3,160,323,483,640,644];
 const core=scored?[161,162,322]:[162,321,322,481,482];
 function measure(f){
  const pic=images[0];
- if(audit && start>0 && !result)result=probe(cpu,vars);
+ if(audit && start>0 && !result)result=probe(cpu,vars,process.argv[2]==='m1'?1:2);
  if(firstTitle<0 && pic.equals(title))firstTitle=f;
- if(demo&&attract<0&&v('demo'))attract=f;
+ if(demo&&attract<0&&running())attract=f;
+ if(auto&&running())trackGame(f);
+ // Wang's blue trousers identify him only during the first fight.
+ if(auto&&wins.length)return;
  if(start<0){
   if(f<180||!pic.subarray(80*160,96*160).includes(39)||!pic.subarray(80*160,96*160).includes(52))return;
   start=f;
  }
- if(demo&&!v('demo'))return;
+ if(demo&&!running())return;
  commands=Math.max(commands,v('demoPC'));
+ if(auto&&f===start+1)assert(pic.equals(bg),'auto opens with full arena HUD');
  if(f===start+3){
   assert.deepEqual(images.map(p=>p.some(Boolean)),[true,passes.length===3,true,false]);
   if(!demo){
@@ -209,6 +233,12 @@ function measure(f){
  if(pink<16)thin++;
  minPink=Math.min(pink,minPink);minBlue=Math.min(blue,minBlue);
  const area=pic.subarray(48*160,96*160);
+ if(scene==='match'&&prev&&f>=285&&f<=324){
+  for(let y=31;y<48;y++){
+   const x=160*y+33;
+   if(!prev.subarray(x,x+42).equals(area.subarray(x,x+42))){strides.push(f);break;}
+  }
+ }
  if(prev&&!prev.equals(area))changes++;
  prev=Buffer.from(area);
  if(!demo){
@@ -228,7 +258,7 @@ function measure(f){
  if(process.argv.includes('--save'))write(dir+scene+'/'+f+'.scan',pic);
  frames++;
 }
-for(let f=0;f<(demo?1850:trace.length);f++){
+for(let f=0;f<(auto?18000:demo?1850:trace.length);f++){
  const b=demo?0:trace[f].buttons;
  cpu.inReg=255^((b&8?16:0)|(b&128?1:0)|(b&64?2:0)|(b&2?64:0)|(b&1?128:0)|(b&16?8:0)|(b&32?4:0));
  for(let c=0;c<104200;c++){
@@ -246,17 +276,29 @@ for(let f=0;f<(demo?1850:trace.length);f++){
   if(line===514&&col===196)measure(f);
   last=val;col++;
  }
- if(demo&&start>=0&&!v('demo'))break;
+ if(demo&&start>=0&&!running())break;
 }
 report();
+if(process.argv.includes('--save'))write(dir+scene+'/scan-mode.txt',process.argv[2]||'m2');
+if(scene==='match'){
+ console.log('Lee VGA changes over 40 refreshes',strides.length,strides.join(','));
+ if(process.argv[2]==='m2')assert(strides.length>=19&&strides.length<=21,'30 Hz approach');
+}
 console.log(binary,scene,{firstTitle,attract,start,frames,commands,minPink,minBlue,noPink,noBlue,thin,changes},'missing',missing.slice(0,12));
 if(!demo)console.log('spark',flash.length,flash[0],flash.at(-1),'popup',popup.length,popup[0],popup.at(-1));
 assert(frames>=130);
-if(binary==='build/kungfu-m1.gt1'){
+if(vars.autoPlay!==undefined){
  assert.deepEqual(missing,[],'a fighter lost all trouser pixels during scanout');
  if(demo){
-  assert.equal(commands,40);
-  assert.equal(v('demo'),0);
+  if(auto){
+   assert.deepEqual(wins,[1,2,3,4,5]);
+   assert.deepEqual([...audible],wins,'audible music in each fight');
+   assert.equal(v('level'),1);
+   assert.equal(v('autoPlay'),0);
+  }else{
+   assert.equal(commands,40);
+   assert.equal(v('demo'),0);
+  }
   assert(firstTitle>0&&attract-firstTitle>=300&&attract-firstTitle<=305);
  }else{
   assert.equal(start,238);

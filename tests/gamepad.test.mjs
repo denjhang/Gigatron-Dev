@@ -34,6 +34,22 @@ function setup(t) {
     return {pad, cpu};
 }
 
+test('a one-callback tap survives a serial poll and clears on blur', t => {
+    const {pad, cpu} = setup(t);
+    pad.tapCycles = 104200;
+    document.key('keydown', 'PageUp');
+    document.key('keyup', 'PageUp');
+    assert.equal(cpu.inReg, 0xef);
+    pad.tick(104199);
+    assert.equal(cpu.inReg, 0xef);
+    pad.tick(1);
+    assert.equal(cpu.inReg, 255);
+    document.key('keydown', 'ArrowRight');
+    window.dispatchEvent(new Event('blur'));
+    pad.tick(1);
+    assert.equal(cpu.inReg, 255);
+});
+
 test('Start can be held for ROM reset, then released over the library', t => {
     const {pad, cpu} = setup(t);
     document.key('keydown', 'PageUp');

@@ -65,7 +65,7 @@ for(let i=0;i<cpu.hz && boots<2;i++){
  if(cpu.pc===0xaf||cpu.nextpc===exec) boots++;
 }
 assert.equal(boots,2);
-const gt=read('build/kungfu-m2.gt1');
+const gt=read('build/kungfu-ref.gt1');
 loadGt1(cpu,new DataView(gt.buffer,gt.byteOffset,gt.byteLength));
 const screens=['title','intro','arena'].map(name=>read('build/kungfu/'+name+'.gtpixels'));
 const blink=read('build/kungfu/blink.gtpixels');
@@ -122,7 +122,7 @@ for(let frame=0;frame<450&&stage<3;frame++){
 }
 assert.equal(stage,3);
 if(scenario==='win'){
- const vars=Object.fromEntries(JSON.parse(read('build/kungfu-m2.gt1.map.json')).fragments
+ const vars=Object.fromEntries(JSON.parse(read('build/kungfu-ref.gt1.map.json')).fragments
    .filter(v=>v.kind==='BSS').map(v=>[v.name,v.start]));
  const ram=name=>cpu.ram[vars[name]];
  const inputs=Array(2200).fill(0);
@@ -291,7 +291,7 @@ if(scenario==='win'){
  return;
 }
 if(scenario==='round'){
- const vars=Object.fromEntries(JSON.parse(read('build/kungfu-m2.gt1.map.json')).fragments
+ const vars=Object.fromEntries(JSON.parse(read('build/kungfu-ref.gt1.map.json')).fragments
    .filter(v=>v.kind==='BSS').map(v=>[v.name,v.start]));
  const ram=name=>cpu.ram[vars[name]];
  const blows=[],nesBlows=[];
@@ -388,7 +388,7 @@ if(scenario==='hit'||scenario==='match'){
  const trace=JSON.parse(read(ref+'trace.json'));
  const scores=read(ref+'scores.bin');
  const impacts=read(ref+'impact.bin'),residuals=[];
- const vars=Object.fromEntries(JSON.parse(read('build/kungfu-m2.gt1.map.json')).fragments
+ const vars=Object.fromEntries(JSON.parse(read('build/kungfu-ref.gt1.map.json')).fragments
   .filter(v=>v.kind==='BSS').map(v=>[v.name,v.start]));
  const strike=scenario==='hit'?300:330;
  if(process.argv.includes('--noise'))return captureNoise(cpu,trace,scenario);
@@ -486,7 +486,7 @@ for(let f=0;f<48;f++){
 console.log('16 WebNES walk crops and 14 idle crops matched');
 }
 function replayDemo(cpu,screens){
- const {fragments}=JSON.parse(read('build/kungfu-m2.gt1.map.json'));
+ const {fragments}=JSON.parse(read('build/kungfu-ref.gt1.map.json'));
  const masks=fragments.filter(v=>v.name.startsWith('pose_mask') && v.kind==='DATA')
   .map(v=>({...v,initial:cpu.ram.slice(v.start,v.end)}));
  const vars=Object.fromEntries(fragments

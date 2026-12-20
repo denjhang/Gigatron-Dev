@@ -60,11 +60,17 @@ grid.save(folder/'impact-comparison.png')
 
 # Raw VGA samples, not the offscreen composition surface. Compare at
 # identical scale including the area above the fighters used by scores.
-if (folder.parent/'hit/345.scan').is_file():
+if (folder.parent/'hit/345.scan').is_file() and (folder/'240.scan').is_file():
+    def mode(path):
+        tag=path/'scan-mode.txt'
+        return tag.read_text() if tag.exists() else 'm1'
+    target=mode(folder)
+    assert target==mode(folder.parent/'hit'),'capture both scenes with the same build'
+    legend={'m1':'Mode 1','m2':'Mode 2','ref':'Reference'}[target]
     w,h=48*6,24*6
     sheet=Image.new('RGB',(2*w+8,2*h+40),(24,28,34))
     labels=ImageDraw.Draw(sheet)
-    for col,name in enumerate(('WebNES','GT Mode 1')):
+    for col,name in enumerate(('WebNES','GT '+legend)):
         labels.text(((w+8)*col+w//2,17),name,font=caption(18),fill='white',anchor='mm')
     for row,(scene,frame,x) in enumerate((('match',240,72),('hit',345,62))):
         base=folder.parent/scene
@@ -73,4 +79,4 @@ if (folder.parent/'hit/345.scan').is_file():
         nes=Image.frombytes('RGBA',(256,240),(base/f'{frame}.rgba').read_bytes())
         for col,pic in enumerate((nes.crop((2*x-32,144,2*x+64,192)),gt.crop((x,72,x+48,96)))):
             sheet.paste(pic.resize((w,h),Image.Resampling.NEAREST),((w+8)*col,36+(h+4)*row))
-    sheet.save(folder/'mode1-vga.png')
+    sheet.save(folder/(legend.lower().replace(' ','')+'-vga.png'))

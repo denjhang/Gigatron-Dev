@@ -1,6 +1,6 @@
 // Read-only 128K7 probe. Classify a transfer by the refresh on which
 // each changed pixel will first reach OUT, including all three passes.
-export function probe(cpu,vars){
+export function probe(cpu,vars,mode=1){
  const r=cpu.ram,word=p=>r[p]+256*r[p+1];
  const store=cpu.storeOp,step=cpu.tick;
  let time=0,sync=0,frame=0,transfer,tail=0,lastPulse=0;
@@ -70,7 +70,10 @@ export function probe(cpu,vars){
   if(line>=259 && line<=418 && col>=36 && col<196){
    const pass=(line-35)&3;
    if(!pass)row[col-36]=this.out&63;
-   else if(pass<3 && row[col-36]!== (this.out&63))mismatch++;
+   else if((pass===2 || (mode===1 && pass===1)) && row[col-36]!== (this.out&63)){
+    if(!mismatch && process.argv.includes('--log'))console.log('mixed',frame,col-36,(line-35)>>2,...['level','loss','damage','life','state','out','leeX','enemy'].map(n=>r[vars[n]]),word(22).toString(16));
+    mismatch++;
+   }
   }
   if(line===418 && col===196 && mismatch){
    mixed++;worst=Math.max(worst,mismatch);mismatch=0;

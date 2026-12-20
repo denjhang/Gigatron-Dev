@@ -6,9 +6,10 @@ def scope():
         label('effect');space(1)
         label('audioZ');space(20)
         label('irqTmp');space(1)
-        if VIDEO_MODE==1:
+        if not REFERENCE:
             label('musicIRQ');space(1)
             label('fxTmp');space(2)
+            label('padSeen');space(1)
 
     def start():
         nohop();label('audio_start')
@@ -25,10 +26,12 @@ def scope():
     def irq():
         nohop();label('audio_irq')
         LDI(255);ST('frameCount');ST('soundTimer');INC('ticks')
-        if VIDEO_MODE==1:
+        if not REFERENCE:
             LD('ticks');ANDI(15);ADDWI('pads');POKEA('buttonState')
+            # Latch even a one-frame button press during a BLIT or stage card.
+            LD('serialRaw');XORI(255);ORW('padSeen');ST('padSeen')
         LDWI(0x4fb);PEEK();ADDI(4);ST('irqTmp');LDWI(0x4fb);POKEA('irqTmp')
-        if VIDEO_MODE==1:
+        if not REFERENCE:
             # No CALL or compiler temporaries on the interrupt path.
             # v7's standard IRQ frame saves vPC, vAC and vCpuSelect only.
             # A duty change can interrupt a BLIT using sysArgs7 as its FSM.
@@ -50,12 +53,12 @@ def scope():
         label('.perfect');MOVIW('fx10',z+12);BRA('.done')
         label('.bonus');MOVIW('fx9',z+12);BRA('.done')
         label('.strike');MOVIW('fx2',z+12);MOVIW('fx3',z+14);BRA('.done')
-        # Input is sampled one tick after the NES command, during its
-        # seven-tick silent lead. Skip the tick that has already elapsed.
-        label('.swing');MOVIW(v('fx1')+3,z+12)
+        # Keep the NES wind-up for reference replays. On the playable
+        # build start the audible swing on the button edge.
+        label('.swing');MOVIW(v('fx1')+(3 if REFERENCE else 21),z+12)
         label('.done');MOVQB(0,'effect')
         label('.play')
-        if VIDEO_MODE==1:
+        if not REFERENCE:
             LD('musicIRQ');JNE('effects')
         LDWI('demo');PEEK();JEQ('pulse0')
         LDI(0);JEQ('effects')
@@ -91,7 +94,7 @@ def scope():
             label('.gain'+str(i));LD(p+3);ANDI(15);ADDWI('pulseGain');PEEK();ST(v('audioZ')+16)
             LDWI(reg);POKEA(v('audioZ')+16)
             label('.next'+str(i))
-            if VIDEO_MODE==1 and i:
+            if not REFERENCE and i:
                 LD('musicIRQ');JEQ('effects')
                 LD('irqTmp');ST(0x2b);LDWI(0x400);LUP(0)
             else:
@@ -122,7 +125,7 @@ def scope():
     def effects():
         nohop();label('effects')
         z=v('audioZ')
-        tmp=v('fxTmp') if VIDEO_MODE==1 else z+16
+        tmp=v('fxTmp') if not REFERENCE else z+16
         for i in range(2):
             p=z+12+i*2
             reg=0x3fa+i*256
@@ -139,10 +142,10 @@ def scope():
             label(nextfx)
         RET()
 
-    code=[('IMPORT','demo'),('BSS','ticks',workspace,26 if VIDEO_MODE==1 else 23,2),('PLACE','ticks',0,255),
+    code=[('IMPORT','demo'),('BSS','ticks',workspace,27 if not REFERENCE else 23,2),('PLACE','ticks',0,255),
           ('EXPORT','ticks'),('EXPORT','effect'),('EXPORT','audio_start'),('EXPORT','play_tick'),('EXPORT','hurt_sound')]
-    if VIDEO_MODE==1:
-        code.append(('EXPORT','musicIRQ'))
+    if not REFERENCE:
+        code.extend([('EXPORT','musicIRQ'),('EXPORT','padSeen')])
         def pads():
             label('pads');space(16)
         code.extend([('EXPORT','pads'),('BSS','pads',pads,16,1),('PLACE','pads',0x200,0x6ff)])

@@ -185,7 +185,8 @@ $(function() {
     let blinkenLights = new BlinkenLights(cpu);
 
     const isMusic = name => /^(?:(?:pt3|pator|comet|adventura)(?:-[0-9]+)?|[a-z]+-(?:[0-9]{4}|unknown)-[0-9]+|listen-[\w.-]+|music[\w.-]*|bwv[\w.-]+)[.]gt1$/i.test(name);
-    const audio = new Audio(cpu, audiobits, isMusic(gt1));
+    const isFighter = name => /^kungfu(?:-m[12])?\.gt1$/i.test(name);
+    const audio = new Audio(cpu, audiobits, isMusic(gt1), isFighter(gt1));
 
     let gamepad = new Gamepad(cpu, {
         up: ['ArrowUp'],
@@ -200,6 +201,11 @@ $(function() {
 
     let loader = new Loader(cpu);
     let programName = gt1;
+    function configureProgram(name) {
+        audio.configure(isMusic(name), isFighter(name));
+        gamepad.tapCycles = audio.lowLatency ? 104200 : 0;
+    }
+    configureProgram(gt1);
     const monitor = attachMonitor(cpu, vga, loader, () => programName, audio);
 
     let spi = new Spi(cpu, 0);
@@ -247,7 +253,7 @@ $(function() {
         watch = false;
         highlight(null);
         programName = file.name;
-        audio.music = isMusic(file.name);
+        configureProgram(file.name);
         document.title = `${file.name} · Gigatron 128K`;
         gamepad.stop();
         spi.stop();
@@ -419,7 +425,7 @@ $(function() {
             }
             monitor.update(executed);
             blinkenLights.tick(); // don't need realtime update
-            gamepad.tick();
+            gamepad.tick(executed);
         }, gt1 ? 8 : 20); // Keep GT1 render batches shorter than a 60 Hz refresh.
  
         // Chrome suspends the AudioContext on reload
@@ -491,7 +497,7 @@ $(function() {
         gt1 = programName = name;
         watch = params.get('watch') === '1';
         revision = 0;
-        audio.music = isMusic(name);
+        configureProgram(name);
         audio.debt = 0;
         params.set('gt1', name);
         history.replaceState(null, '', '?' + params);

@@ -8,9 +8,11 @@ export class Audio {
      * Create an Audio.
      * @param {Gigatron} cpu - The CPU
      */
-    constructor(cpu, audiobits, music = false) {
+    constructor(cpu, audiobits, music = false, lowLatency = false) {
         this.cpu = cpu;
-        let context = this.context = new AudioContext();
+        this.lowLatency = lowLatency && !music;
+        let context = this.context = this.lowLatency ?
+            new AudioContext({latencyHint: 'interactive'}) : new AudioContext();
 
         this.peak = 0;
         this.mute = false;
@@ -18,33 +20,45 @@ export class Audio {
         this.cycle = 0;
         this.bias = 0;
         this.alpha = 0.99;
-        this.scheduled = 0;
-        this.full = false;
         this.underruns = 0;
         this.droppedSamples = 0;
         this.maxInterval = 0;
         this.debt = 0;
-        // Music can absorb a longer renderer stall than an interactive game.
-        this.music = music;
-	this.audiobits = audiobits
+        this.audiobits = audiobits;
 
         // Schedule at the device rate so adjacent chunks need no independent
         // 44.1 -> 48 kHz resampling at their boundaries.
         this.rate = context.sampleRate || SAMPLES_PER_SECOND;
         this.lastTime = null;
         this.running = false;
-        let numSamples = Math.round(this.rate / 50);
+        this.configure(music, lowLatency);
+    }
+
+    // Library selection can switch between games and music without a
+    // page reload. Keep the active device and its user-granted playback.
+    configure(music, lowLatency = false) {
+        lowLatency = lowLatency && !music;
+        if (this.music === music && this.lowLatency === lowLatency) return;
+        this.music = music;
+        this.lowLatency = lowLatency;
+        this.debt = 0;
+        this.scheduled = 0;
+        this.full = false;
+        // The GT1 loop feeds us every 8 ms. Short chunks leave a 40 ms
+        // lead for fighting games without changing the music player.
+        let numSamples = Math.round(this.rate / (this.lowLatency ? 100 : 50));
         this.buffers = [];
         for (let i = 0; i < (music ? 20 : 8); i++) {
-            let buffer = context.createBuffer(1,
+            let buffer = this.context.createBuffer(1,
                 numSamples,
                 this.rate);
             this.buffers.push(buffer);
         }
-	let duration = this.buffers[0].duration;
+        const duration = this.buffers[0].duration;
         this.headBufferIndex = 0;
         this.tailBufferIndex = 0;
-        this.headTime = this.tailTime = this.context.currentTime + (music ? 10 : 4) * duration;
+        const start = this.context.currentTime + (music ? 10 : 4) * duration;
+        this.headTime = this.tailTime = Math.max(this.tailTime || 0, start);
         this.channelData = this.buffers[0].getChannelData(0);
         this.sampleIndex = 0;
     }
@@ -53,7 +67,7 @@ export class Audio {
     // have a different sample rate, so recreate the entire buffer pool.
     restart() {
         const previous = this.context;
-        const next = new Audio(this.cpu, this.audiobits, this.music);
+        const next = new Audio(this.cpu, this.audiobits, this.music, this.lowLatency);
         next.volume = this.volume;
         next.mute = this.mute;
         Object.assign(this, next);
@@ -136,7 +150,7 @@ export class Audio {
             // The new lead replaces the lost queue. Replaying the old time
             // debt as well would run the CPU ahead and double input latency.
             this.debt = 0;
-            this.headTime = this.tailTime = currentTime + (this.music ? 8 : 3) * buffer.duration;
+            this.headTime = this.tailTime = currentTime + (this.music ? 8 : this.lowLatency ? 5 : 3) * buffer.duration;
             this.headBufferIndex = tailBufferIndex;
             scheduled = 0;
         }

@@ -23,7 +23,13 @@ def load_rows():
     leave()
 
 def fetch_row():
-    nohop();label('fetch_row');enter()
+    nohop();label('fetch_row')
+    if not REFERENCE and VIDEO_MODE==2:
+        # Keep both COPYN halves of a stage row on the same side of
+        # the scan. Mode 2 can execute between the two bright passes.
+        LD(R8+1);SUBI(26);LSLW();STW(R11)
+        label('.rowwait');LD('videoY');SUBW(R11);ANDI(255);SUBI(38);BLT('.rowwait')
+    enter()
     MOVW(R8,T2);MOVW(R9,T3);COPYN(80);COPYN(80)
     leave()
 
@@ -58,6 +64,13 @@ def expand_actor():
 
 def black():
     nohop();label('black')
+    if not REFERENCE and VIDEO_MODE==2:
+        # Clearing the floating score must avoid the same five rows
+        # as the digit copies, including the final blow of a round.
+        LD(R8+1);XORI(81);BNE('.clear')
+        label('.scorewait');LD('videoY');SUBI(130);BLT('.clear')
+        SUBI(26);BLT('.scorewait')
+        label('.clear')
     MOVW(R8,T2);MOVIW(0,T3);LDW(R9);FILL();RET()
 
 def draw():
@@ -179,8 +192,8 @@ def generate(i, runs):
     fx=i-len(MASKS)-len(MIRRORS)
     idx=i-len(MASKS)
     edge=0
-    if (0 if VIDEO_MODE==1 else 2)<=idx<len(ORIGINS):edge=ORIGINS[idx]+26
-    if VIDEO_MODE==1 and 14<=idx<17:edge=(0x4cdc,0x5da0,0x5dbe)[idx-14]+30
+    if (0 if not REFERENCE else 2)<=idx<len(ORIGINS):edge=ORIGINS[idx]+26
+    if not REFERENCE and 14<=idx<17:edge=(0x4cdc,0x5da0,0x5dbe)[idx-14]+30
     if edge:
         encoded=[v for d,row in runs for v in [d&255,d>>8,len(row)]]+[255]
         def compact():
@@ -193,7 +206,7 @@ def generate(i, runs):
     # odd-X jump variants and retain inline code for common hit phases.
     compact_pose=i in (4,5,6,7,10,11,12,13,15,17,19,21,22,23,24)
     compact_mirror=28<=i and fx<0 and i not in (40,41,42,55)
-    if VIDEO_MODE==1 and i in (2,3,25,26,27,40,41,42,55):compact_pose=True
+    if not REFERENCE and i in (2,3,25,26,27,40,41,42,55):compact_pose=True
     if compact_pose or compact_mirror or (fx>=0 and fx not in (0,2,3,4,15,16)):
         atlas=i<len(ORIGINS)
         encoded=[v for d,row in runs for v in [d&255,d>>8,len(row),*(() if atlas else row)]]+[255]
@@ -221,7 +234,7 @@ def generate(i, runs):
 
 items=[('EXPORT','erase'),('CODE','erase',clear),('EXPORT','blit'),('CODE','blit',draw),('EXPORT','paint'),('CODE','paint',paint)]
 items.append(('CODE','unpack',unpack))
-if VIDEO_MODE==1:
+if not REFERENCE:
     for name,fn in [('chain_copy',chain_copy),('walk_copy',walk_copy),('present',present)]:
         items.extend([('EXPORT',name),('CODE',name,fn)])
 items.append(('CODE','atlas_spans',atlas_spans))
