@@ -1,6 +1,73 @@
-# Attack Four Volleyball · MSX1 反编译与 GT 绘制验证
+# Attack Four Volleyball · Gigatron 128K7
 
-目标为标准 Gigatron 128K7 的 128k7s8 ROM、Mode 2。当前完成 Z80 静态分析、局部例程仿真和 WebMSX 演示对拍。160×120 绘制验证在主机运行，尚无可玩的 GT1，也没有 GT 帧率数据。
+在标准 128k7s8 ROM 的 Mode 1 运行。单人控制左队，右队由电脑控制，每边四名球员。标题等待约五秒会进入日版演示节选。按 Start 可随时进入比赛。
+
+[打开本机模拟器](http://127.0.0.1:8768/?gt1=volleyball.gt1&watch=1&sd=0)。如页面提示音频暂停，先启用声音。
+
+| 手柄 | 网页按键 | 操作 |
+| --- | --- | --- |
+| Start | PageUp | 开始、暂停或继续。比赛结束后重新开局 |
+| 方向键 | ↑ ↓ ← → | 移动黄箭头标出的接球队员。出球时上、下瞄准远近两侧，左、右选短球或深球 |
+| A | Delete | 发球或传给队友。第三次触球自动过网 |
+| B | Insert | 发球或直接回球。队友传球后用 B 扣球 |
+
+向地面黄色落点标记移动，可以提前按住击球键。每次出球后自动选择下一位接球队员。计分牌黄点表示发球方。只有发球方赢回合才加分，接发方赢球则换发。至少 15 分且领先两分赢局，先赢三局结束。
+
+### 本机构建
+
+在排球工作树根目录执行。使用主仓库的日版卡带、GLCC 2.6.37 和已构建的模拟器 ROM。首次构建需要 Node 及本机 WebMSX 6.0.8 源码，后续可复用采集结果。独立检出时请将卡带放到当前仓库 games 下，也可以传入 `--rom`。分析脚本不参与编译。
+
+```powershell
+$env:WEBMSX_ROOT = 'C:/tools/WebMSX'
+python -I games/volleyball/build.py
+python -I games/volleyball/serve.py
+```
+
+完整程序在 `build/volleyball.gt1`。保持服务运行，重新编译后网页会自动载入新版本。卡带、派生像素、音频及 GT1 仅用于本地构建。
+
+### 对拍和手柄测试
+
+```powershell
+node tests/volleyball-sprites.mjs
+node tests/volleyball-replay.mjs
+python -I tests/volleyball-compare.py
+node tests/volleyball-controls.mjs
+node tests/volleyball-controls.mjs --interrupt
+node tests/volleyball-controls.mjs --deuce
+node tests/volleyball-controls.mjs --whole
+```
+
+对比脚本用 NumPy 和 Pillow，先运行回放测试。在 `build/volleyball` 查看 `comparison.png`，听 `WebMSX.wav`、`Gigatron.wav`。WAV 为同一段演示，去直流并分别按峰峰值缩放，便于听音色和节奏。音量不代表实机绝对响度。
+
+### 实现范围
+
+标题采用功夫版的 64×9 Gigatron 标志，下一行是 `4v4 Women's VolleyBall`。复用卡带大写 V、B 和小写笔画，补齐新字形。日文标题已移除。底部保留原作者信息并以卡带黑字排印 `DENJHANG & CODEX 2026`，补画 6×7 的 &。
+
+- 用本机 ROM 生成标题、看台、球场、裁判、替补、24 个球员动作、排球和球影。5/8 缩放后修补网带、边线、头发、五官、球鞋和球面弧线。记分牌和操作提示按 160×120 重排。
+- 参考功夫的 GLCC 构建、vCPU7 局部绘制、独立声音中断和 VGA 测试。在标题期间用图块和精灵预合成演示中出现的 189 种局部图案。演示仅回放 WebMSX 第 1550–2399 帧的动作和声音。实战独立运算球路、触球、走位和计分，使用相同图案。移动前依层次逆序恢复底图，单人变化走快速路径，球及各标记单独保存。
+- 高度更新采用原版 5ED1 的升降切换，水平和纵深按目标插值。选人、方向瞄准、击球窗口和电脑决策为 GT 适配逻辑。没有逐指令移植 Z80 程序，也未复刻双人、原版选项和暂停演出。
+- 直接积分 WebMSX 单声道输出，每个刷新周期 64 个样点，四个通道同相播放。垂直中断保护正在执行的 BLIT 和 COPYN，按统一扫描位置切换波表。发球、接球、扣球、判分和庆祝取自本机采样。没有添加背景音乐。演示使用原始采样时间线，实战按触球和得分事件触发。
+
+### 2026-12-20 模拟器结果
+
+GT1 为 57,195 字节，SHA-256 为 `bd8633830726761b751176fb664f94d38614cbee9bc3f685d3e937d838957bec`。测试加载未修改的 128k7s8 ROM，和网页共用 CPU、GT1 加载器。按每次刷新 104,200 个时钟、约 60 Hz 换算。
+
+| 项目 | 本次测量 |
+| --- | --- |
+| 演示绘制完成点 | 425 次，首尾相隔 847.51 次刷新，约 30 FPS。每次完成后检查上方 95 行，均与美化后离线合成图一致。最晚约 1.2 次刷新 |
+| 实际 VGA 输出 | 850 次扫描，三个亮行无不一致。第 25–94 行与同帧 WebMSX 帧末画面按 5/8 采样、调色板映射后像素一致率 95.263%，包含大量静止背景 |
+| 排球 | 以每两次刷新中的首帧 SAT 为位置基准。在球应完整出现的 518 次扫描中，434 次在指定位置命中全部 21 个球像素。另 82 次能在前后两次更新内匹配，仍有 2 次未命中 |
+| 声音 | 850 个波表编号一致，133 次非默认静音编号的 64 项数据全数一致。比较 HSYNC 采集的 OUTX 与同段 WebMSX 单声道，经全局对齐 362 个采样后相关系数 0.9715。该偏移与采集起点有关。以各自全段峰峰值的 2.5% 为门限，原机 83 个活动窗口，GT 89 个，两者同时活动 81 个 |
+| 手柄 | 4,200 次刷新中主动攻防 1,505 步 / 3,014 次刷新，约 29.96 次更新/秒，积压峰值 12 拍。1,398 个飞行取样点的球像素正确。按最近五次球位检查光栅，3,021 次中 2,924 次完整匹配 |
+| 规则 | 单次 Start 可从发声音效进入比赛。单独设置 14 平的测试跑出 14 比 15、14 比 16 和新局。整场路线只发球不接球，电脑换发后连赢三局，再用 Start 重开 |
+
+以上为指定输入和演示节选。逻辑更新率不代表每帧显示时间相同。动作切换可能短暂闪烁，波表量化和时序也会造成音色差异。尚未测实体机与扬声器。
+
+---
+
+## 原始 MSX1 分析与主机端验证
+
+以下为早期反编译和原版校验记录。复跑 reference.mjs 现在还会在忽略目录生成 `title.vram`、`court.vram`、`demo.vram`、`events.json` 和 `mono.f32`。
 
 ## 复现
 
@@ -8,12 +75,12 @@
 
 ```powershell
 # 指向本机已有的工具和可信的 WebMSX 源码目录
-$env:GHIDRA_HOME = 'D:/tools/ghidra_12.1_PUBLIC'
-$env:WEBMSX_ROOT = 'E:/working/vscode-projects/msx/WebMSX-master'
+$env:GHIDRA_HOME = 'C:/tools/ghidra_12.1_PUBLIC'
+$env:WEBMSX_ROOT = 'C:/tools/WebMSX'
 python -I games/volleyball/analyze.py
 node games/volleyball/reference.mjs
-# 也可指定主仓库的卡带，路径含空格或括号时加引号
-node games/volleyball/reference.mjs $env:WEBMSX_ROOT 'D:/working/zcode-projects_d/Gigatron-Dev/games/Attack Four Volleyball (Japan)1.rom'
+# 也可指定其他目录的卡带，路径含空格或括号时加引号
+node games/volleyball/reference.mjs $env:WEBMSX_ROOT 'C:/games/Attack Four Volleyball (Japan).rom'
 node tests/volleyball-sprites.mjs
 ```
 
@@ -66,7 +133,7 @@ node tests/volleyball-sprites.mjs
 
 使用 WebMSX 的 Z80、VDP、PPI 和 PSG，从 BIOS 冷启动，固定无输入。外围使用简化槽位总线和离屏画布。帧号从 0 开始，采集自动演示第 1550–2399 帧。运行两次得到相同的画面记录摘要 `e440e3fff3546346838adf47e09590239dfa2117`。
 
-音频从第 0 帧覆盖到第 2399 帧。VDP 驱动 WebMSX 的 AudioSignal，按模拟器的 112,005 Hz 和每帧向下取整规则检查 1,866 个单声道样本。在音量缩放和浏览器重采样之前计算浮点采样指纹。共 288 次音频寄存器写入，248 帧内采样有变化。恒定电平不计入变化帧。指纹只验证原版回放的可重复性，GT 端尚未对拍。
+音频从第 0 帧覆盖到第 2399 帧。VDP 驱动 WebMSX 的 AudioSignal，按模拟器的 112,005 Hz 和每帧向下取整规则检查 1,866 个单声道样本。在音量缩放和浏览器重采样之前计算浮点采样指纹。共 288 次音频寄存器写入，248 帧内采样有变化。恒定电平不计入变化帧。指纹只验证原版回放的可重复性，GT 端对拍另见上方的模拟器结果。
 
 - 依据 WebMSX 6.0.8 的行时序，在每行 228 个 CPU 时钟中的第 130 个时钟后读取 VRAM。独立解码的 850 帧共 163,200 条有效扫描线与 WebMSX 实际输出逐像素一致。若仅看帧末显存，299 帧存在差异，全部发生在有 VRAM 写入的帧。
 - 422 帧无数据口写入，其中球活动的 302 帧里，球的两层和影子坐标全部与 RAM 对应。原机的扫描中间态和 GT 在帧末合成的目标画面分开比较。
@@ -74,4 +141,4 @@ node tests/volleyball-sprites.mjs
 - 排除首帧后，849 次更新中 460 次无需刷新，平均变化 11.29 格，95 分位 48 格，峰值 69 格。按每像素一字节，峰值为 1,725 字节目标区域，未计地址、合成和送显开销。样本内 282 种图块预解码为 7,050 字节像素数据，尚未计索引。主机原型会扫全表，GT 应由写入方直接登记受影响的格子。
 - 单独测试覆盖 64 种球位置对齐、重叠、边缘裁剪和底图还原。完整球形在各对齐下保留 3–7 个灰色和 6–10 个白色采样点。后续可固定球体轮廓减少移动时的明暗跳动，并保留逐像素参考版作比较。
 
-下一步要在标准 ROM 的 Mode 2 上测最坏帧的扫描线和按键积压，补真人输入、整场比赛、对手决策及声音验证。当前对拍覆盖无输入演示和局部探针，尚未验证完整 GT 移植。
+上述主机验证仅覆盖无输入演示和局部探针。GT 端后续测试见本文开头。

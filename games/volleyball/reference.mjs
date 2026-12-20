@@ -41,10 +41,12 @@ if (bios.length !== 32768 || sha1(bios) !== 'df48902f5f12af8867ae1a87f255145f0e5
 
 const cpu = new wmsx.CPU();
 // Use the emulator's own PSG and native clock. Hash samples at the chip output
-// before monitor buffering. Do not export sound data or a replayable register log.
+// before monitor buffering. Keep the local port inputs under the ignored build directory.
 WMSX.PSG_PAN = '8';
 WMSX.PSG_VOL = 'f';
 const psg = new wmsx.PSG(null, null, false);
+const events = [], snapshots = [], pcm = [];
+let current = -1;
 let signal, samples, cursor = 0, chipWrites = 0, selected = 0;
 const audio = {
     connectAudioSignal(s) {
@@ -96,7 +98,7 @@ const bus = {
     output(port, value) {
         if ((port & 255) === 0x98) writes++;
         if ((port & 255) === 0xa0) selected = value > 15 ? 0 : value;
-        if ((port & 255) === 0xa1 && selected < 14) chipWrites++;
+        if ((port & 255) === 0xa1 && selected < 14) { chipWrites++; events.push([current, cursor, selected, value]); }
         outputs[port & 255]?.(value, port);
     }
 };
@@ -135,17 +137,22 @@ const lineY = vdp.eval('() => currentScanline - frameStartingActiveScanline');
 const raster = new Uint8Array(256 * 192);
 let lines = 0;
 for (let frame = 0; frame < end; frame++) {
+    current = frame;
     if (frame === first) observe = true;
     lines = writes = cursor = chipWrites = 0;
     vdp.videoClockPulse();
     signal.audioFinishFrame();
     signal.flush();
     if (cursor !== samples.length || !cursor) throw Error('Audio clock mismatch at ' + frame);
+    pcm.push(Buffer.from(new Uint8Array(samples.buffer)));
     sound.push({frame, chipWrites, changes: samples.some(v => v !== samples[0]),
         digest:sha1(new Uint8Array(samples.buffer))});
+    if (frame === 300 || frame === first)
+        writeFileSync(join(out, frame === 300 ? 'title.vram' : 'court.vram'), vdp.vram.subarray(0,0x4000));
     if (frame < first) continue;
     if (lines !== 192) throw Error('Missing scanlines ' + lines);
     const mem = Buffer.from(vdp.vram.subarray(0, 0x4000));
+    snapshots.push(mem);
     const sat = mem.subarray(0x1b00, 0x1b10);
     if (Buffer.from(registers.slice(0,8)).toString('hex') !== '02e006ff03360702')
         throw Error('Unexpected video configuration at ' + frame);
@@ -220,3 +227,7 @@ if (soundInfo.digest !== 'd5f9a96da46009e10fd6cc7b61b9a988d177cc5f')
 if (!compared || !flights || differences.length || ballChecks !== flights
     || info.digest !== 'e440e3fff3546346838adf47e09590239dfa2117')
     throw Error('Reference check failed. Inspect the local trace and WebMSX version.');
+
+writeFileSync(join(out,'events.json'),JSON.stringify(events));
+writeFileSync(join(out,'demo.vram'),Buffer.concat(snapshots));
+writeFileSync(join(out,'mono.f32'),Buffer.concat(pcm));
