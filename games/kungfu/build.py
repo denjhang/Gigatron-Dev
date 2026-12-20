@@ -698,6 +698,20 @@ else:
 if not opts.reference:
     lee_masks=masks[:22]+mirrors[:14]+mirrors[18:26]+[sparks[i] for i in (10,11,21,22)]
     (OUT/'attack-masks.json').write_text(json.dumps(lee_masks))
+    # The bonus renderer trims only empty borders from the eight ROM
+    # masks. Fail the build if a later art change needs larger cells.
+    rotations=sparks[26:34]
+    for i,spans in enumerate(rotations):
+        y,h,w=(2,11,12) if i<4 else (1,7,7)
+        assert spans and all(y<=n//256<y+h and n%256+len(row)<=w for n,row in spans)
+    (OUT/'throw-masks.json').write_text(json.dumps(rotations))
+    # Prove the range used by fan_step's broad phase for both facings.
+    body=prg[0x23e4:0x242c]
+    for x,w in zip(body[::2],body[1::2]):
+        if x!=128:
+            dx=x if x<128 else x-256
+            assert -22<=dx<=dx+w<=22
+
 (OUT/'game.c').write_text(f'#define VIDEO_MODE {mode}\n#define REFERENCE {int(opts.reference)}\n'+(HERE/'game.c').read_text())
 (OUT/'audio.s').write_text(f'REFERENCE={opts.reference}\n'+(HERE/'audio.s').read_text())
 (OUT/'draw.s').write_text(f'REFERENCE={opts.reference};VIDEO_MODE={mode}\nORIGINS={origins!r}\nMASKS={masks!r}\nMIRRORS={mirrors!r}\nSPARKS={sparks!r}\nINLINE={inline!r}\n'+(HERE/'draw.s').read_text())
@@ -706,7 +720,10 @@ if not opts.reference:
     with (OUT/'game.ovl').open('a') as ovl:
         print("""
 def map_place(module,names):
-    return [('PLACE',name,0xc800,0xdfff) for name in names
+    # Preserve the Mode 2 combat loop's page boundaries. Moving a
+    # page hop can alter which pad edge reaches an attack window.
+    fixed=[('PLACE','fan_result',0xa839,0xbfff)] if 'fan_result' in names else []
+    return fixed+[('PLACE',name,0xc800,0xdfff) for name in names
             if name in ('pulse0','pulse1','pulseGain','song13','song14','song15','song16','effects','fx1','fx2','fx3','fx4','fx5','fx7','fx9','fx10','fx11','fx12')]
 """,file=ovl)
 compile_gt1 = runpy.run_path(str(ROOT/'scripts/build.py'))['compile_gt1']

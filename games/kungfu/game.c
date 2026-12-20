@@ -115,6 +115,7 @@ extern void blit(unsigned dst,const byte *src,unsigned size);
 #if !REFERENCE
 extern void present(unsigned dst,const byte *src,unsigned size);
 extern void walk_copy(unsigned dst,const byte *src,unsigned size);
+extern void fan_copy(unsigned dst,const byte *src,unsigned size);
 extern void chain_copy(unsigned dst,const byte *src,unsigned size);
 #else
 #define present blit
@@ -962,9 +963,9 @@ static void fan_step(byte x,byte pose) {
             if (gap<limb[1] && gap>=-11) {
                 fan[i]=0;
                 hits++;
+                effect=2;play_tick();
                 add_score(2);
                 show_score();
-                effect=2;play_tick();
                 glint=8;
                 fanFlash=0x000e +((unsigned)(impactY[i]>>1)<<8)+(at>>1);
             }
@@ -972,6 +973,10 @@ static void fan_step(byte x,byte pose) {
     }
     for (i=0;i<3;i++) if (fan[i]) {
         bit=1;
+        /* The most distant body edge is 22 NES pixels from Lee.
+           Even with the 11-pixel weapon, no contact lies outside
+           [-32,32]. Only inspect body zones for a nearby throw. */
+        if ((byte)(fanX[i]-x+32)>64) continue;
         zone=i+1;ball=fanX[i];usedHigh=1;
         if (fire_hit(x,pose)) {
             zone=0;
@@ -981,31 +986,46 @@ static void fan_step(byte x,byte pose) {
     zone=0;
     if (!bit && thrown==10 && !glint) outcome=1;
 }
+/* Chen's advance and guard cells are free until set_actor loads Lang
+   or restores Wang. Fit all eight rotations in their 60 x 20 pixels.
+   The middle projectile uses rows 2..12, the other two use 1..7. */
+static const unsigned rotations[]={0x5da0,0x5dac,0x5db8,0x5dc4,
+                                   0x6aa0,0x6aa7,0x6aae,0x6ab5};
+static void prepare_fans(void) {
+    byte i;
+    black((unsigned)advance,0x1430);
+    for (i=0;i<8;i++)
+        spark(rotations[i]-(i<4?512:256),26+i);
+}
 static void fan_draw(byte pose,byte x) {
-    unsigned at[3];
-    byte i,id,u;
-    byte left=x<52?20:x>200?96:(x>>1)-6;
-    byte repaint=pose>=7 || glint || lastFlash || x!=lastX ||
+    static const unsigned base[]={0x110,0x60c,0xd10};
+    static const unsigned shape[]={0x707,0xb0c,0x707};
+    static unsigned at[3];
+    byte i,u;
+    /* The left-facing hit flash starts at -3, the longest kick
+       ends at +32. Include one column of travel on either side. */
+    byte left=x<48?20:x>212?102:(x>>1)-4;
+    byte repaint=pose>=7 || ((glint==0)!=(lastFlash==0)) || x!=lastX ||
                  pose!=lastPose || reverse!=lastFacing;
-    for (i=0;i<3 && !repaint;i++) {
-        byte u=fanX[i]>>1;
-        if ((previousFan[i] && (byte)previousFan[i]+12>left && (byte)previousFan[i]<left+44)
-            || (fan[i] && u+28>left && u+12<left+44)) repaint=1;
-    }
+    if (!lastX) black(FLOOR+20,0x1478);
     lastFlash=glint;lastX=x;lastPose=pose;lastFacing=reverse;
-    if (repaint) black(FLOOR+left,0x142c);
     for (i=0;i<3;i++) {
+        unsigned old=previousFan[i];
+        if (old) {
+            black(FLOOR+old,shape[i]);
+            if ((byte)(old+11-left)<49) repaint=1;
+        }
         at[i]=0;
-        if (previousFan[i]) black(FLOOR+previousFan[i],0x080c);
-    }
-    for (i=0;i<3;i++) if (fan[i] && fanX[i]<248) {
+        if (!fan[i]) continue;
         u=fanX[i]>>1;
         if (u<(i==1?8:4) || u>(i==1?116:112)) continue;
-        id=(u>>1)&3;
-        if (i!=1) id+=4;
-        at[i]=(i==0?0x10:i==1?0x40c:0xc10)+u;
-        black(FLOOR+at[i],0x080c);
-        spark(FLOOR+at[i],id+26);
+        at[i]=base[i]+u;
+        if ((byte)(at[i]+11-left)<49) repaint=1;
+    }
+    if (repaint) black(FLOOR+left,0x1426);
+    for (i=0;i<3;i++) if (at[i]) {
+        byte id=((fanX[i]>>2)&3)+(i==1?0:4);
+        blit(FLOOR+at[i],(const byte*)rotations[id],shape[i]);
     }
     if (repaint) {
         if (pose>=7) {
@@ -1017,7 +1037,7 @@ static void fan_draw(byte pose,byte x) {
             else paint(FLOOR+0x308+(x>>1),2*pose+(x&1));
         }
         if (glint) spark(FLOOR+fanFlash-0x4c00,4);
-        present(0x5400+left,(const byte*)(FLOOR+left),0x142c);
+        present(0x5400+left,(const byte*)(FLOOR+left),0x1426);
     }
     /* Keep the character and close objects in one transfer. Update
        distant weapons with their two pixels of travel on either side. */
@@ -1025,14 +1045,10 @@ static void fan_draw(byte pose,byte x) {
         unsigned a=at[i],b=previousFan[i];
         if (b || a) {
             unsigned p=a && (!b || a<b)?a:b;
-            byte w=12;
-            if (a && b) w+=a+b-2*p;
-            if (w>14) {
-                present(0x5400+b,(const byte*)(FLOOR+b),0x080c);
-                p=a;w=12;
-            }
-            if ((byte)p<left || (byte)p+w>left+44)
-                present(0x5400+p,(const byte*)(FLOOR+p),0x0800+w);
+            unsigned size=shape[i];
+            if (a && b) size+=a+b-2*p;
+            if ((byte)p<left || (byte)p+(byte)size>left+38)
+                fan_copy(0x5400+p,(const byte*)(FLOOR+p),size);
             previousFan[i]=a;
         }
     }
@@ -1150,7 +1166,8 @@ static void fight(void) {
         audio();
 #if !REFERENCE
         fightTick=t;hitStop=freeze;
-        keys=~pads[t&15];
+        /* A close fight can queue more than sixteen samples. */
+        keys=~pads[t&31];
         if (cancelled) return;
 #else
         keys=~buttonState;
@@ -2014,6 +2031,9 @@ title_loop:
         glyph(0x3858,stageNumber/10);
     }
 #if !REFERENCE
+    /* The IRQ may have fired while computing the decimal stage number.
+       Commit that envelope before waiting for the bottom of the screen. */
+    audio();
     remap(plainMap);
 #endif
     /* A selected opponent loads its extra poses during the stage card. */
@@ -2065,6 +2085,7 @@ end_game:
         if (bonus) {
             black(0x3840,0x0520);
             label(0x3838,63,"BONUS  STAGE");
+            prepare_fans();
         } else
 #endif
         {

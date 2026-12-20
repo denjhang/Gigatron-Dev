@@ -88,6 +88,15 @@ def walk_copy():
     label('.feet');LD('videoY');SUBI(110);BLT('.stride');SUBI(82);BLT('.feet')
     label('.stride');LDW(R10);BLIT();RET()
 
+def fan_copy():
+    # The longest throw is 12 x 11 plus two columns of travel.
+    # Leave 36 half-rows before the beam and 24 through the last row.
+    nohop();label('fan_copy')
+    MOVW(R8,T2);MOVW(R9,T3)
+    LD(R8+1);LSLW();SUBI(52);STW(R11)
+    label('.wait');LD('videoY');SUBW(R11);ANDI(255);SUBI(60);BLT('.wait')
+    LDW(R10);BLIT();RET()
+
 def chain_copy():
     # Two rows of chain links or a five-row digit need a shorter window.
     nohop();label('chain_copy')
@@ -282,7 +291,7 @@ items=[('EXPORT','erase'),('CODE','erase',clear),('EXPORT','blit'),('CODE','blit
 if REFERENCE:items.append(('CODE','unpack',unpack))
 else:items.extend([('EXPORT','bank_mask'),('CODE','bank_mask',bank_mask),('PLACE','bank_mask',0x200,0x6ff)])
 if not REFERENCE:
-    for name,fn in [('chain_copy',chain_copy),('walk_copy',walk_copy),('present',present),('tint',tint),('remap',remap)]:
+    for name,fn in [('fan_copy',fan_copy),('chain_copy',chain_copy),('walk_copy',walk_copy),('present',present),('tint',tint),('remap',remap)]:
         items.extend([('EXPORT',name),('CODE',name,fn)])
 items.append(('CODE','atlas_spans',atlas_spans))
 items.append(('CODE','reversed_spans',reversed_spans))

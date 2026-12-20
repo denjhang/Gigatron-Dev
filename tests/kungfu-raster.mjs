@@ -63,7 +63,7 @@ export function probe(cpu,vars,mode=1,capture=null){
     music.push({frame,time,gap:time-lastPulse});
     lastPulse=time;
    }
-   if(ip===vars.blit || ip===vars.present || ip===vars.walk_copy || ip===vars.chain_copy){
+   if(ip===vars.blit || ip===vars.present || ip===vars.walk_copy || ip===vars.fan_copy || ip===vars.chain_copy){
     transfer=null;
     tail=ip;
    }

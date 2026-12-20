@@ -12,6 +12,11 @@ const game=read(file),map=JSON.parse(read(file+'.map.json'));
 assert.equal(createHash('sha256').update(game).digest('hex'),map.sha256);
 const vars=Object.fromEntries(map.fragments.map(f=>[f.name,f.start]));
 const demo=process.argv.includes('--demo');
+// --bonus uses the same controller from stage 3 through the first bonus.
+const ring=map.fragments.find(f=>f.name==='pads');
+const capacity=ring.end-ring.start;
+const bonusOnly=process.argv.includes('--bonus');
+assert(!(demo&&bonusOnly));
 const cpu=new Gigatron({ramAddressWidth:17});
 const rom=read('../../../build/emulator/resources/gigatron.rom');
 const ram=cpu.ram,v=name=>ram[vars[name]],hz=6250000,period=104200;
@@ -57,11 +62,41 @@ function coverage(pic){
  return best;
 }
 
-const groups={},faults=[],previous=Buffer.alloc(19200),route=demo?'demo':'pad';
+// Match each orientation directly at VGA OUT. The middle knife's tip
+// extends through row 12. Comparing only the cache would miss clipping
+// in either the offscreen compositor or its final transfer.
+const throws=JSON.parse(read(dir+'throw-masks.json')).map(spans=>
+ spans.flatMap(([n,row])=>row.map((c,j)=>[(n>>8)*160+(n&255)+j,c])));
+const rotations=new Set();
+function inspectThrows(pic){
+ for(let id=0;id<8;id++){
+  if(rotations.has(id))continue;
+  const pixels=throws[id];
+  for(const y of id<4?[80]:[76,88]){
+   for(let x=20;x<=128;x++){
+    // Near Lee the full-height character copy could hide a short
+    // weapon transfer. Count only independent distant copies.
+    if(Math.abs(x-((v('leeX')>>1)+16))<30)continue;
+    if(pixels.every(([i,c])=>pic[160*y+x+i]===c)){
+     rotations.add(id);break;
+    }
+   }
+  }
+ }
+}
+
+const groups={},faults=[],previous=Buffer.alloc(19200),route=demo?'demo':bonusOnly?'bonus':'pad';
 let lastTime=0,lastTick=0,live=false,misses=0,frames=0,longest=0,run=0;
 let worst=1,worstFrame=0;
 function add(group,delta,changed){
- const row=groups[group]??={refreshes:0,steps:0,images:0};
+ const row=groups[group]??={refreshes:0,steps:0,images:0,maxLag:0};
+ // At the last active line the interrupt clock can be ahead of the
+ // last input sample consumed. Check against the linked ring capacity.
+ const lag=(v('ticks')-v('fightTick'))&255;
+ if(lag>row.maxLag){
+  row.maxLag=lag;
+  row.peak={frame:frames,stage:v('stageNumber'),jump:v('jump'),state:v('state')};
+ }
  row.refreshes++;row.steps+=delta;row.images+=Number(changed);
 }
 const finish=probe(cpu,vars,2,{
@@ -85,6 +120,7 @@ const finish=probe(cpu,vars,2,{
    add(v('hitStop')?'impact':'normal',delta,changed);
    run=delta?0:run+1;longest=Math.max(longest,run);
    if(changed){
+    if(v('bonus')&&rotations.size<8)inspectThrows(pic);
     const fit=coverage(pic);
     if(fit<worst){
      worst=fit;worstFrame=f;
@@ -104,15 +140,16 @@ function input(n,key=0){
 const tap=(key,delay=10)=>{input(4,key);input(delay);};
 const wins=[];
 if(!demo){
- input(40);tap(8);tap(16,50);tap(4);tap(4);tap(4);tap(2);tap(2);
- assert.equal(v('startStage'),98);
+ input(40);tap(8);tap(16,50);tap(4);tap(4);tap(4);tap(bonusOnly?1:2);tap(bonusOnly?1:2);
+ assert.equal(v('startStage'),bonusOnly?2:98);
  tap(64,45);tap(16,208);
- assert.equal(v('stageNumber'),99);
+ assert.equal(v('stageNumber'),bonusOnly?3:99);
 }
 let lastLoss=0,lastDamage=0,contact=-1000;
-const duration=demo?9800:Math.ceil(600*hz/period);
+const duration=demo?9800:bonusOnly?6000:Math.ceil(600*hz/period);
 for(let i=0;i<duration;i++){
  const l=v('level'),x=v('leeX'),dx=v('enemy')-x,step=dx>0?1:2,dist=Math.abs(dx);
+ if(bonusOnly&&l===4)break;
  const a=v('damage'),b=v('loss');
  if(b===9&&lastLoss===8)wins.push(v('stageNumber'));
  if(a!==lastDamage||b!==lastLoss)contact=a+b?i:-1000;
@@ -140,12 +177,21 @@ for(const row of Object.values(groups)){
  row.logicalPairsPerSecond=row.steps/2/seconds;
  row.distinctArenaFramesPerSecond=row.images/seconds;
 }
-const report={sha256:map.sha256,route,frames,wins,groups,longest,worst,worstFrame,misses,faults,stats};
+const report={sha256:map.sha256,route,capacity,frames,wins,rotations:[...rotations].sort(),groups,longest,worst,worstFrame,misses,faults,stats};
 write(dir+'pressure-'+route+'.json',JSON.stringify(report,null,2)+'\n');
 console.log(report);
-assert.deepEqual(wins.slice(0,5),demo?[1,2,3,4,5]:[99,0,1,2,3]);
-assert(groups.bonus.refreshes>300&&groups.play.refreshes>4500);
-assert(stats.intervals>4000&&stats.transfers>1000&&stats.fxTicks>100&&stats.fxStarts>10);
+if(bonusOnly){
+ assert.deepEqual(wins,[3]);
+ assert.equal(v('level'),4);
+ assert(groups.bonus.refreshes>300);
+ assert(groups.bonus.maxLag<16,'bonus input queue overrun');
+}else{
+ assert.deepEqual(wins.slice(0,5),demo?[1,2,3,4,5]:[99,0,1,2,3]);
+ assert(groups.bonus.refreshes>300&&groups.play.refreshes>4500);
+ assert(stats.intervals>4000&&stats.transfers>1000&&stats.fxTicks>100&&stats.fxStarts>10);
+}
+assert(groups.play.maxLag<capacity,'input ring overrun');
+assert.equal(rotations.size,8,'missing rotation at VGA OUT');
 assert.equal(misses+stats.splits+stats.mixed,0,'scanout mismatch');
 assert.equal(stats.fxMiss+stats.irqMiss+stats.uneven,0,'audio clock');
 // A bright-line comparison alone misses a whole refresh containing

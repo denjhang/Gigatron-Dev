@@ -14,7 +14,8 @@ for(let i=0;i<cpu.hz && boots<2;i++){
  if(cpu.pc===0xaf||cpu.nextpc===exec) boots++;
 }
 assert.equal(boots,2);
-const gt=read('build/kungfu.gt1');
+const file=process.argv.includes('--trial')?'build/kungfu-m2.gt1':'build/kungfu.gt1';
+const gt=read(file);
 loadGt1(cpu,new DataView(gt.buffer,gt.byteOffset,gt.byteLength));
 // Alternate diagonal jumps so Wang doesn't end the round during the first loop.
 const inputs=Array.from({length:1850},(_,f)=>f>=30&&f<34?8:f%55===0?(f/55%2?144:80):0);
@@ -26,7 +27,7 @@ if(!existsSync(dir+'/trace.json')||!existsSync(dir+'.json')||read(dir+'.json','u
 const trace=JSON.parse(read(dir+'/trace.json'));
 assert.deepEqual(trace.map(r=>r.buttons),inputs);
 assert.ok(trace.slice(235).every(r=>r.state===5),'round ended before the loop');
-const map=JSON.parse(read('build/kungfu.gt1.map.json'));
+const map=JSON.parse(read(file+'.map.json'));
 const clock=map.fragments.find(f=>f.name==='ticks').start;
 const actual=[],orders=new Set();
 const wave=i=>Array.from({length:64},(_,j)=>cpu.ram[0x700+i+4*j]);

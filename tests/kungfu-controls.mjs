@@ -120,6 +120,33 @@ function interrupt(){
  assert(!v('jump')&&v('leeX')>150);
  console.log('manual walk, diagonal leap, flying kick and landing passed');
 }
+function cancelBonus(){
+ const cpu=boot(),v=name=>cpu.ram[vars[name]];
+ // The eight rotations borrow the first 48 columns of Wang's
+ // adjacent advance and guard cells during the bonus.
+ const cells=()=>Buffer.concat(Array.from({length:20},(_,y)=>{
+  const p=0x5da0+y*256;
+  return Buffer.from(cpu.ram.subarray(p,p+48));
+ }));
+ input(cpu,100);
+ const wang=cells();
+ assert(wang.some(Boolean));
+ let f=100;
+ while(f<9000&&!(v('bonus')&&v('enemy')===255&&v('hits')>=2)){input(cpu,1);f++;}
+ assert(f<9000&&v('autoPlay'));
+ assert(!cells().equals(wang));
+ input(cpu,1,16);
+ input(cpu,100);
+ assert.equal(v('autoPlay'),0);
+ assert.deepEqual(cells(),wang,'restore Wang after cancelling bonus');
+ input(cpu,4,16);
+ input(cpu,263);
+ assert.equal(v('level'),1);
+ assert.equal(v('bonus'),0);
+ assert(v('leeX')&&v('enemy')!==255);
+ assert.deepEqual(cells(),wang,'manual restart must use the original cells');
+ console.log('Bonus cancelled and Wang restored at',f);
+}
 function cycle(){
  const cpu=boot(),v=name=>cpu.ram[vars[name]];
  input(cpu,350);
@@ -162,5 +189,6 @@ function cycle(){
  }
 }
 if(process.argv.includes('--cycle'))cycle();
+else if(process.argv.includes('--cancel-bonus'))cancelBonus();
 else if(process.argv.includes('--interrupt'))interrupt();
 else {fight('hit');fight('match');}

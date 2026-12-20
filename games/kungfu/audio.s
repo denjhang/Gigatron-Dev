@@ -27,7 +27,7 @@ def scope():
         nohop();label('audio_irq')
         LDI(255);ST('frameCount');ST('soundTimer');INC('ticks')
         if not REFERENCE:
-            LD('ticks');ANDI(15);ADDWI('pads');POKEA('buttonState')
+            LD('ticks');ANDI(31);ADDWI('pads');POKEA('buttonState')
             # Latch even a one-frame button press during a BLIT or stage card.
             LD('serialRaw');XORI(255);ORW('padSeen');ST('padSeen')
         LDWI(0x4fb);PEEK();ADDI(4);ST('irqTmp');LDWI(0x4fb);POKEA('irqTmp')
@@ -168,8 +168,8 @@ def scope():
     if not REFERENCE:
         code.extend([('EXPORT','musicIRQ'),('EXPORT','padSeen')])
         def pads():
-            label('pads');space(16)
-        code.extend([('EXPORT','pads'),('BSS','pads',pads,16,1),('PLACE','pads',0x200,0x6ff)])
+            label('pads');space(32)
+        code.extend([('EXPORT','pads'),('BSS','pads',pads,32,1),('PLACE','pads',0x200,0x6ff)])
     code.extend([('EXPORT','effects'),('EXPORT','fall_sound'),('CODE','fall_sound',fall)])
     code.extend([('EXPORT','win_music'),('CODE','win_music',win)])
     for name in ['song13','song14','song15','song16','pulseGain','fx1','fx2','fx3','fx4','fx5','fx7','fx9','fx10','fx11','fx12']:
