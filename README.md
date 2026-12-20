@@ -1,3 +1,56 @@
+# GT 功夫 · Gigatron 128K7
+
+`codex/kung-fu` 分支将 NES 日版《Yie Ar Kung-Fu》Rev 1.4 移植到 Gigatron 128K7。默认使用 Mode 2。五位对手依次登场，第三战后有武器奖励关，击败 Mu 后主角会跳起踢锣，再进入下一轮。标题停留约 5 秒可观看带音乐的自动演示，按手柄键退出演示。
+
+[打开本机网页模拟器](http://127.0.0.1:8767/?gt1=kungfu.gt1&watch=1&sd=0) · [下载本分支 GT1](games/kungfu/kungfu.gt1?raw=1) · [构建与实测记录](games/kungfu/README.md) · [开发历史](docs/development-history.md)
+
+## 运行与操作
+
+已有支持 128K7 的机器或模拟器时，直接载入 [kungfu.gt1](games/kungfu/kungfu.gt1)。本机网页链接需要下文的 Python 服务正在运行。若浏览器暂停声音，点击页面上的音频启用按钮。
+
+| 键盘 | 手柄 | 操作 |
+| --- | --- | --- |
+| PageUp | START | 从标题开始或确认选项 |
+| PageDown | SELECT | 切换菜单项 |
+| ← / → | 方向键 | 行走、调整选项 |
+| ↑ / ↓ | 方向键 | 跳跃、下蹲。在菜单中上下移动 |
+| Delete | A | 出拳、试听或设置 |
+| Insert | B | 踢腿、在空中飞踢、从设置返回 |
+
+在标题选择 **OPTIONS** 可试听音乐和音效、开关演示或选择起始关卡。想看踢锣，可把 **STAGE** 调到 05 或 10，返回标题后按 START。击倒 Mu 后等体力结算结束，主角会自动走到锣的左侧起跳。
+
+## 本地开发
+
+以下命令在本分支工作树根目录执行。构建脚本按主仓库下的 `build/worktrees/kung-fu` 布局寻找依赖。请在主仓库准备本地游戏 ZIP、WebNES、128K7 模拟器 ROM 和 GLCC，并安装 Python 3、Pillow 和 Node.js。具体路径见[功夫构建说明](games/kungfu/README.md)。运行已构建的 GT1 无需原版游戏 ZIP。
+
+```sh
+python games/kungfu/build.py
+python -I games/kungfu/serve.py
+```
+
+在第二个终端执行以下检查。第五、十关测试从菜单选关，用手柄击败 Mu，检查踢锣、声音包络和下一关。第三关固定输入和实时手柄分别验证负载与过关能力。
+
+```sh
+node tests/kungfu-vga.mjs m2 options 5 win --raster
+node tests/kungfu-vga.mjs m2 options 10 win --raster
+node tests/kungfu-pressure.mjs --chen
+node tests/kungfu-pressure.mjs --bonus
+node tests/kungfu-pressure.mjs --demo
+node tests/kungfu-pressure.mjs
+node tests/kungfu-audio.mjs
+```
+
+**Mode 1 仍为实验版本。** 运行 `python games/kungfu/build.py --mode 1` 后，用 `node tests/kungfu-pressure.mjs --mode1 --demo` 测试。它会生成独立的 `build/kungfu-m1.gt1`，不会覆盖网页监视的 Mode 2 程序。战斗逻辑约 60 Hz，目标是每秒 30 次动作更新。命中定格、站立和特效会改变实际画面更新率，详见[分项数据](games/kungfu/README.md)。
+
+---
+
+## 实测表现
+
+Mode 2 在十分钟手柄仿真中从第 99 关回环，依次击败第 00 至 13 关的对手。按每两个逻辑步计一次，活动段实测每秒 29.96 次。擂台画面含命中定格每秒变化 27.47 次，去掉定格后为 35.36 次。检测到的 19,420 次画面传输均在同一次刷新内显示，启用音乐时的 30,960 个中断间隔均为 104,200 个时钟周期。该测试覆盖模拟器输出，尚未验证实机。
+
+<details>
+<summary>展开仓库原有的 PT3 播放器说明及发行链接</summary>
+
 # Gigatron PT3 Player
 
 Play ZX Spectrum tracker music on a Gigatron 128K7. A build produces a standalone **GT1 program** with the player, a playlist of up to 11 tracks, and a live piano display. The Gigatron decodes the music and generates the sound on the standard **128k7s8** ROM. Playback needs no SD card or host audio stream.
@@ -248,3 +301,5 @@ Music credits belong to the respective composers. The public demo contains the t
 [source]: https://github.com/denjhang/Gigatron-Dev/releases/download/pt3-2026.12.15-scope/Gigatron-PT3-Source-339a3cc.zip
 [frontend]: https://github.com/denjhang/Gigatron-Dev/releases/download/pt3-2026.12.15-scope/Gigatron-128K-Emulator-Source-339a3cc.zip
 [sums]: https://github.com/denjhang/Gigatron-Dev/releases/download/pt3-2026.12.15-scope/SHA256SUMS.txt
+
+</details>

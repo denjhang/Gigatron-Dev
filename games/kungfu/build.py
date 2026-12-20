@@ -89,7 +89,7 @@ def tables(h):
         rom=z.read(z.namelist()[0])
         prg=rom[16:16400]
         chr_data=rom[16400:]
-    runpy.run_path(str(HERE/"music.py"))["generate"](prg,OUT)
+    runpy.run_path(str(HERE/"music.py"))["generate"](prg,OUT,not opts.reference)
     # $D6BE interprets these 40 commands, including approach ($30) and
     # end ($FF). The idle screen uses the original DEMO legend.
     script=prg[0x170a:0x1733]
@@ -653,6 +653,8 @@ if not opts.reference:
 # and unpack the hot walking cells there once the bank is populated.
 def stage_masks():
     inline={0,1,9,14,16,18,20,56,58,59,60,71,72}
+    if mode==1:
+        inline.update((80,81))  # Lang's rotating shuriken
     inline.add(len(masks)+len(mirrors)+34)  # monochrome 300 popup
     streams=masks+mirrors+sparks
     for i in (14,15,16):
@@ -730,7 +732,7 @@ if not opts.reference:
             assert -22<=dx<=dx+w<=22
 
 (OUT/'game.c').write_text(f'#define VIDEO_MODE {mode}\n#define REFERENCE {int(opts.reference)}\n'+(HERE/'game.c').read_text())
-(OUT/'audio.s').write_text(f'REFERENCE={opts.reference}\n'+(HERE/'audio.s').read_text())
+(OUT/'audio.s').write_text(f'REFERENCE={opts.reference};VIDEO_MODE={mode}\n'+(HERE/'audio.s').read_text())
 (OUT/'draw.s').write_text(f'REFERENCE={opts.reference};VIDEO_MODE={mode}\nORIGINS={origins!r}\nMASKS={masks!r}\nMIRRORS={mirrors!r}\nSPARKS={sparks!r}\nINLINE={inline!r}\n'+(HERE/'draw.s').read_text())
 shutil.copy(ROOT/'games/block-shooter/game.ovl',OUT)
 if not opts.reference:
@@ -741,7 +743,7 @@ def map_place(module,names):
     # page hop can alter which pad edge reaches an attack window.
     fixed=[('PLACE','fan_result',0xa839,0xbfff)] if 'fan_result' in names else []
     return fixed+[('PLACE',name,0xc800,0xdfff) for name in names
-            if name in ('pulse0','pulse1','pulseGain','song13','song14','song15','song16','effects','fx1','fx2','fx3','fx4','fx5','fx7','fx9','fx10','fx11','fx12')]
+            if name in ('pulse0','pulse1','pulseGain','song13','song14','song15','song16','effects','fx1','fx2','fx3','fx4','fx5','fx7','fx9','fx10','fx11','fx12','song20','song21','fx22')]
 """,file=ovl)
 compile_gt1 = runpy.run_path(str(ROOT/'scripts/build.py'))['compile_gt1']
 staging=OUT/'assembled'
@@ -774,7 +776,7 @@ layout=json.loads(sidecar.read_text())
 if not opts.reference:
     # init_masks shadows the IRQ's banked code and data in bank 3.
     by_name={v['name']:v for v in layout['fragments']}
-    for key in ('pulse0','pulse1','pulseGain','song13','song14','song15','song16','effects','fx1','fx2','fx3','fx4','fx5','fx7','fx9','fx10','fx11','fx12'):
+    for key in ('pulse0','pulse1','pulseGain','song13','song14','song15','song16','effects','fx1','fx2','fx3','fx4','fx5','fx7','fx9','fx10','fx11','fx12','song20','song21','fx22'):
         v=by_name[key]
         assert 0xc800<=v['start']<v['end']<=0xe000,(key,v)
 layout['sha256']=hashlib.sha256(target.read_bytes()).hexdigest()

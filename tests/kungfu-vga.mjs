@@ -72,7 +72,7 @@ if(scene==='options'){
  tap(16,208);
  assert.equal(v('level'),(stage-1)%5+1);
  assert.equal(v('stageNumber'),stage%100);
- if(stage>5){
+ if(stage>5&&!(stage===10&&process.argv[5]==='win')){
   tick(45);
   snap('stage-'+stage);
   const pic=picture(),cycle=Math.floor((stage-1)/5)%4;
@@ -83,7 +83,7 @@ if(scene==='options'){
   process.exit(0);
  }
  snap('stage-'+stage);
- if(stage>=4){
+ if(stage>=4&&stage<=5){
   const ref=read(dir+'open'+stage+'/240.gtpixels'),screen=picture();
   const delta=[];
   for(let i=0;i<ref.length;i++)if(ref[i]!==screen[i])delta.push(i);
@@ -91,7 +91,7 @@ if(scene==='options'){
   assert.deepEqual(delta,stage===4?[]:[85*160+90,85*160+98,
    ...[93,94,95,96,97,99,100].map(x=>87*160+x)],'WebNES opening frame');
  }
- if(stage>1){
+ if(stage>1&&stage<=5){
   if(vars.autoPlay!==undefined){
    for(const name of ['pulse0','pulse1','pulseGain','song13','song14','song15','song16']){
     const {start,end}=fragments.find(v=>v.name===name);
@@ -110,8 +110,33 @@ if(scene==='options'){
    }
   }
  }
- if(audit)result=probe(cpu,vars,process.argv[2]==='m1'?1:2);
  const route=process.argv[5];
+ const gong=(stage===5||stage===10)&&(route==='win'||route==='fly');
+ const ring=[];
+ let face=0,kick=false,swings=0,lastEdge;
+ const observe={
+  diff(f,i){if(v('loss')===9)assert.fail('gong scan split at '+f+' pixel '+i);},
+  show(f,pic){
+   if(v('loss')!==9)return;
+   const r=cpu.ram;
+   const tone=a=>r[a+2]+128*r[a+3];
+   // The two Rev 1.4 pulse timers are $300 and $200. Capture their
+   // envelopes at VGA OUT independently of the game request flag.
+   if(!ring.length && (tone(0x1fa)!==610||tone(0x2fa)!==915))return;
+   if(ring.length<94)ring.push([r[0x1fa],r[0x2fa],r[0x4fa],tone(0x4fa)]);
+   if(ring.length<6&&v('kicking')&&v('saved')>=67&&v('saved')<=73){
+    kick=true;
+    if(process.argv.includes('--save'))write(dir+'gong-'+stage+'.scan',pic);
+   }
+   if(ring.length>=40 && !v('saved')){
+    const edge=pic[62*160+71];
+    if(lastEdge!==undefined&&edge!==lastEdge)swings++;
+    lastEdge=edge;
+    if(pic[62*160+87]!==edge)face++;
+   }
+  }
+ };
+ if(audit)result=probe(cpu,vars,process.argv[2]==='m1'?1:2,gong?observe:null);
  if(route==='bonus'){
   assert.equal(stage,3);
   for(let f=0;f<3300&&!v('bonus');f++){
@@ -135,11 +160,15 @@ if(scene==='options'){
   assert.equal(v('damage')+v('loss'),0);
   console.log('Bonus hit Lee, continued to Lang with',lives,'spare lives after',frames,'ticks');
  }else if(route==='special' || route==='win' || route==='fly'){
-  assert(stage===4||stage===5);
+  assert(stage===4||stage===5||stage===10);
+  const opponent=(stage-1)%5+1;
   const win=route!=='special';
   let previous=0,contact=-100;
   let special=0,first=0,finished=false,visible=0;
-  for(let f=0;f<2700;f++){
+  // On the second circuit Mu can force a retry. Keep the original
+  // opening circuit budget and let the second play through two lives.
+  const budget=stage===10?5400:2700;
+  for(let f=0;f<budget;f++){
    const dx=v('enemy')-v('leeX');
    const step=dx>0?1:2;
    // Approach Lang for a kick. Use the directional high kick against Mu.
@@ -161,7 +190,7 @@ if(scene==='options'){
     }else if(special===6)snap('fly-5');
    }
    if(!win && v('damage')){first=f;break;}
-   if(win && v('level')!==stage){
+   if(win && v('level')!==opponent){
     assert.equal(v('level'),stage===4?5:1);
     assert.equal(v('stageNumber'),stage+1);
     tick(180);
@@ -172,7 +201,19 @@ if(scene==='options'){
    }
   }
   if(win)assert(finished,'stage transition');
-  else {
+  if(win&&gong&&audit){
+   assert(kick&&face>80&&swings>=48,'missing flying kick or swinging gong');
+   assert.equal(ring.length,94);
+   for(let i=0;i<94;i++){
+    const [a,b,n,step]=ring[i];
+    assert.equal(a,b,'detuned voice envelope '+i);
+    assert.equal(a<127,i<92,'gong pulse '+i);
+    assert.equal(n<127,i<93,'gong noise '+i);
+    if(i<93)assert([2866,2670,2642].includes(step),'noise pitch '+i);
+   }
+   console.log('Gong',stage,'swings',swings,'pulse 92, noise 93');
+  }
+  if(!win){
    assert(special>5&&first>0,'special attack and impact');
    if(stage===4)assert(visible>=12,'shuriken visible');
   }

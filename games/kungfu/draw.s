@@ -24,7 +24,7 @@ def load_rows():
 
 def fetch_row():
     nohop();label('fetch_row')
-    if not REFERENCE and VIDEO_MODE==2:
+    if not REFERENCE:
         # Keep both COPYN halves of a stage row on the same side of
         # the scan. Mode 2 can execute between the two bright passes.
         LD(R8+1);SUBI(26);LSLW();STW(R11)
@@ -64,7 +64,7 @@ def expand_actor():
 
 def black():
     nohop();label('black')
-    if not REFERENCE and VIDEO_MODE==2:
+    if not REFERENCE:
         # Clearing the floating score must avoid the same five rows
         # as the digit copies, including the final blow of a round.
         # The two health rows at y=105..106 also change on impact
@@ -132,13 +132,21 @@ def present():
     # Odd videoY values start at 195 during vertical blank. They
     # resemble the start of the safe interval below the ring, but the
     # next refresh has already begun. Wide transfers need that full gap.
-    LD(R10);SUBI(61);BLT('.small')
+    # A 59-column transfer at videoY 228 can meet the next scan in
+    # Mode 1. Move it into the post-arena window with the wider copies.
+    wide=55 if VIDEO_MODE==1 else 61
+    LD(R10);SUBI(wide);BLT('.small')
     label('.widewait');LD('videoY');ANDI(1);BNE('.widewait')
     LD('videoY');SUBI(192);BLT('.widewait');SUBI(26);BGE('.widewait')
     BRA('.publish')
-    label('.small');ADDI(21);BLT('.narrow')
+    label('.small');ADDI(wide-40);BLT('.narrow')
     ADDI(13)
     label('.narrow');ADDI(40);LSLW();ADDI(32);STW(R12)
+    if VIDEO_MODE==1:
+        # A combined jump step can span more than 20 rows.
+        LD(R10+1);SUBI(21);BLT('.regular')
+        LDW(R12);ADDI(32);STW(R12)
+        label('.regular')
     LDW(R11);SUBW(R12);STW(R11)
     LD(R10+1);LSLW();ADDW(R12);STW(R12)
     label('.beam');LD('videoY');SUBW(R11);ANDI(255);SUBW(R12);BLT('.beam')
@@ -285,7 +293,7 @@ def generate(i, runs):
     # These kick cells already have a fast atlas path. Keep their
     # overlapping poses as literal runs instead of unrolled instructions.
     local_cell=not REFERENCE and i in (8,9)
-    if local_cell or compact_pose or compact_mirror or (fx>=0 and fx not in (0,2,3,4,15,16)):
+    if local_cell or compact_pose or compact_mirror or (fx>=0 and fx not in (0,2,3,4,15,16) and (REFERENCE or fx not in (24,25))):
         atlas=i<len(ORIGINS) and not local_cell
         encoded=[v for d,row in runs for v in [d&255,d>>8,len(row),*(() if atlas else row)]]+[255]
         def compact():

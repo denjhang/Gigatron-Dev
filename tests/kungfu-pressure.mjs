@@ -7,7 +7,9 @@ import assert from 'node:assert/strict';
 import {Gigatron} from '../emulator/runjs/resources/gigatron.js';
 import {findSysExec,loadGt1} from '../emulator/runjs/resources/gt1.js';
 
-const dir='build/kungfu/',file='build/kungfu-m2.gt1';
+const mode=process.argv.includes('--mode1')?1:2;
+const dir='build/kungfu/',file='build/kungfu-m'+mode+'.gt1';
+const tag=mode===1?'m1-':'';
 const game=read(file),map=JSON.parse(read(file+'.map.json'));
 assert.equal(createHash('sha256').update(game).digest('hex'),map.sha256);
 const vars=Object.fromEntries(map.fragments.map(f=>[f.name,f.start]));
@@ -129,7 +131,7 @@ function add(group,delta,changed){
  }
  row.refreshes++;row.steps+=delta;row.images+=Number(changed);
 }
-const finish=probe(cpu,vars,2,{
+const finish=probe(cpu,vars,mode,{
  diff(f,i,first,second){
   if(f>2){
    misses++;
@@ -143,6 +145,7 @@ const finish=probe(cpu,vars,2,{
   const active=!!(ram[vars.ticks+23]&&v('enabled')&&!v('out')&&v('damage')<9&&v('loss')<9
       &&v('enemy')&&(v('enemy')!==255||v('bonus'))&&pic[96*160+16]);
   if(active&&live){
+   if(v('level')===3&&!v('bonus'))assert(v('links')<=9,'chain underflow at '+f);
    assert(delta<30,'simulation clock jumped at '+f);
    const changed=!pic.subarray(48*160,96*160).equals(previous.subarray(48*160,96*160));
    if(fixed){
@@ -164,7 +167,7 @@ const finish=probe(cpu,vars,2,{
     const fit=coverage(pic);
     if(fit<worst){
      worst=fit;worstFrame=f;
-     write(dir+'worst-'+route+'.scan',pic);
+     write(dir+tag+'worst-'+route+'.scan',pic);
     }
    }
   }else run=0;
@@ -219,7 +222,7 @@ for(const row of Object.values(groups)){
  row.distinctArenaFramesPerSecond=row.images/seconds;
 }
 const report={sha256:map.sha256,route,capacity,frames,wins,completeScores:fixed?completeScores:undefined,rotations:[...rotations].sort(),groups,longest,worst,worstFrame,misses,faults,stats};
-write(dir+'pressure-'+route+'.json',JSON.stringify(report,null,2)+'\n');
+write(dir+tag+'pressure-'+route+'.json',JSON.stringify(report,null,2)+'\n');
 console.log(report);
 if(fixed){
  // Different presentation costs shift the pad edges seen by the game.
