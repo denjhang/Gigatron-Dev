@@ -8,6 +8,8 @@ import runpy
 ROOT = Path(__file__).resolve().parents[2]
 reader = runpy.run_path(str(ROOT / 'tools/pt3/inspect_pt3.py'))
 buzz_bank = runpy.run_path(str(ROOT/'tools/pt3/buzz_bank.py'))
+harmonics = runpy.run_path(str(ROOT/'tools/pt3/harmonics.py'))
+phrases = runpy.run_path(str(ROOT/'tools/pt3/phrases.py'))
 CLOCK = 1_773_400
 
 
@@ -158,7 +160,6 @@ def emit(work, files, *, archive=False):
         raise ValueError('keep non-PT3 formats in separate volumes')
     if kinds.count('psg') > 1:
         raise ValueError('only one PSG stream per volume')
-    phrases = runpy.run_path(str(ROOT/'tools/pt3/phrases.py'))
     victory = next((i for i, path in enumerate(files) if kinds[i] == 'pt3'
                     and sha256(path.read_bytes()).hexdigest() == phrases['MODULE']), None)
     with (work / 'album.h').open('w', encoding='ascii') as out:
@@ -218,6 +219,11 @@ def emit(work, files, *, archive=False):
                 astra['intro'](profile[astra['TRACK']],tri,buzz_bank,array)
                 astra['glides'](profile[astra['TRACK']],saw,key,array,glide['glide_wave'])
                 traces.clear()  # Dedicated profile already owns the table.
+        upper = buzz_bank['upper_gates'](traces)
+        harmonics['emit'](files, traces, saw, tri, array, out)
+        selected.update(n for n in upper if n >= 3)
+        if 0 in upper:
+            selected.add('3:2')
         for n in (*range(3, 9), 16):
             if n not in selected:
                 continue
@@ -234,6 +240,17 @@ def emit(work, files, *, archive=False):
         slots = [('duet_gate' if n == '3:2' else f'fast_gate_{n}')
                  if n in selected else 'ay_saw' for n in buzz_bank['GATES']]
         print('const byte *fast_gate[] = {', ','.join(slots), '};', file=out)
+        if upper:
+            print('#define PT_AC 1', file=out)
+            # Also used for the initial double gate of the lower voice.
+            for n in (1, 2):
+                if n in upper or n == 2:
+                    array(f'fast_gate_{n}', [v if (i*n)&32 else 0
+                                             for i,v in enumerate(saw)], 'byte')
+            curves = ['0' if n not in upper else f'fast_gate_{n}' if n else 'duet_gate'
+                      for n in range(9)]
+            print('const byte *ac_gates[] = {', ','.join(curves), '};', file=out)
+            print('/* end PT_AC */', file=out)
         array('ay_triangle', tri, 'byte')
         array('noise_tiles', [232 + 12*(n & 1) + (5*(n//2) << 8) for n in range(32)])
         array('noise_digits', [(200 + 4*(n//10)) | ((200 + 4*(n%10)) << 8) for n in range(32)])
@@ -303,15 +320,27 @@ def emit(work, files, *, archive=False):
         print('#else', file=out)
         if victory is not None:
             print('#define PT_VICTORY', victory, file=out)
+        # Use spare album space for packed low notes and PWM phase steps.
+        # The linker can drop both without changing the menu or mixer.
+        wide = victory is not None or (
+            set(kinds) == {'pt3'} and sum(f.stat().st_size for f in files) <= 23500)
+        if wide:
             print('#define PT_WIDE_KEY 1', file=out)
             print('#ifdef PT_WIDE_KEY', file=out)
+            # Bias the signed ornament by 128. An indexed word read now
+            # includes the PT3 clamp at both ends of the 96-note range.
+            # Keep the original Victory layout and indirect lookup for
+            # mixed banks, whose tuning can change on a song boundary.
+            if victory is None and all(f.read_bytes()[99] != 3 for f in files):
+                print('#define PT_ORN_KEYS 1', file=out)
+                array('orn_keys', [periods[max(0, min(j-128, 95))] for j in range(351)])
             # PWM only admits a carrier below keyH=54. After rounding
             # the seven-bit fraction the largest phase index is 216.
             array('sid_delta', [(k*k+1)//2 for k in range(217)])
             array('packed_tail', [(k & 127) | ((k >> 7) << 8) for k in steps])
             print('#else', file=out)
         array('step_lo', [k & 255 for k in steps[:1024]], 'byte')
-        if victory is not None:
+        if wide:
             print('#endif', file=out)
         print('#endif', file=out)
         # Gate displacement in 1/64 bin per tick per period of detuning.
@@ -341,9 +370,9 @@ def emit(work, files, *, archive=False):
         array('tone_keys', tone_keys)
         array('sid_width', [abs(i-32) | ((127 if i < 32 else 3) << 8) for i in range(64)])
         # Up to three 6-bit AY contributions. Match the mixer exactly:
-        # knee, rounded half amplitude, then rounded 150% gain.
+        # knee, rounded half amplitude, then rounded 125% gain.
         knee = [n if n <= 40 else 40 + (n-40)//4 for n in range(3*63+1)]
-        array('noise_150', [(((n+1)//2)*6+2)//4 for n in knee], 'byte')
+        array('noise_125', [(((n+1)//2)*5+2)//4 for n in knee], 'byte')
         print('#endif', file=out)
         array('buzz_keys', [key(CLOCK / (256 * max(p, 1))) for p in range(347)])
         # Bound slot 0 to 80..833 Hz of table rotation. Avoid short
@@ -373,6 +402,7 @@ def emit(work, files, *, archive=False):
         if 'pt2' in kinds and 'pt3' in kinds:
             array('volume_alt', [gains[(17*a+(a>7))*b//256] for a in range(16) for b in range(16)], 'byte')
         pointers, labels, credits, lengths = [], [], [], []
+        deferred = {}
         # Match the original module, independent of title, packing order,
         # trace cache and the optional single-song phrase accelerator.
         if len(files) == len(traces) == 1 and locks and kinds == ['pt3']:
@@ -389,7 +419,10 @@ def emit(work, files, *, archive=False):
                 ticks = sum(1 for _ in extra['_frames'](data))
                 repeat = 0
             else:
-                array(f'track{i}', data[trim:], 'byte')
+                if sha256(data).hexdigest() in phrases['ALBUM_PHRASES']:
+                    deferred[i] = data[trim:]
+                else:
+                    array(f'track{i}', data[trim:], 'byte')
                 pointers.append(f'track{i}')
                 if i == victory and len(files)>1:
                     # Three drum instruments with a fixed 3..10 sustain.
@@ -428,8 +461,13 @@ def emit(work, files, *, archive=False):
             lengths.append(f'{seconds // 60:02d}:{seconds % 60:02d}')
             durations.append(max(1, seconds))
             repeats.append(repeat)
+        phrase_track = None
         if traces and set(kinds) == {'pt3'}:
             sequences = [glide['detect'](r) for r in traces]
+            # A cached phrase must never bypass an independent timing
+            # cue. Keep the native decoder for volumes with such cues.
+            if victory is None and not any(phases) and not any(sequences):
+                phrase_track = phrases['emit_album'](files, traces, repeats, gains, array, out)
             # Do not let a synthetic or very dense song overflow a
             # 16-bit cursor or force an unbounded wave bank into GLCC.
             slots = {event[1:] for seq in sequences for event in seq}
@@ -460,6 +498,17 @@ def emit(work, files, *, archive=False):
         array('loop_seconds', [v // 50 for v in repeats])
         array('loop_fraction', [v % 50 for v in repeats], 'byte')
         print('#define SONG_COUNT', len(files), file=out)
+        # Keep the source available for the linker's compact retry, but
+        # never spend GT RAM on two representations of the same song.
+        for i, data in deferred.items():
+            if i == phrase_track:
+                print('#ifdef PT_PHRASE_TRACK', file=out)
+                # The UI reserves a null entry for PSG streams.
+                print(f'#define track{i} phrase_bins0', file=out)
+                print('#else', file=out)
+            array(f'track{i}', data, 'byte')
+            if i == phrase_track:
+                print('#endif', file=out)
         print('const byte *songs[] = {', ','.join(pointers), '};', file=out)
         for name, items in [('titles', labels), ('credits', credits), ('lengths', lengths)]:
             strings = [json.dumps(item.encode('ascii', 'replace').decode()) for item in items]

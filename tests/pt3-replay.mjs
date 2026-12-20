@@ -1,6 +1,7 @@
 // Node 24: node tests/pt3-replay.mjs [--gt1 build/pt3-02.gt1] [--song 2] [--high | --low] [--classic | --buzz wt|saw|wa|wx|ax] [--trace FILE] [--osc FILE] [--edges FILE] [--gate-times FILE]
 //   [--frames N] [--mode 0..3] [--rate 50|60] [--loop] [--dump DIR] [--controls] [--scroll] [--rapid] [--visual]
 //   [--key-preset 1012] set A/B/C wave and PWM using the menu, leave it open for --visual
+//   [--switch-waves] time 21 live edits, moving PWM between SAW lanes and cycling C
 //   [--matrix FIRST_TICK,INTERVALS [--cases 0000,1211,2223] [--max-span MS]]
 //   [--sid A|B|C] [--all-saw | --all-tri] [--sid-gain 0..400] [--start-every N] [--tick-cycles FILE]   N in frames, first press after N frames.
 // --frames counts complete VSYNC periods after setup (600; --loop caps at 36000, or 120000 in mode 0).
@@ -17,6 +18,7 @@ import { FrameMeter, ROM_128K7S8, validMap } from '../emulator/runjs/resources/p
 
 const { values } = parseArgs({ options: {
     'key-preset': { type: 'string' }, matrix: { type: 'string' }, cases: { type: 'string' }, 'max-span': { type: 'string' },
+    'switch-waves': { type: 'boolean' },
     'all-saw': { type: 'boolean' }, 'all-tri': { type: 'boolean' },
     gt1: { type: 'string' }, sid: { type: 'string' }, 'sid-gain': { type: 'string' }, frames: { type: 'string' }, song: { type: 'string' },
     'gate-times': { type: 'string' }, edges: { type: 'string' }, buzz: { type: 'string' }, trace: { type: 'string' }, osc: { type: 'string' }, live: { type: 'string' }, profile: { type: 'string' }, classic: { type: 'boolean' }, high: { type: 'boolean' }, low: { type: 'boolean' }, dump: { type: 'string' }, controls: { type: 'boolean' },
@@ -174,6 +176,7 @@ const stageCosts = [[], [], []], paintLag = [];
 let stage = -1, stageStart = 0, preparedAt = null;
 
 let decodeStart = 0;
+let switchTimes = null, switchCycles = 0;
 function scan(measure = false, partial = false) {
     let line = 0, low = ram[ticks];
     for (let cycle = 1; cycle <= frameCycles; cycle++) {
@@ -246,6 +249,10 @@ function scan(measure = false, partial = false) {
             }
         }
         cpu.tick();
+        if (switchTimes && low !== ram[ticks]) {
+            assert.equal(ram[ticks],low=(low+1)&255,'Restart during wave edit');
+            switchTimes.push(switchCycles+cycle);
+        }
         // A word store can straddle VSYNC. Observe only the low-byte write of
         // each ++ticks, including ff -> 00, never a torn or repeated word.
         if (measure && low !== ram[ticks]) {
@@ -258,6 +265,7 @@ function scan(measure = false, partial = false) {
         const sync = vga.out & ~cpu.out & VSYNC;
         vga.tick();
         if (sync) {
+            if (switchTimes) switchCycles+=cycle;
             if (!partial) {
                 assert.equal(cycle, frameCycles, 'Unexpected VSYNC period');
                 assert.equal(line, lines, 'Unexpected HSYNC count');
@@ -327,7 +335,7 @@ function selectRow(id) {
 const sidGain = map.fragments.some(f=>f.name==='sid_gain') ? address('sid_gain') : 0;
 const instantSettings = mixGain && !choice;
 const localUpdates = map.fragments.some(f=>f.name==='patch_end');
-const initialGains = localUpdates ? [6,10] : [4,4];
+const initialGains = localUpdates ? [5,4] : [4,4];
 const editedGains = [initialGains[0]+1,initialGains[1]+2];
 function applyOption(row,target,field) {
     selectRow(row);
@@ -518,11 +526,11 @@ if (values['settings-test']) {
             assert.equal(ram[widths+2*phase], Math.abs(32-phase), 'PWM width at '+phase);
             assert.equal(ram[widths+2*phase+1], phase<32 ? 127 : 3, 'PWM wavX at '+phase);
         }
-        const gain150 = address('noise_150', 190);
+        const gain125 = address('noise_125', 190);
         for (let sum=0; sum<=3*63; sum++) {
             const knee = Math.min(40,sum) + Math.floor(Math.max(0,sum-40)/4);
-            const expected = Math.round(Math.ceil(knee/2)*1.5);
-            assert.equal(ram[gain150+sum], expected, 'T+N gain at '+sum);
+            const expected = Math.round(Math.ceil(knee/2)*1.25);
+            assert.equal(ram[gain125+sum], expected, 'T+N gain at '+sum);
         }
         const sq = key(0x1fa);
         const other = Array.from(ram.slice(0x2fa,0x2fe));
@@ -870,7 +878,12 @@ function runMatrix(begin, length) {
             assert.equal(ram[sid],pwm);
             assert.deepEqual([...ram.slice(toneWave,toneWave+3)],shapes);
             assert(tickWord()<begin,'Set a later window start');
-            until(begin-1);
+            // A busy frame can finish two ticks. Stop at the same packet
+            // in every preset, even when the catch-up tick precedes VSYNC.
+            for (let n=0;tickWord()<begin-1;n++) {
+                if ((n&0xffff)===0) assert(n<cpu.hz*(begin/15+2),'matrix seek stalled');
+                cpu.tick();
+            }
             let low=ram[ticks], times=[], eligible=[0,0,0,0], bad=[0,0,0,0], first;
             for (let n=0;times.length<=length;n++) {
                 cpu.tick();
@@ -928,6 +941,65 @@ function runMatrix(begin, length) {
         assert(Number.isFinite(bound) && bound>0);
         for (const r of result) assert(r.span<=bound,r.name+' timing span '+r.span+' ms exceeds '+bound);
     }
+}
+if (values['switch-waves']) {
+    // Run without snapshots: every edit must retain the other voices and
+    // keep accepting keys while the previous menu paint is in flight.
+    assert(nativeWaves && toneWave && sid && scheme==='wt' && !victory);
+    menuToggle();
+    const keys=address('native_keys',6);
+    const mask=address('native_mode');
+    const voice=address('sid_voice');
+    const durations=[];
+    switchTimes=[];
+    const edit=(button,field,value)=>{
+        const before=switchTimes.length;
+        tap(button,field,'Wave edit');
+        assert.equal(ram[field],value);
+        waitFor(()=>switchTimes.length>before && ram[ready],12,'Wave edit commit');
+        // The button can be sampled just after a tick. Wait for the next
+        // commit before inspecting the packed request table.
+        const changed=switchTimes.length;
+        waitFor(()=>switchTimes.length>changed,12,'Wave edit settle');
+        const window=switchTimes.slice(Math.max(0,before-1));
+        durations.push(Math.max(...window.slice(1).map((t,i)=>t-window[i])));
+        assert.equal(ram[settings],1);
+        const owner=ram[sid], waves=[...ram.slice(toneWave,toneWave+3)];
+        const primary=owner||waves.findIndex(Boolean)+1;
+        assert.equal(ram[voice],primary);
+        assert.equal(ram[sidShape],primary ? waves[primary-1] : 0);
+        const mixed=waves.some((w,i)=>w && i+1!==owner);
+        let expected=0;
+        for (const [i,w] of waves.entries()) {
+            const bit=i+1===owner ? (mixed?4:0) : w ? 3-w : 0;
+            expected |= bit;
+            assert.equal(ram[keys+4-2*i],bit);
+            assert.equal(ram[keys+5-2*i],bit===1||bit===2 ? 1<<i : 0);
+            assert.equal(ram[toneCache+i]===255,!w && i+1!==owner,'MODE label '+i);
+        }
+        assert.equal(ram[mask],expected);
+    };
+    for(let i=0;i<3;i++) {
+        selectRow(8+i);
+        edit(RIGHT,toneWave+i,1);
+    }
+    selectRow(6);
+    edit(A,sid,1);
+    for(let i=0;i<2;i++) {
+        for(const lane of [2,3,1]) edit(RIGHT,sidLane,lane);
+        edit(A,sid,0);
+        edit(A,sid,1);
+        tap(UP,menuCursor,'Wave C');
+        edit(RIGHT,toneWave+2,2);
+        edit(RIGHT,toneWave+2,0);
+        edit(A,toneWave+2,1);
+        selectRow(6);
+    }
+    edit(A,sid,0);
+    const intervals=switchTimes.slice(1).map((t,i)=>t-switchTimes[i]);
+    console.log(JSON.stringify({edits:durations.length,ticks:switchTimes.length,
+        gaps:timings(intervals),afterEdit:timings(durations)}));
+    process.exit(0);
 }
 if (values.matrix) {
     assert(/^\d+,\d+$/.test(values.matrix),'--matrix FIRST_TICK,INTERVALS');
@@ -1229,6 +1301,12 @@ const sweepSeen = values['noise-sweep'] ? address('n_seen') : 0;
 if (sweepSeen) assert(values.visual && fastNoise, '--noise-sweep requires --visual and N overlays');
 const visualNoise = () => sweepSeen ? ram[sweepSeen] : ram[liveBase+2];
 let previousNoise, previousGate = false, deferredNoise = 0, noiseLag = 0, longestNoiseLag = 0;
+if (sweepSeen && initialTicks) {
+    // Menu operations may leave a sweep in progress before measurement.
+    previousNoise = ram[sweepSeen];
+    const last = address('n_last',3);
+    previousGate = ram.slice(last,last+3).some(Boolean);
+}
 const packetBase = values.live || map.fragments.some(f => f.name === 'pair_dirty') ? address('live',16) : 0;
 let checkedTick = 0, sampledTick = 0, noiseSamples = 0, noiseMiss = 0, noiseFalse = 0, noiseShort = 0, noiseShortMiss = 0;
 const pulses = [0,0,0], seen = [false,false,false];
@@ -1371,6 +1449,7 @@ const loadAddr = hasTables && map.fragments.some(f => f.name === 'gate_load') ? 
 const pairDirty = hasTables && map.fragments.some(f => f.name === 'pair_dirty')
     ? address('pair_dirty') : 0;
 const scanBank = map.fragments.find(f=>f.name==='scan_tables');
+const upperBank = map.fragments.some(f=>f.name==='ac_gates') ? address('ac_gates',18) : 0;
 function checkWave() {
     const base = ram[table] + 256 * ram[table+1];
     const offset = base >= 32768 ? 32768 : 0;
@@ -1419,8 +1498,13 @@ function recordTick(cycle) {
     } else if (sid && ram[sid+1]) {
         const width = ram[sid+1]-1;
         assert(width <= 32 && !ram[pairDirty], 'Invalid PWM ownership');
-        for (let x=0;x<64;x++)
-            assert.equal(ram[0x703+4*x], x<width ? 0 : 63, 'PWM edge '+x+' at tick '+count);
+        // The open portion of a pulse samples every other bin of the
+        // selected source. Only SQUARE has a constant low half.
+        const shape = sidShape && ram[sidShape];
+        for (let x=0;x<64;x++) {
+            const level = shape===1 ? 2*x : shape===2 ? (x<16 ? 4*x : 127-4*x) : 0;
+            assert.equal(ram[0x703+4*x], x<width ? level : 63, 'PWM edge '+x+' at tick '+count);
+        }
         for (let i=0;i<4;i++) {
             const base = 0x1fa+256*i, slot = ram[base+1];
             if ((slot&3)!==3) continue;
@@ -1446,8 +1530,9 @@ function recordTick(cycle) {
             if (scheme === 'wx') assert.equal(ram[addr],72);
         }
         if (hasTables && k && (ram[addr+1] & 3) === 1) {
-            if (nativeWaves && ram[toneWave+i]===2 && (ram[packetBase+6+i*4]&148)===16) {
-                for(let x=0;x<64;x++) assert.equal(ram[0x701+4*x],x<32 ? 2*x : 127-2*x,'Static triangle '+x);
+            if (nativeWaves && ram[toneWave+i] && (ram[packetBase+6+i*4]&148)===16) {
+                const saw = ram[toneWave+i]===1;
+                for(let x=0;x<64;x++) assert.equal(ram[0x701+4*x],saw ? x : x<32 ? 2*x : 127-2*x,'Static slot 1 bin '+x);
                 continue;
             }
             tableTicks++;
@@ -1455,6 +1540,16 @@ function recordTick(cycle) {
             if (loadAddr) assert.equal(ram[loadAddr] | ram[loadAddr+1], 0, 'Selected uncommitted wave');
             checkWave();
         }
+    }
+    if (upperBank && (ram[pairDirty]&64) && ram[0x3fb]===3 && key(0x3fa)) {
+        const n = ram[pairDirty]-64;
+        assert(n<=8 && ram[0x1fb]===1);
+        const ptr = upperBank+2*n;
+        const curve = ram[ptr] + 256*ram[ptr+1];
+        assert(curve);
+        for (let x=0;x<64;x++)
+            assert.equal(ram[0x703+4*x],ram[curve+(curve>=32768?32768:0)+x],
+                         'Secondary gate at '+count+' bin '+x);
     }
     if (pairDirty && ram[pairDirty] && ram[mask] === 32) {
         const lanes = [0x1fa,0x2fa,0x3fa].filter(a => key(a) && (ram[a+1]&1));

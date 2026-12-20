@@ -6,6 +6,8 @@ import shutil
 import struct
 import subprocess
 import tempfile
+from hashlib import sha256
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 DEMO = ROOT / 'examples/pt3-player'
@@ -135,7 +137,7 @@ def compare_duets(dest, header):
         for j,(low,high,div,shape,tone,noise) in enumerate(cases):
             row = rows[j]
             if noise:
-                assert row[3][0] == 95 and not row[3][1]&3, (j,row)
+                assert row[3][0] == 127-26 and not row[3][1]&3, (j,row)
             if shape:
                 assert row[low] == [64,253 if shape==8 else 1,*step(16*div)], (j,row)
                 if not noise:
@@ -147,6 +149,93 @@ def compare_duets(dest, header):
                 continue
             assert row[high] == [107,2,*step(tone)], (j,row)
     print('Wide shared saw duets, 3:1 and 3:2 gates and OSC4 noise priority OK')
+
+
+def compare_upper_gates(dest, header):
+    # Actual AY divisors from a two-gate bass and the transitions to/from
+    # an ungated ramp. Include a non-harmonic C and a single-voice exit.
+    cases = [(418,209,52,4), (0,209,52,4), (0,836,105,2),
+             (1053,703,132,3), (527,703,66,0), (527,176,66,6),
+             (332,83,41,8), (0,664,41,1), (418,700,52,None)]
+    trace, song = bytearray(), bytearray(header)
+    for a,c,p,_ in cases:
+        r = bytearray(15)
+        struct.pack_into('<3H', r, 0, a, 240, c)
+        r[6:14] = bytes([5,40 if a else 41,16,10,16,p,0,12])
+        trace.extend(r)
+        song.append(255)
+        for reg in range(14):
+            song.extend([reg,r[reg]])
+    song.extend([255,7,57,10,0,253])
+    bank = pack['buzz_bank']
+    def select(*args, traces, **kwargs):
+        traces.append(trace)
+        return set()
+    assert bank['upper_gates']([trace]) == {0,1,2,3,4,6,8}
+    path = dest/'upper.json'
+    with patch.dict(bank, select=select):
+        replay(dest, 'upper', {'upper.psg':song}, '--loop', '--trace',path)
+    rows = json.loads(path.read_bytes())
+    assert len(rows) == len(cases)+1
+    for row,(_,_,p,n) in zip(rows, cases):
+        assert row[3][0] < 127 and row[3][1]&3 == 0
+        if n is None:
+            assert row[2][:2] == [103,2], row
+            continue
+        for lane,period in [(0,p),(2,p if n else 2*p)]:
+            k = pack['key'](pack['CLOCK']/(256*period))
+            assert row[lane] == [64,lane+1,k&127,k>>8], row
+    assert rows[-1][2][0] == 127
+    print('Shared rising envelope, independent C gates, 3:2 and release OK')
+
+
+def compare_harmonics(dest, header):
+    # Keep OSC4 busy throughout. A pure envelope must not inherit a peer's
+    # gate when the two users change lanes or one of them drops out.
+    h = pack['harmonics']
+    song, trace = bytearray(header), bytearray()
+    cases = [(12,186,(1,93,0)), (12,186,(1,93,0)), (8,52,(0,1,52)),
+             (14,105,(1,0,26)), (8,53,(0,0,558)), (12,52,(139,0,1))]
+    for shape,period,tags in cases:
+        row = bytearray(15)
+        row[6:8] = bytes([5,7])
+        for c,tag in enumerate(tags):
+            if tag:
+                row[8+c] = 16
+            if tag > 1:
+                row[7] ^= 1 << c
+                struct.pack_into('<H',row,c*2,tag)
+        row[11],row[13] = period,shape
+        trace.extend(row)
+        song.append(255)
+        for reg in range(14):
+            song.extend([reg,row[reg]])
+    song.extend([255,7,56,8,15,9,15,10,15,253])
+    def select(*args, traces, **kwargs):
+        traces.append(trace)
+        return set()
+    key = sha256(song).hexdigest()[:20]
+    accept = lambda *args: True
+    path = dest/'harmonics.json'
+    with patch.dict(pack['buzz_bank'], select=select), patch.dict(h['PROFILES'], {key:accept}):
+        replay(dest, 'harmonics', {'harmonics.psg':song}, '--loop','--trace',path)
+    rows = json.loads(path.read_bytes())
+    states = list(h['states'](trace,accept))
+    assert len(states) == len(cases) == len(rows)-1
+    assert h['tuning'](53,(558,))[:2] == (2,(3,))
+    for row,(signature,period,users,tones) in zip(rows,states):
+        ramps,gates,step = h['tuning'](period,tones)
+        step15 = (step & 127) + 128*(step >> 8)
+        def freq(n):
+            return abs((n*step15+16384)%32768-16384)*7812.5/32768
+        assert abs(freq(ramps)*256*period/pack['CLOCK']-1) < .02
+        for idx,c in enumerate(users):
+            assert row[c] == [64,1+idx*2,step&127,step>>8], (signature,row)
+            if tones[idx]:
+                assert abs(freq(gates[idx])*16*max(29,tones[idx])/pack['CLOCK']-1) < .03
+        assert row[3][0] < 127 and row[3][1]&3 == 0, row
+    assert all(x[1] == 2 for x in rows[-1][:3]), rows[-1]
+    print('Independent A/B, B/C and A/C envelope gates, 3:2 and release OK')
 
 
 def compare_bass(dest, header):
@@ -199,10 +288,44 @@ def compare_bass(dest, header):
     assert results[0] == results[1], 'cached bass changed the mixer or moving gate'
 
 
+def compare_phrases(dest):
+    # A native first track and a dictionary-backed second track. The
+    # transport test crosses both boundaries and loops at tick 100.
+    items = {'low.pt3': module(0x70), 'high.pt3': module(0x80)}
+    key = sha256(items['high.pt3']).hexdigest()
+    intro = bytes([80,0,90,0,100,0,3,56,15,15,15,0,0,0,0])
+    verse = bytes([40,0,45,0,50,0,3,56,15,15,15,0,0,0,0])
+    trace = intro*100 + verse*100
+    profile = (sha256(trace).hexdigest(), 10, 100)
+
+    def select(*args, traces, **kwargs):
+        traces.extend([intro*200, trace])
+        return set()
+
+    profiles = pack['phrases']['ALBUM_PHRASES']
+    with patch.dict(pack['buzz_bank'], select=select), patch.dict(profiles, {key: profile}):
+        replay(dest, 'phrase-order', items, '--settings-test', 'order')
+        meta = json.loads((dest/'phrase-order.gt1.map.json').read_bytes())
+        symbols = {f['name'] for f in meta['fragments']}
+        assert {'phrase_score','track0'} <= symbols and 'track1' not in symbols
+        # The format badge treats a null song pointer as a PSG stream.
+        header = (dest/'phrase-order/album.h').read_text(encoding='ascii')
+        assert '#define track1 phrase_bins0' in header
+        # Different loop or stale trace must leave the native song intact.
+        for stale in [(profile[0], 10, 0), ('0'*64, 10, 100)]:
+            profiles[key] = stale
+            work = dest/'phrase-order'
+            pack['emit'](work, [work/name for name in items])
+            header = (work/'album.h').read_text(encoding='ascii')
+            assert '#define PT_PHRASE ' not in header and 'const byte track1[]' in header
+    print('Mixed native/phrase order, intro loop and stale profile fallback OK')
+
+
 def main():
     with tempfile.TemporaryDirectory(dir=ROOT/'build') as folder:
         dest = Path(folder)
         compare_instruments(dest)
+        compare_phrases(dest)
         # Position 0 lasts two seconds, then the second position
         # loops. The transition must keep ready, ticks and the PT3 clock.
         replay(dest, 'one-track', {'loop.pt3': module(0x72)}, '--loop','--visual')
@@ -216,6 +339,8 @@ def main():
         header = b'PSG' + bytes([26]) + bytes(12)
         compare_bass(dest,header)
         compare_duets(dest,header)
+        compare_upper_gates(dest,header)
+        compare_harmonics(dest,header)
         mix = bytes([255,0,40,1,0,2,29,3,0,4,13,5,0,6,4,7,24,8,15,9,15,10,15])
         replay(dest, 'mix', {'mix.psg': header + mix + bytes([255])*600 + bytes([253])},
                '--settings-test', 'gain')
@@ -264,13 +389,13 @@ def main():
         replay(dest, 'third', {'third.psg': trial}, '--loop', '--edges', path, '--sid', 'A',
                '--trace', noise_path, '--visual')
         packets = json.loads(noise_path.read_bytes())
-        # Level 10 is 21 DAC steps, rounded to 32 at 150% noise gain.
+        # Level 10 is 21 DAC steps, rounded to 26 at 125% noise gain.
         # wavX changes the read order only, never the volume or pitch.
         assert len(packets) == 177 and packets[0][3][2:] != [0, 0]
         for tick, (_, _, _, noise) in enumerate(packets):
-            assert noise[0] == 127-32 and not (noise[1] & 3), (tick, noise)
+            assert noise[0] == 127-26 and not (noise[1] & 3), (tick, noise)
             assert noise[2:] == packets[0][3][2:], (tick, noise)
-        print('Fixed noise stays at unity relative to the original mix through Buzz sweeps')
+        print('Fixed noise stays at 125% through Buzz sweeps')
         edges = json.loads(path.read_bytes())
         assert len(edges) == 177
         for start, sign in [(0, -1), (80, 1)]:

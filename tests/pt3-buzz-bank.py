@@ -3,6 +3,7 @@ from pathlib import Path
 import runpy
 
 core = runpy.run_path(str(Path(__file__).resolve().parents[1]/'tools/pt3/buzz_bank.py'))
+harmonics = runpy.run_path(str(Path(__file__).resolve().parents[1]/'tools/pt3/harmonics.py'))
 rows = core['ratio_bank']()
 assert rows[0] == rows[1]
 for p in range(1,347):
@@ -45,6 +46,18 @@ for shape in range(16):
         if shape in (8,12) and gates & 5 == 5 and not gates & (4<<3 | 4<<6):
             checks.append((shape*512+gates, shape))
         assert core['scan'](r) == expected, (shape,gates)
+        # A disabled tone is a pure envelope, not another tone gate.
+        # The noise mask must never prevent an otherwise valid match.
+        users = tuple(c for c in range(3) if gates & (4 << (3*c)))
+        active = [bool(gates & (1 << (3*c))) for c in users]
+        match = list(harmonics['states'](r, lambda *args: True))
+        assert bool(match) == (shape in (8,12,14) and len(users) <= 2 and any(active))
+        if match:
+            (signature,period,lanes,tones), = match
+            assert lanes == users and period == (74 if shape == 14 else 37)
+            assert tuple(map(bool,tones)) == tuple(active)
+            for idx,c in enumerate(users):
+                assert signature[c+2] == (tones[idx] or 1)
 print('347 x 4096 saw periods and 16 x 512 mixer states OK')
 
 # Run the same stream through GLCC and the actual ROM.

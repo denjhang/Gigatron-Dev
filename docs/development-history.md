@@ -482,3 +482,53 @@ PLAY 右侧按 50 Hz 乐曲拍数显示当前时间、总时间和进度，循�
 - Rewrote the root README with download options, GLCC setup, single-track and catalog builds, the controls and all twelve settings, display and sound behavior, emulator setup, tests and other programs. Distinguished the pinned pt3-2026.12.15-scope binaries from the current player branch. Left the separate manual unchanged.
 - Checked the five release assets against GitHub metadata and all four local ZIPs against SHA256SUMS.txt. Verified Markdown links against tracked paths and all eleven section anchors. In an isolated source tree without the optional ZXTune helper, both documented builders produced the same 49,905-byte GT1 from Spleen.pt3. Verified the local server index and GT1 response and ran a 600-frame mode 2 replay.
 - Passed tests/verify.py, all 20 Node tests, tests/pt3-settings.py and git diff --check. The Windows release UI was not retested. No player binaries or release assets were changed.
+
+## 2026-12-19　按 a61c0de 重建本地 PT3 曲库
+
+- 原清单 674 卷、1976 个曲目条目，另含 67 个试听和测试入口。按原文件名、曲序重编 741 份，零失败。Day of Victory 单曲与 nq-2016-04 二进制未变，实际更新 739 份。未覆盖旧实验对照、DST 或旧引擎。
+- 741 份均查到 rate60。738 份含 PWM，pator-02、nq-2018-701、stress-killustrated 保留原紧凑菜单。Kuvo 的 eCSIt 两个入口在本次构建启用现有 PT_TRIM 99、PT_TITLE_ON_STACK 及 GLCC --long-function-segment-size=16，恢复完整菜单。重编可复用本地 build/player-20261219/keepfull.py。模式 2 下 600 帧复测默认和三路 SAW 均 49.984 Hz，60 档 PWM B 为 59.9808 Hz。
+- 检查每份输入、双 AY 排除、分段、增益、视频代码地址、功能符号、曲序和摘要。经 8765 读回 741 组 GT1 和映射。列表渲染 944 项，477 组续卷顺序正确。清理本轮临时寄存器缓存和重复构建，保留 build/player-20261219 下的清单、日志及 previous 旧版备份。
+- 模拟器抽测 41 组，33 组严格检查通过。另 8 组 R6 噪音数字出现延后，按 --visual --noise-sweep 与旧版复测最长 3 拍，未见噪音或短噪音漏显。MmcM 2024 第 2 卷第 4 首用 --loop 覆盖完整 192 拍。数字延迟仍待优化，未逐首试听，未发布或改动播放器源码。
+
+## 2026-12-19 NQ 2020 全年曲包与 SAW、PWM 切换
+
+- 用 vCPU 汇编生成三路波形请求，复用安全的锯齿槽和已绘制的图标。空间允许时生成低音键、装饰音和 PWM 相位查表。保留 128K7 ROM 和原曲默认设置。[优化记录与复测方法](audio/ay-performance.md)
+- 本地覆盖 12 个曲包共 29 首及第七卷试听入口。经 8765 读回 13 组 GT1 和映射并核对曲序与文件内容。未改其余曲库。
+- 128K7 模拟器按模式 1、2、3 各测四首连续按键，模式 2 操作窗口最大播放间隔的中位数均值从 34.93 降到 29.86 ms。模式 2 全年 203 组矩阵通过。默认和两种速率的 SAW 加 PWM 共 15,705 个重叠拍的 live 包一致。另测模式 1、3 共十个窗口，核对第七卷画面。设置、滑音及项目验证脚本通过。
+- 第八卷 PB2 Boss Fight 在 1112 设置下仍会欠速，模式 1 和 60 档仍有余量不足的片段。未逐首全长试听。
+
+## 2026-12-19 NQ 2020 第二轮汇编与乐句优化
+
+- 将三路图标判定合入 vCPU 的 tone_select。合辑支持按曲使用经双摘要和循环点校验的乐句字典，其余曲目继续使用原生解码。修正字典曲目误显示为 PSG 的问题。[性能、取舍与复测](audio/ay-performance.md)
+- 模式 2 三路 SAW 加 B 路 PWM 长窗口，第八卷 PB2 Boss Fight 从 44.50 提至 50.02 Hz，第二卷 Alien 3 (NES) Missions 5 & 6 从 47.83 提至 49.99 Hz。两曲多轮输出对照一致。全年 29 首共 203 组矩阵通过，另测模式 1 和 3、设置、切歌、滑音和项目验证。截图核对两曲格式和图标。覆盖本地 12 个曲包及 1 个试听入口，经 8765 读回核对 26 个文件。
+- 60 档和模式 1 仍有欠速，第七卷第 4 首的局部播放间隔有回升。第九卷第 2 首保留原生解码，需单独核对包络和门控。未做全年全长听感验收，未发布。
+
+## 2026-12-19 默认噪音与高音方波增益
+
+- NOISE GAIN 改为 125%，HIHAT GAIN 改为 225%，SID GAIN 保持 150%。更新 190 项噪音查表和汇编分支，保留 25% 步进及非默认档位的通用混音路径。
+- 128K7 模拟器逐包检查 NQ 2020 的 12 个程序启动增益、噪音表全部条目及第七卷 Start 菜单截图。经 8765 核对 12 个曲包和第七卷试听入口的 GT1、映射共 26 个文件。其他现有曲包未重编。
+
+## 2026-12-19 MmcM 2001 第四卷全曲对拍与高音增益
+
+- HIHAT GAIN 改为 100%，保留高音段原有补偿及音高限幅。NOISE 125%、SID 150%。更新 NQ 2020 的 12 个曲包、第七卷试听入口及 MmcM 2001 第四卷。验证 128K7 启动增益、设置和增益全档位回归，8765 逐个读回核对。其他既有 GT1 仍保留各自编译时的默认值。
+- 使用本地 libzxtune 重新导出 AY 寄存器，核对源文件及缓存，按模式 2 的首次循环比较旧 GT1 与新 GT1 的 live、OSC、实际波表及 OUTX。FaDeaWaY 4,608 拍、S+a9e tr 684 拍，三路有效音高、门控、音量档位、噪音周期和活动包络的周期、形状无差异。新版本首轮平均为 50.0075、50.0328 Hz。经 ROM 混音读取处隔离四个振荡器，复核各分轨的寄存器摘要和时序与混音一致。
+- 两首共用包络时，C 路进入 pt3.s 的 .independent 路径，固定增益 24 的方波分别占 386、120 拍。FaDeaWaY 64.94–65.04 秒，ZX 的约 133 Hz 和 530 Hz 两个峰在 C 路接近等强，GT 主要剩 530 Hz 及奇次谐波。S+a9e tr 1.56–1.86 秒也能听到差别。此次仅定位，未更改包络分配。
+- 第四卷原 GT1 的 NOISE、HIHAT 为 150%、250%。FaDeaWaY 的 A 路有 109 拍周期 15 的 T+N，首次在 30.96 秒，方波分量从 63 降至 25。第二首无有效方波进入该补偿段。新旧总混音还包含噪音增益差异。试听页在本机 8894 的 /mmcm-2001-04/，25 个 WAV 已逐一校验。
+
+## 2026-12-19 MmcM 2001 第四卷 · A、C 共用上升包络
+
+- 修复默认 WT 自动倍频下，A 为纯包络或二倍频扫描、C 以另一频率开关同一包络时，C 走入固定增益 24 方波分支的问题。打包器从 ZXTune 寄存器轨迹选择门控曲线。合成时再次检查门控、形状、周期和已有双路分配，保留非谐波回退。适用范围为 R13 形状 12 的 A/C 组合。
+- 复测 FaDeaWaY 4,608 帧、S+a9e tr 684 帧。两版的 16 字节 live 包完全相同，A、B 有效波形逐点一致，C 只在目标 386 和 120 帧发生变化。OSC4 的增益、步进和物理噪音表相同，随显示帧变化的 wavX 排列有差异。
+- 模式 2 通过 128K7 ROM 的 OUTX 录制全曲与分轨，各分轨的提交时刻和寄存器摘要均与混音一致。FaDeaWaY 的 C 路 64.94–65.04 秒重新出现 133 Hz 主峰，531 Hz 为 −0.2 dB，398 Hz 为 −2.4 dB。ZXTune 对应 133、530、398 Hz，后两者为 −0.2、−2.2 dB。S+a9e tr 的 C 路 1.56–1.86 秒恢复 198 Hz 主峰，ZXTune 为 199 Hz。
+- tests/pt3-settings.py 增加寄存器夹具，覆盖 1、2、3、4、6、8 倍门控、3∶2、非谐波和退出。tests/pt3-replay.mjs 校验槽 3 的 64 点。设置套件通过。只替换本机 mmcm-2001-04 的 GT1 与映射，默认增益依次为 NOISE 125%、HIHAT 100%、SID 150%。
+
+## 2026-12-19 · 修复 MmcM 2001 共用包络、3∶2 滑音及噪音争用
+
+- 转换器按曲目生成独立门控波表和状态索引，128K7 汇编校验签名并复用波形槽。只替换本地 MmcM 2001 六卷，保留曲序和上一版录音。NOISE 125%、HIHAT 100%。
+- 20 首共 102,574 帧，候选 7,017 个通道帧全部覆盖。复录 15 段并核对真实 OUTX 频谱。通过 pt3-settings、pt3-buzz-bank、You Life 波形矩阵和本地 HTTP 校验。You Life 部分低频偏强，其他扫描有相位差，见[对拍记录](audio/mmcm-2001-audit.md)。
+
+## 2026-12-20 · PT3 播放器英文指南和精选曲目
+
+按当前源码构建 5 个独立 GT1，收录 MmcM、NQ、Pator 共 8 首。README 中的四张 PNG 来自 128K7S8 真实 VGA 输出，保留 640 × 480 扫描线。MF18 的曲单、三路换波与 60 Hz 菜单分别取第 1026、1135、1327 拍，Day of Victory 的 NEXTSID B 取第 440 拍。用模拟按键切换设置。
+
+模式 2 每首回放 720 帧，使用 --visual --noise-sweep 校验音轨和预算内的噪音刷新，最长延迟 3 拍。Day of Victory 59.9808 Hz，其他 7 首 49.984 Hz。verify.py 四项和 Node 20 项测试通过。Windows 包内附同一提交的工程源码，独立提供 GT1、源码、离线前端及校验文件。尚未验证物理硬件。

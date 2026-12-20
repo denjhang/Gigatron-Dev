@@ -203,7 +203,7 @@ void tone_reset_label(int lane)
 void sid_edit(byte pressed)
 {
     byte lane;
-    if (sid[0]) tone_reset_label(sid[0]-1);
+    if (sid[0]) tone_cache[sid[0]-1] = 254;
     if (pressed & buttonA) lane = sid[0] ? 0 : sid_lane;
     else {
         if (pressed & buttonLeft) sid_lane = sid_lane == 1 ? 3 : sid_lane - 1;
@@ -213,7 +213,9 @@ void sid_edit(byte pressed)
     if (!sid[0] && !lane) return;
     sid[0] = lane;
     sid[2] = sid[3] = 0;
-    if (lane) tone_reset_label(lane-1);
+    /* An incoming SAW/TRI graph already has the right source and prefix.
+       Its lit and dim states match PWM steps 5 and 6. Let pt_pwm draw
+       the next live width directly, without flashing a gray frame. */
     tone_select();
 }
 #endif

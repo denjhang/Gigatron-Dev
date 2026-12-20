@@ -9,6 +9,32 @@ import tempfile
 GATES = (3, 4, 5, 6, 7, 8, 16, '3:2')
 
 
+def upper_gates(traces):
+    """C gates over one shared rising ramp, or two ramps for 3:2."""
+    ratios = set()
+    for stream in traces:
+        for i in range(0, len(stream), 15):
+            r = stream[i:i+15]
+            if r[13] != 12 or r[12] or not 3 <= r[11] <= 173:
+                continue
+            if not (r[8] & r[10] & 16) or r[9] & 16 or r[7] & 4:
+                continue
+            t = r[4] + 256*(r[5] & 15)
+            unit = 16*r[11]
+            if not 64 <= t < 2048:
+                continue
+            if not r[7] & 1:
+                a = r[0] + 256*(r[1] & 15)
+                if abs(a - unit//2) > 24 or abs(a-t) <= 2:
+                    continue
+            n = (unit + t//2)//t
+            if 1 <= n <= 8 and abs(unit - n*t) <= unit//32:
+                ratios.add(n)
+            elif abs(2*unit - 3*t) <= unit//32:
+                ratios.add(0)
+    return ratios
+
+
 def classify(t, p):
     # R11/R12 zero is one. Slow envelopes and one-shots never use
     # these static gates. Keep both choices if routing depends on peers.

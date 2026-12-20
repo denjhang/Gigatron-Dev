@@ -234,7 +234,10 @@ def compile_gt1(cc, work, name, overlay, sources, music=False, tracks=None):
     album = header.read_text(encoding='ascii') if 'pt3.s' in sources and header.is_file() else ''
     if album and '#define STC_CURSOR' not in album:
         command.append('--option=pt_no_stc')
-    for feature in ('PT_PHASE', 'PT_SCAN', 'PT_GLIDE', 'PT_BASS', 'PT_BASS_PAIR', 'PT_PHRASE', 'PT_WIDE_KEY', 'PT_HITS'):
+    if '#define PT_PHRASE_TRACK ' in album:
+        command.append('--option=pt_album_phrase')
+    for feature in ('PT_PHASE', 'PT_SCAN', 'PT_GLIDE', 'PT_AC', 'PT_HARMONICS', 'PT_HARMONIC_PAIR',
+                    'PT_BASS', 'PT_BASS_PAIR', 'PT_PHRASE', 'PT_WIDE_KEY', 'PT_HITS', 'PT_ORN_KEYS'):
         if f'#define {feature} 1' in album:
             command.append('--option=' + feature.lower())
     if 'pt3.s' in sources and 'ay_extra.c' not in sources:
@@ -249,17 +252,26 @@ def compile_gt1(cc, work, name, overlay, sources, music=False, tracks=None):
     else:
         placed = preplace and header.is_file() and place_album_tracks(header)
     result = subprocess.run(command, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    # An optional score for a single track must not displace the fast
+    # tables used by the entire volume.
     if ((result.returncode or not gt1.is_file()) and '--option=pt_wide_key' in command
+            and '--option=pt_album_phrase' not in command
             and (b'cannot fit ' in result.stdout or b'map memory exhausted' in result.stdout)):
-        header.write_text(album.replace('#define PT_WIDE_KEY 1\n', '').replace('#define PT_HITS 1\n', ''), encoding='ascii')
+        header.write_text(album.replace('#define PT_WIDE_KEY 1\n', '').replace('#define PT_HITS 1\n', '').replace('#define PT_ORN_KEYS 1\n', ''), encoding='ascii')
         print(f'{name}: retrying with compact bass keys', flush=True)
         return compile_gt1(cc, work, name, overlay, sources, music, tracks)
     if ((result.returncode or not gt1.is_file()) and '--option=pt_phrase' in command
-            and b'cannot fit ' in result.stdout):
+            and (b'cannot fit ' in result.stdout or b'map memory exhausted' in result.stdout)):
         before, rest = album.split('#define PT_PHRASE 1\n', 1)
         after = rest.split('/* end PT_PHRASE */\n', 1)[1]
         header.write_text(before + after, encoding='ascii')
         print(f'{name}: retrying with the native PT3 decoder', flush=True)
+        return compile_gt1(cc, work, name, overlay, sources, music, tracks)
+    if ((result.returncode or not gt1.is_file()) and '--option=pt_ac' in command
+            and (b'cannot fit ' in result.stdout or b'map memory exhausted' in result.stdout)):
+        before, rest = album.split('#define PT_AC 1\n', 1)
+        header.write_text(before + rest.split('/* end PT_AC */\n', 1)[1], encoding='ascii')
+        print(f'{name}: retrying without secondary ramp gates', flush=True)
         return compile_gt1(cc, work, name, overlay, sources, music, tracks)
     if ((result.returncode or not gt1.is_file()) and '--option=pt_bass' in command
             and b'cannot fit ' in result.stdout):
@@ -295,6 +307,12 @@ def compile_gt1(cc, work, name, overlay, sources, music=False, tracks=None):
         result = subprocess.run([*command, '-DPT_TITLE_ON_STACK', '-DPT_SMALL_KEYS',
                                  '--option=pt_small_keys'], cwd=work,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if ((result.returncode or not gt1.is_file()) and '--option=pt_harmonics' in command
+            and (b'cannot fit ' in result.stdout or b'map memory exhausted' in result.stdout)):
+        before, rest = header.read_text(encoding='ascii').split('#define PT_HARMONICS 1\n', 1)
+        header.write_text(before + rest.split('/* end PT_HARMONICS */\n', 1)[1], encoding='ascii')
+        print(f'{name}: retrying without harmonic profiles', flush=True)
+        return compile_gt1(cc, work, name, overlay, sources, music, tracks)
     if result.returncode or not gt1.is_file():
         sys.stdout.buffer.write(result.stdout)
         raise SystemExit(f'GLCC failed to produce {filename}')

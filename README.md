@@ -1,26 +1,50 @@
 # Gigatron PT3 Player
 
-Play ZX Spectrum tracker music on a Gigatron 128K7. A build produces a standalone **GT1 program** with the player, a playlist of up to 11 tracks, and a live piano display. The Gigatron decodes the music and generates the sound on the standard **128k7s8** ROM. Playback needs no SD card or host audio stream.
+Play ZX Spectrum music on a **Gigatron 128K7** and watch the three AY voices as they play. Each **GT1** is a self-contained program with its own tracker decoder, instruments, songs, synthesizer and display. Load one on a Gigatron with the **128k7s8** ROM or run the included Windows emulator. Playback needs no SD card, music server or host audio stream.
 
-[Latest release](https://github.com/denjhang/Gigatron-Dev/releases/latest) · [All releases](https://github.com/denjhang/Gigatron-Dev/releases) · [Current player branch](https://github.com/denjhang/Gigatron-Dev/tree/feature/pt3-player)
+**[Download for Windows x64][windows]** · **[Get the five GT1 programs][demo]** · [Source code][source] · [PT3 release notes][release] · [Player branch](https://github.com/denjhang/Gigatron-Dev/tree/feature/pt3-player)
 
-[Downloads](#downloads) · [Controls](#controls) · [Settings](#settings) · [Display](#display) · [Sound engine](#sound-engine) · [Build](#build) · [Music libraries](#music-libraries) · [Emulator](#emulator) · [Tests](#tests) · [Other projects](#other-projects) · [Credits](#source-and-credits)
+![Mode 2 playlist playing MF18 Realtime MuSic. Red, yellow and green keyboards show the three AY voices. A purple envelope is active on B.](docs/images/pt3/mode2-playlist.png)
 
-## Downloads
+*MmcM, MF18 Realtime MuSic… at 0:20. Channel B is using the shared envelope. The four screenshots in this guide are actual 640 × 480 VGA frames from the 128K7S8 emulator running the release GT1s in Mode 2. The alternating scanlines are part of the video signal.*
 
-**To listen on Windows x64, download only the [Windows emulator with three songs][windows].** Extract the entire ZIP, keep `resources.neu` next to `Gigatron-128K.exe`, and run the EXE. Click the audio enable button. This package includes the ROM and offline web resources. It requires Microsoft Edge WebView2.
+[Quick start](#quick-start) · [Featured music](#featured-music) · [Controls](#controls) · [Waveforms and speed](#waveforms-and-speed) · [All settings](#settings) · [Display](#display) · [Sound engine](#sound-engine) · [Build](#build) · [Music libraries](#music-libraries) · [Emulator](#emulator) · [Tests](#tests) · [Credits](#source-and-credits)
 
-Already using a 128K7 or a compatible emulator? Extract the [GT1 demo][demo] and load `music-demo.gt1`. Both packages play the same three tracks.
+## Quick start
 
-| Track | Artist | Listen for |
+1. Extract the **entire** [Windows ZIP][windows]. Keep `resources.neu` beside `Gigatron-128K.exe`. The app uses Microsoft Edge WebView2. The ROM, web resources and eight tracks are included for offline use.
+2. Run `Gigatron-128K.exe` and enable audio in the window. The three-song **music-demo.gt1** opens first. Press **Right** for *Spleen*, then **Right** again for *She Stole My Cat*.
+3. Use the emulator's library to search for **Victory** and load the NQ volume. The left pane switches GT1 programs. The list at the bottom of the Gigatron screen selects songs inside the loaded program.
+4. Tap **Page Up** to open settings. Change an option with **Left** or **Right** while listening. Tap **Page Up** again to return. **Home** pauses and resumes playback.
+
+On a **Gigatron or another compatible emulator**, extract the [GT1 package][demo] and load any of the five `.gt1` files. The adjacent `.map.json` files provide names and debugging symbols for the emulator. Hardware playback only needs the GT1. To play your own `.pt3`, [compile it into a volume](#build).
+
+### Downloads
+
+All links below point to [pt3-2026.12.20-waves][release]. The repository also publishes other Gigatron projects.
+
+| Package | Contents |
+| --- | --- |
+| [Windows x64 player and source][windows] | Offline emulator, ROM, five preloaded volumes, credits, and the matching project source ZIP in `Source/`. |
+| [GT1 collection][demo] | Five standalone programs with maps, a track list and controls. |
+| [Project source][source] | The tagged source tree with player C and vCPU assembly, converters, emulator source, build scripts, tests and this illustrated guide. |
+| [Offline emulator frontend][frontend] | Unpacked frontend, local web dependencies, licenses, configuration and the release catalog. |
+| [SHA-256 checksums][sums] | File hashes for the four downloadable ZIPs. |
+
+## Featured music
+
+The eight selections highlight different things you can hear and see on the Gigatron. The track numbers below refer to the playlist inside each file.
+
+| GT1 and track | Composer and work | Listening guide |
 | --- | --- | --- |
-| MF18 Realtime MuSic... (2018) | MmcM | Channel B's moving envelope at 0:20–0:32 |
-| Spleen (2002) | NQ | Envelope bass and the square-wave attack in the noise snare |
-| She Stole My Cat (2025) | Pator | How the melody and percussion share three voices |
-
-These downloads are pinned to [pt3-2026.12.15-scope][release] (commit `339a3cc`). Also available are the [full project source][source], [offline emulator source][frontend] and [SHA-256 checksums][sums].
-
-**Version note.** The rest of this README describes `feature/pt3-player`. Build this branch for per-channel waveform selection, NEXTSID PWM, 60 Hz playback, the *Day of Victory* preset and the latest loop and rendering changes. The pinned demo has an earlier settings menu.
+| `music-demo.gt1` · 1 | MmcM · **MF18 Realtime MuSic…** (2018) | At 0:20–0:32, follow the purple waveform on B as the envelope moves against the tone. |
+| `music-demo.gt1` · 2 | NQ · **Spleen** (2002) | Listen for the low envelope bass and the pitched attack underneath the noise snare. |
+| `music-demo.gt1` · 3 | Pator · **She Stole My Cat** (2025) | Watch the three keyboards as the melody and percussion trade space. |
+| `mmcm-2001-01.gt1` · 1 | MmcM · **OFFENCE** (2001) | Around 1:33, the B voice combines a high square wave with a much lower shared envelope. |
+| `mmcm-2001-01.gt1` · 2 | MmcM · **You Life** (2001) | At 0:08–0:10, listen for the sliding buzz as the tone and envelope approach a 3:2 ratio. |
+| `mmcm-2020-01.gt1` | MmcM · **Don't Think About Link** (2020) | Follow the accelerating sweep on B during the opening ten seconds. |
+| `nq-2016-01.gt1` | NQ · **Day of Victory** (2016) | Starts at 60 Hz with two saws and PWM on B. Switch to 50 Hz to hear the same notes at the original tempo. |
+| `pator-2023-01.gt1` | Pator · **Add Astra (act 2, act 3)** (2023) | Listen for rapid envelope retriggers at the opening and a high descending effect at 0:23–0:25. |
 
 ## Controls
 
@@ -37,9 +61,33 @@ Load a `.gt1` file to start its first track. To play a raw `.pt3` module, [build
 
 Tap **Start** briefly. Holding it alone for about two seconds triggers the ROM's soft reset. The cyan cursor marks the selection and the gold triangle marks the playing track. Moving the cursor leaves playback running.
 
+## Waveforms and speed
+
+### Choose a different waveform for each voice
+
+Open `music-demo.gt1` and tap **Start**. On **TONE1 WAVE**, press **Right** once for SAW. Move down to **TONE2 WAVE** and press **Right** twice for TRI. Leave **TONE3 WAVE** on SQUARE. These choices apply independently to the red A, yellow B and green C voices. A miniature shape beside **M** shows the substitution. A voice using an AY envelope can temporarily bypass it.
+
+![Mode 2 settings on MF18 with TONE1 SAW, TONE2 TRI, TONE3 SQUARE and NEXTSID OFF](docs/images/pt3/mode2-waveforms.png)
+
+### Turn on NEXTSID
+
+Move to **NEXTSID**. Choose A, B or C with **Left / Right** and press **A** to toggle PWM. The menu shows **ON** or **OFF** and the selected letter. On sustained notes, watch the small pulse change width. Switch it off to hear the underlying waveform again. Only one channel receives PWM at a time.
+
+![Mode 2 showing Day of Victory with SAW, SQUARE and SAW selected and NEXTSID ON for B](docs/images/pt3/mode2-nextsid.png)
+
+*Day of Victory* loads this combination automatically. To compare it with the original square voices, switch NEXTSID off and set TONE1 and TONE3 to SQUARE. To isolate the effect of PWM, leave the waves unchanged and toggle only NEXTSID.
+
+### Change the playback rate
+
+On the first settings row, press **Up** to wrap directly to **PLAY RATE**. **Left**, **Right** or **A** switches between 50 and 60 Hz. At 60 Hz the sequencer advances 20% faster when the CPU keeps up. The pitch table stays the same. The on-screen clock follows the module's 50 Hz timeline, so a displayed minute takes about 50 seconds at 60 Hz.
+
+![Mode 2 with PLAY RATE 60HZ highlighted under REPEAT 1X, MODE ORDER and SID GAIN 150%](docs/images/pt3/mode2-play-rate.png)
+
+**Play rate** controls music ticks. **Select** changes the ROM's display mode and the CPU time available for music and drawing. The two settings are independent.
+
 ## Settings
 
-The full player shows four rows at a time. Press **Up** on the first row to reach **PLAY RATE**. Changes take effect immediately. Closing the menu and changing tracks retain them within the loaded GT1. Reloading the program restores its defaults.
+All five release volumes use the full menu with four visible rows. Press **Up** on the first row to reach **PLAY RATE**. Changes take effect immediately. Closing the menu and changing tracks retain them within the loaded GT1. Reloading the program restores its defaults.
 
 | Menu item | Default | Function |
 | --- | --- | --- |
@@ -49,8 +97,8 @@ The full player shows four rows at a time. Press **Up** on the first row to reac
 | NEXTSID | OFF, A selected | Press A to toggle pulse-width modulation (PWM). Left and Right move it between A, B and C. Only one channel uses PWM at a time. |
 | BUZZ | WAVETABLE | Choose dynamic wavetables, SAW, WAVA, WAVX or WAVA+WAVX for envelope synthesis. |
 | OCT | AUTO | Select automatic, 1× or 2× envelope frequency scaling. |
-| NOISE GAIN | 150% | Adjust the shared noise mix from 0% to 200%. |
-| HIHAT GAIN | 250% | Adjust very high square waves from 0% to 400%. This also affects sound effects with AY tone periods below 40. |
+| NOISE GAIN | 125% | Adjust the shared noise mix from 0% to 200%. |
+| HIHAT GAIN | 100% | Adjust very high square waves from 0% to 400%. This also affects sound effects with AY tone periods below 40. |
 | REPEAT | 1X | In ORDER, advance after the first pass. At 2X, play the loop section once more before advancing. |
 | MODE | ORDER | Play the volume in order and wrap to its first track. LOOP ONE repeats the current loop section indefinitely and ignores REPEAT. |
 | SID GAIN | 150% | Adjust the replacement waveform and PWM level from 0% to 400%. |
@@ -85,7 +133,15 @@ Each of the three rows combines a level bar, a piano keyboard and the AY mixer s
 - **Four Gigatron oscillators.** Three carry the AY voices. The fourth normally supplies shared noise and can carry selected glide effects when available. The mixer combines noise contributions from the enabled voices and uses a nonlinear AY volume table based on ZXTune.
 - **Envelope and buzz.** Slow envelopes change level over time. Fast envelopes can become audible bass. The wavetable path combines the envelope with the tone gate, tracks relative phase, handles retriggers and supports multiple voices using the same envelope. The alternative WAVA and WAVX modes vary attenuation and waveform addressing.
 - **Percussion and effects.** Noise period mapping limits metallic ringing from the repeating noise table. Separate high-tone compensation, tone-plus-noise mixing and selected high-pitch sweeps preserve hi-hats, snare attacks and sliding effects within the available bandwidth.
-- **Performance.** The player uses C compiled with GLCC and hand-written vCPU assembly for pattern decoding, oscillator writes, waveform changes and partial screen updates. The build can omit unused code and tables, cache frequent bass steps and reuse repeated phrases in a recognized single-track build.
+- **Performance.** The player uses C compiled with GLCC and hand-written vCPU assembly for pattern decoding, oscillator writes, waveform changes and partial screen updates. The build can omit unused code and tables, cache frequent bass steps and reuse repeated phrases in selected tracks inside a volume.
+
+### How a PT3 becomes a GT1
+
+A Pro Tracker 3 module stores a sequence of pattern positions. Each position points to three streams of notes and commands. A sample describes instrument steps and an ornament supplies pitch offsets. At each music tick the decoder combines these with slides, vibrato, the mixer gates and the shared noise and envelope registers.
+
+The PC packer embeds up to 11 compatible tracks, subject to available memory. With optional ZXTune analysis it can select extra gate shapes for the actual music. In *OFFENCE* and *You Life*, two voices can read different 64-point waveforms at the same envelope rate. A voice with its tone disabled keeps the plain envelope. Its neighbor can use a tone-gated version while oscillator four continues playing noise. A 3:2 combination can fit three square cycles and two envelope cycles into one table.
+
+The runtime checks the song, shape, periods and participating voices before choosing a specialized table. It can reuse a resident waveform and update only changed keyboard regions. The build drops unused features to leave space for the tracks. See the [profile generator](tools/pt3/harmonics.py) and [MmcM comparison measurements](docs/audio/mmcm-2001-audit.md).
 
 The output is an approximation of a single AY-3-8910. The Gigatron's oscillator update rate, finite wave tables and shared CPU budget limit high frequencies and dense effects. **60 Hz is a target.** In mode 2, *Day of Victory* reached 59.98 ticks/s in its optimized single-track build and averaged 56.88 ticks/s in a multi-track volume. See the [performance measurements](docs/audio/ay-performance.md).
 
@@ -94,6 +150,8 @@ The output is an approximation of a single AY-3-8910. The Gigatron's oscillator 
 These instructions use **Windows, Git Bash and Python 3.10+**. Run commands from the repository root. The tested compiler is **GLCC 2.6.37**. Its Windows linker uses the `py -3` launcher. The repository does not include the compiler, ROM images or a music collection.
 
 ### 1. Get the current source and configure GLCC
+
+To reproduce the release, extract the [source ZIP][source] and start in its `Gigatron-Dev` directory. Skip the first two commands below. To work on the latest branch, run all five commands plus the test build.
 
 ```bash
 git clone --branch feature/pt3-player https://github.com/denjhang/Gigatron-Dev.git
@@ -215,11 +273,13 @@ Use the tested GLCC snapshot for binary comparisons. Node.js 24 runs the emulato
 python -I tests/verify.py
 node --test tests/*.test.mjs
 python -X utf8 -I tests/pt3-settings.py
-node tests/pt3-replay.mjs --gt1 build/nq-2002-01.gt1 --mode 2 --frames 600 --visual --summary
+python -X utf8 -I tests/pt3-buzz-bank.py
+node tests/pt3-replay.mjs --gt1 build/nq-2002-01.gt1 --mode 2 --frames 600 --visual --noise-sweep --summary
 ```
 
 - `verify.py` checks the game, scrolling, harbor and chord builds. Add `--archive` for the restored legacy music and MIDI converter.
 - `pt3-settings.py` exercises the player through simulated button presses, including loop behavior, gains and full versus compact builds.
+- `pt3-buzz-bank.py` checks the mixer combinations and envelope selectors. Use `--noise-sweep` with `--visual` to check the budgeted noise display. The gate must respond immediately, while a fast pitch sweep can reuse the last displayed noise period for up to seven ticks.
 - [Headless replay](tests/pt3-replay.mjs) supports rate and mode comparisons, rapid navigation, waveform combinations, loop checks, register traces, visual metrics and audio/frame dumps. The [PT3 tools](tools/pt3) also inspect module structure, audit AY behavior and compare register traces.
 
 ## Other projects
@@ -240,11 +300,11 @@ node tests/pt3-replay.mjs --gt1 build/nq-2002-01.gt1 --mode 2 --frames 600 --vis
 
 The main entry points are the [volume packer](examples/pt3-player/pack.py), [player](examples/pt3-player/player.c), [vCPU decoder and mixer](examples/pt3-player/pt3.s), [display logic](examples/pt3-player/display.c), [video assembly](examples/pt3-player/video.s), [sound driver](sdk/audio/sound.s) and [emulator frontend](emulator/runjs/resources). See the [development history](docs/development-history.md) for changes and test results. Many supporting documents are in Chinese.
 
-Music credits belong to the respective composers. The public demo contains the three credited examples above. Supply your own modules for other builds. Each resulting GT1 embeds the music, so check redistribution permissions before sharing it. See [third-party sources](third_party/README.md), the [emulator license](emulator/runjs/LICENSE) and the [ROM license](rom/LICENSE).
+Music credits and rights belong to MmcM, NQ and Pator. The five programs in this release embed the eight credited selections above. Supply your own modules for other builds. Each resulting GT1 embeds the music, so check redistribution permissions before sharing it. See [third-party sources](third_party/README.md), the [emulator license](emulator/runjs/LICENSE) and the [ROM license](rom/LICENSE).
 
-[release]: https://github.com/denjhang/Gigatron-Dev/releases/tag/pt3-2026.12.15-scope
-[windows]: https://github.com/denjhang/Gigatron-Dev/releases/download/pt3-2026.12.15-scope/Gigatron-128K-Emulator-Win-x64-339a3cc.zip
-[demo]: https://github.com/denjhang/Gigatron-Dev/releases/download/pt3-2026.12.15-scope/Gigatron-PT3-Player-GT1-339a3cc.zip
-[source]: https://github.com/denjhang/Gigatron-Dev/releases/download/pt3-2026.12.15-scope/Gigatron-PT3-Source-339a3cc.zip
-[frontend]: https://github.com/denjhang/Gigatron-Dev/releases/download/pt3-2026.12.15-scope/Gigatron-128K-Emulator-Source-339a3cc.zip
-[sums]: https://github.com/denjhang/Gigatron-Dev/releases/download/pt3-2026.12.15-scope/SHA256SUMS.txt
+[release]: https://github.com/denjhang/Gigatron-Dev/releases/tag/pt3-2026.12.20-waves
+[windows]: https://github.com/denjhang/Gigatron-Dev/releases/download/pt3-2026.12.20-waves/Gigatron-128K-Emulator-Win-x64.zip
+[demo]: https://github.com/denjhang/Gigatron-Dev/releases/download/pt3-2026.12.20-waves/Gigatron-PT3-Player-GT1.zip
+[source]: https://github.com/denjhang/Gigatron-Dev/releases/download/pt3-2026.12.20-waves/Gigatron-PT3-Source.zip
+[frontend]: https://github.com/denjhang/Gigatron-Dev/releases/download/pt3-2026.12.20-waves/Gigatron-128K-Emulator-Source.zip
+[sums]: https://github.com/denjhang/Gigatron-Dev/releases/download/pt3-2026.12.20-waves/SHA256SUMS.txt

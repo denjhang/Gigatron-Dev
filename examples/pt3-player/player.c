@@ -14,7 +14,7 @@ extern void show_mode(void);
 extern void show_choice(void);
 byte repeat_extra, loop_one, rate60;
 /* The menu and mixer share the same quarter-scale gain settings. */
-byte mix_gain[2] = {6,10};
+byte mix_gain[2] = {5,4};
 extern byte option_value(byte item);
 extern void switch_list(int count);
 extern void clock_paint(unsigned elapsed, unsigned duration);
@@ -114,6 +114,18 @@ byte ready, song_index, cursor, paused, high, loops, classic;
 unsigned buzz_period, buzz_word;
 byte env_noise, slow_gain, slow_sample, slow_half, slow_live;
 const byte *gate_load;
+#ifdef PT_AC
+byte ac_edge, ac_restore;
+#endif
+#ifdef PT_HARMONIC_PAIR
+const byte *harm_resident;
+#endif
+#if defined(PT_AC) || defined(PT_HARMONIC_PAIR)
+const byte *ac_load;
+#define wave_pending (gate_load || ac_load)
+#else
+#define wave_pending gate_load
+#endif
 byte retrigger, wt_mask, wt_stride, restart_lane;
 const byte *wt_curve;
 
@@ -267,38 +279,6 @@ unsigned pair_lanes, mirror_lanes;
 unsigned pair_signature, pair_anchor, pair_key;
 byte pair_dirty;
 
-#ifndef PT_SMALL_KEYS
-/* Low byte is a waveform request, high byte the corresponding lamp.
-   The shared AY counter may claim a different slot on every tick. */
-void tone_select(void)
-{
-    byte i, primary = sid[0];
-    byte mixed = sid[0] && ((sid[0] != 1 && tone_wave[0]) ||
-        (sid[0] != 2 && tone_wave[1]) || (sid[0] != 3 && tone_wave[2]));
-    native_flags = native_mode = 0;
-    memset(pwm_cache,0,sizeof(pwm_cache));
-    native_seen = 0;
-    for (i=0; i<3; ++i) {
-        byte wave = tone_wave[i];
-        byte bit = 0;
-        if (wave && !primary) primary = i+1;
-        if (i+1 != sid[0]) {
-            if (wave == 2) bit = 1;
-            if (wave == 1) bit = 2;
-        } else if (mixed) bit = 4;
-        native_mode |= bit;
-        native_keys[2-i] = bit == 4 ? 4 : bit ? makew(1 << i,bit) : 0;
-        if (wave || i+1 == sid[0]) pt_icon(i,wave,0);
-    }
-    /* An edit on a different lane must not invalidate a live PWM edge. */
-    if (sid[1] && sid[0] && sid_shape != tone_wave[sid[0]-1]) sid[1] = 255;
-    sid_voice = primary;
-    sid_shape = primary ? tone_wave[primary-1] : 0;
-    sid[4] = 0;
-    last_p = 0;
-}
-
-#endif
 
 /* One to eight envelope cycles span one bass square and two octave squares.
    Both oscillators use the same phase step. Only the gate masks differ. */
@@ -339,6 +319,12 @@ int pt_split(int step)
 
 static void reset_buzz(void)
 {
+#if defined(PT_AC) || defined(PT_HARMONIC_PAIR)
+    ac_load = 0;
+#endif
+#ifdef PT_AC
+    ac_edge = ac_restore = 0;
+#endif
     gate_load = 0;
     last_p = loaded = restart_lane = slow_live = 0;
     retrigger = 1;
@@ -535,6 +521,12 @@ static unsigned tune_buzz(unsigned key, unsigned t, byte reverse)
         if (shape == 14) id += 16;
         if (!t) id += 32;
         if (id != loaded) {
+#ifdef PT_AC
+            /* An intervening pure ramp used to leave the moving gate
+               resident. Reconstruct its displacement on the next fill. */
+            ac_restore = id == 1 && loaded == 34 ? ac_edge : 0;
+            ac_edge = id == 34 && loaded == 1 ? edge : 0;
+#endif
             loaded = id;
             edge = fraction = 0;
             wt_mask = !t ? 0 : (!n || n == 9) ? 16 : 32;
@@ -625,18 +617,29 @@ byte phrase_tick;
 static void advance(void)
 {
 #ifdef PT_PHRASE
+#ifdef PT_PHRASE_TRACK
+    if (!phrase_next) goto native_frame;
+#endif
     if (phrase_tick == PHRASE_SPAN) {
         phrase_tick = 0;
         phrase_next += 8;
         if (!*phrase_next) {
             ++loops;
+#ifdef PT_PHRASE_TRACK
+            phrase_next = phrase_score + PT_PHRASE_LOOP;
+#else
             phrase_next = phrase_score;
+#endif
         }
     }
     pt_frame();
     ++phrase_tick;
     return;
-#else
+#endif
+#if !defined(PT_PHRASE) || defined(PT_PHRASE_TRACK)
+#ifdef PT_PHRASE_TRACK
+native_frame:
+#endif
 #ifdef HAS_PSG
     if (!song) { extra_tick(); return; }
 #endif
@@ -678,6 +681,20 @@ static void advance(void)
 static void init_module(void)
 {
     int i;
+#ifdef PT_PHRASE_TRACK
+    phrase_next = NULL;
+    if (song_index == PT_PHRASE_TRACK) {
+        /* The score replaces this module. No sample or pattern pointers
+           are valid until the next native track. */
+        memset(voices, 0, sizeof(voices));
+        shape = attack = sync_interval = slow_level = env_count = env_delay = 0;
+        slow_half = retrigger = 0;
+        slow_phase = env_slide = env_base = env_step = env_add = 0;
+        phrase_next = phrase_score;
+        phrase_tick = 0;
+        return;
+    }
+#endif
 #ifdef STC_CURSOR
     stc_cursor = stc_cursor_map[song_index];
 #endif
@@ -727,7 +744,7 @@ static void init_module(void)
         voices[i].orn = ornaments[0];
         voices[i].volume = 15 << 4;
     }
-#ifdef PT_PHRASE
+#if defined(PT_PHRASE) && !defined(PT_PHRASE_TRACK)
     phrase_next = phrase_score;
     phrase_tick = 0;
     env_add = retrigger = 0;
@@ -799,6 +816,12 @@ static void begin(void)
 #endif
     for (;;) {
         pair_signature = pair_lanes = 0;
+#if defined(PT_AC) || defined(PT_HARMONIC_PAIR)
+        ac_load = 0;
+#endif
+#ifdef PT_AC
+        ac_edge = ac_restore = 0;
+#endif
         gate_load = 0;
         last_p = loaded = restart_lane = slow_live = 0;
         preview[0] = noise_period = panel_age = 0;
@@ -984,7 +1007,7 @@ int main(void)
                     else if (item == SID_OPTION) sid_edit(pressed);
                     else if (item >= WAVE_OPTION) {
                         byte lane = item - WAVE_OPTION;
-                        tone_reset_label(lane);
+                        if (tone_cache[lane] != 255) tone_cache[lane] = 254;
                         tone_wave[lane] = pressed & buttonLeft ?
                             (value ? value-1 : 2) : (value == 2 ? 0 : value+1);
                         tone_select();
@@ -1035,7 +1058,7 @@ change_song:
         if (!list_dirty && !clock_pending && !panel_dirty &&
             RASTER_B != 10 && !(loaded == 220 && gate_load && (ticks & 7))) {
             panel_age = 0;
-            bar = pt_refresh(frame, gate_load ? line - 84 : line, bar);
+            bar = pt_refresh(frame, wave_pending ? line - 84 : line, bar);
             continue;
         }
         /* Reuse pt_spare's 184-line safety margin to test the actual
@@ -1104,6 +1127,6 @@ change_song:
             panel_age = 0;
         } else panel_age++;
         /* An occupied slot still needs its fill at pt_commit. */
-        bar = pt_refresh(frame, gate_load ? line - 84 : line, bar);
+        bar = pt_refresh(frame, wave_pending ? line - 84 : line, bar);
     }
 }

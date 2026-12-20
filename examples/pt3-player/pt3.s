@@ -11,6 +11,10 @@ def scope():
     fast_sample = not (with_stc or small_keys)
     bass = not small_keys and 'pt_bass' in args.opts
     bass_pair = bass and 'pt_bass_pair' in args.opts
+    ac_gates = 'pt_ac' in args.opts
+    harmonic = 'pt_harmonics' in args.opts
+    harmonic_pair = 'pt_harmonic_pair' in args.opts
+    upper_slot = ac_gates or harmonic_pair
     def cell():
         # R8 = voice, R12 = raw stream, R9 = pending effect count. Only
         # 01..05/08/09 reach .fx (validated by pack.py). Preserve the pitch
@@ -139,6 +143,10 @@ def scope():
         LD(R9);ANDI(1);_BEQ('.periodic')
         LDWI('classic');PEEK();XORI(1);_BNE('.slow_env')
         label('.periodic')
+        if harmonic:
+            LD(R8+1);_BNE('.stock_period')
+            CALLI('pt_harmonic');_BNE('.done')
+            label('.stock_period')
         LD(R9);ANDI(11);XORI(10);_BNE('.saw')
         LDW(R8);_BLT('.slow_env');LSLW();_BRA('.scale')
         label('.saw')
@@ -196,6 +204,16 @@ def scope():
         label('.c_active');XORI(1);_BNE('.pure')
         LDWI(v('voices')+108);DEEKA(R22);MOVQW(3,R8);_BRA('.solo_ratio')
         label('.ac')
+        if ac_gates:
+            # A near 2*E cannot be the bass in the existing octave pair
+            # (which needs at least one whole envelope per bass cycle).
+            LDWI('shape');PEEK();XORI(12);_BNE('.ac_stock')
+            LDW(R10);SUBI(32);_BLT('.ac_stock')
+            LDW(R10);LSLW(3);SUBW(R22);ADDI(24);_BLT('.ac_stock')
+            SUBI(48);_BGT('.ac_stock')
+            LDWI(v('voices')+110);PEEK();XORI(1);_BNE('.ac_stock')
+            LDWI(v('voices')+108);DEEK();SUBW(R22);_BLT('.single')
+            label('.ac_stock')
         MOVIW(0x0301,R8);_BRA('.check_c')
         label('.bc')
         LDWI(v('voices')+72);PEEK();_BEQ('.only_c');XORI(1);_BNE('.pure')
@@ -496,10 +514,15 @@ def scope():
         label('.no_r13')
         LD(R9);XORI(14);_BEQ('.free_tri')
         if not small_keys:
+            if ac_gates:
+                # Retain the C bins through a pure A fill. Do not copy
+                # the ramp back to slot 3 just to evict it a tick later.
+                LDWI('pair_dirty');PEEK();ANDI(64);_BNE('.wt_ramp')
             LDWI('sid');PEEK();_BNE('.wt_ramp')
             LDWI('sid_shape');PEEK();_BEQ('.raw_ramp')
             label('.wt_ramp')
             LDWI('loaded');PEEK();XORI(34);_BEQ('.free_ready')
+            if ac_gates: CALLI('pt_ac_save')
             LDWI('loaded');POKEQ(34);MOVIW('ay_saw',R11);_BRA('.load_free')
         label('.raw_ramp')
         MOVIW(0x0340,R11);_BRA('.free_word')
@@ -643,6 +666,8 @@ def scope():
         # oscillators still commit together on the next deadline.
         label('pt_frame');PUSH()
         if 'pt_phrase' in args.opts:
+            if 'pt_album_phrase' in args.opts:
+                LDWI('phrase_next');DEEK();_BEQ('.native_frame')
             LDWI('phrase_next');DEEKA(T3);MOVQW(R8,T2);COPYN(16)
             LDWI('phrase_tick');PEEK();STW(R16)
             for lane in range(8):
@@ -663,13 +688,21 @@ def scope():
                         LDWI('env_base');DOKEA(R17);LDWI('shape');POKEA(R18)
                         LD(R18+1);_BEQ('.phrase_hold')
                         LDWI('retrigger');POKEQ(1);LDWI('slow_live');POKEQ(1)
+                        if 'pt_album_phrase' in args.opts:
+                            # Both validated scores use rising R13=12/14.
+                            # Restore the slow counter for alternative modes.
+                            LDWI('attack');POKEQ(4);LDWI('slow_level');POKEQ(0)
+                            LDWI('slow_phase');DOKEQ(0);LDWI('slow_half');POKEQ(0)
                         label('.phrase_hold')
-        else:
+            if 'pt_album_phrase' in args.opts:
+                _BRA('.frame_ready')
+                label('.native_frame')
+        if 'pt_phrase' not in args.opts or 'pt_album_phrase' in args.opts:
             LDWI('pure_n');POKEQ(0);LDWI('env_noise');POKEQ(0);LDWI('noise_gain');POKEQ(0)
             LDWI('env_add');DOKEI(0)
             for i in range(3):
                 MOVIW(v('voices')+38*i,R8);CALLI('pt_instrument')
-        tryhop(84)
+        tryhop(84);label('.frame_ready')
         for i in range(3):
             LDWI(v('voices')+38*i+34);PEEK();BNE('.buzz')
         LDWI('env_count');PEEK();BNE('.buzz')
@@ -933,16 +966,23 @@ def scope():
             # Hot path without N/E accumulation, including T+N, T+E and
             # volume fades. Reuse the normal mixer for non-tone cases.
             tryhop(238);label('.simple')
-            LDWI('periods');DEEKA(R11)
+            if not 'pt_orn_keys' in args.opts:
+                LDWI('periods');DEEKA(R11)
             LDW(R10);BEQ('.base_note')
             LD(R21+1);XORI(255);BEQ('.base_note')
-            LD(R21+1);ADDI(2);ADDW(R10);PEEK();BEQ('.base_note')
-            XORI(128);SUBI(128);STW(R20)
-            LD(R13);ADDW(R20);BGE('.above_zero');LDI(0)
-            label('.above_zero');SUBI(95);BLE('.in_octaves');LDI(0)
-            label('.in_octaves');ADDI(95);BRA('.lookup_note')
-            label('.base_note');LD(R13)
-            label('.lookup_note');LSLW();ADDW(R11);DEEK();ADDW(R18);ADDW(R15)
+            LD(R21+1);ADDI(2);ADDW(R10);PEEK()
+            if 'pt_orn_keys' in args.opts:
+                XORI(128);STW(R20);LD(R13);ADDW(R20);LSLW();LDXW(vAC,'orn_keys');BRA('.note_ready')
+                label('.base_note');LD(R13);LSLW();LDXW(vAC,'asm_periods')
+                label('.note_ready')
+            else:
+                BEQ('.base_note');XORI(128);SUBI(128);STW(R20)
+                LD(R13);ADDW(R20);BGE('.above_zero');LDI(0)
+                label('.above_zero');SUBI(95);BLE('.in_octaves');LDI(0)
+                label('.in_octaves');ADDI(95);BRA('.lookup_note')
+                label('.base_note');LD(R13)
+                label('.lookup_note');LSLW();ADDW(R11);DEEK()
+            ADDW(R18);ADDW(R15)
             MOVIW(4095,R20);ANDW(R20);STXW(R8,32)
             LD(R12+1);BEQ('.sample_gate');LD(R17);XORI(1);ANDI(1)
             label('.sample_gate');STW(R19)
@@ -1023,9 +1063,112 @@ def scope():
             LD(R16);ST(R19+1);LDW(R19);STXW(R8,34);ADDI(16);STXW(R8,36)
             LDW(R14);STXW(R8,12);POP();RET()
 
+    def harmonic_lookup():
+        # R8/R9 = raw period and shape. Keep both intact on a miss.
+        label('pt_harmonic');PUSH()
+        LDWI('classic');PEEK();_BNE('.hk_miss')
+        LDWI('high');PEEK();XORI(2);_BNE('.hk_miss')
+        for i,reg in enumerate((R11,R12,R13)):
+            next_lane = '.hk_tag'+str(i)
+            LDWI(v('voices')+34+i*38);PEEK();STW(reg);_BEQ(next_lane)
+            XORI(1);_BEQ('.hk_tone'+str(i))
+            LD(reg);XORI(2);_BNE('.hk_miss');MOVQW(1,reg);_BRA(next_lane)
+            label('.hk_tone'+str(i))
+            LDWI(v('voices')+32+i*38);DEEKA(reg)
+            LDW(reg);SUBI(2);_BLT('.hk_miss')
+            label(next_lane)
+        LDW(R11);ADDW(R12);ADDW(R13);ADDW(R8);ANDI(63);LSLW()
+        LDXW(vAC,'harm_index');_BEQ('.hk_miss');ADDWI('harm_states');STW(R14)
+        LDWI('song_index');PEEK();LSLW(4);ORW(R9);ST(R10+1);LD(R8);ST(R10)
+        tryhop(76);label('.hk_probe')
+        DEEKV(R14);BEQ('.hk_miss');SUBW(R10);BNE('.hk_next')
+        for j,reg in enumerate((R11,R12,R13)):
+            LDXW(R14,2+2*j);SUBW(reg);BNE('.hk_next')
+        _BRA('.hk_match')
+        label('.hk_next');ADDSV(14,R14);BRA('.hk_probe')
+        label('.hk_miss');LDI(0);POP();RET()
+        label('.hk_match')
+        LD(R9);XORI(14);_BNE('.hk_one_ramp')
+        LDW(R8);LSLW();STW(R8)
+        label('.hk_one_ramp');LDWI('buzz_period');DOKEA(R8)
+        LDXW(R14,8);STW(R15)
+        LDWI('retrigger');PEEK();_BEQ('.hk_keep')
+        LDWI('restart_lane');POKEA(R15);LDWI('retrigger');POKEQ(0)
+        label('.hk_keep')
+        LDXW(R14,12);STW(R16)
+        if harmonic_pair:
+            LD(R15+1);_BEQ('.hk_primary')
+            LDWI('pair_lanes');DOKEA(R15)
+            LD(R16+1);LSLW();LDXW(vAC,'harm_waves');STW(R17)
+            LDWI('pair_dirty');PEEK();XORI(128);_BNE('.hk_upper')
+            LDWI('harm_resident');DEEK();SUBW(R17);_BEQ('.hk_primary')
+            label('.hk_upper')
+            LDWI('pair_dirty');POKEQ(128);LDWI('harm_resident');DOKEA(R17)
+            LDWI('ac_load');DOKEA(R17)
+            label('.hk_primary')
+        LD(R16);LSLW();LDXW(vAC,'harm_waves');STW(R17)
+        LDWI('loaded');PEEK();XORI(224);_BNE('.hk_fill')
+        LDWI('wt_curve');DEEK();SUBW(R17);_BEQ('.hk_key')
+        label('.hk_fill')
+        LDWI('loaded');POKEQ(224);LDWI('pair_signature');DOKEQ(0)
+        LDWI('wt_curve');DOKEA(R17);LDWI('gate_load');DOKEA(R17)
+        LDWI('wt_mask');POKEQ(0);LDWI('wt_stride');POKEQ(1);LDWI('edge');POKEQ(0)
+        label('.hk_key')
+        LDWI('last_p');DOKEQ(0);LDWI('slow_live');POKEQ(0)
+        LDWI('buzz_word');DOKEI(0x0140)
+        LDXW(R14,10);tryhop(2);POP();RET()
+
     def output():
         # R8 = shared Buzz key. Resolve only after all three envelope adds.
         label('pt_output');PUSH()
+        if ac_gates:
+            # A keeps its moving gate. Only borrow slot 3 for C when the
+            # first voice plays exactly one rising ramp at the AY rate.
+            LDWI(v('voices')+110);PEEK();XORI(1);_BNE('.ac_done')
+            LDWI(v('voices')+34);PEEK();_BEQ('.ac_done')
+            LDWI(v('voices')+72);PEEK();_BNE('.ac_done')
+            LDWI('pair_lanes');DEEK();_BNE('.ac_done')
+            LDWI('shape');PEEK();XORI(12);_BNE('.ac_done')
+            LDWI('high');PEEK();XORI(2);_BNE('.ac_done')
+            LDWI('classic');PEEK();_BNE('.ac_done')
+            LDWI('buzz_period');DEEKA(R9);LDW(R9);SUBI(3);_BLT('.ac_done')
+            SUBI(170);_BGT('.ac_done')
+            LDW(R9);LSLW();LDXW(vAC,'buzz_keys');SUBW(R8);_BNE('.ac_done')
+            LDWI(v('voices')+108);DEEKA(R10)
+            LDW(R10);SUBI(64);_BLT('.ac_done');LD(R10+1);SUBI(8);_BGE('.ac_done')
+            LDWI(v('voices')+34);PEEK();XORI(2);_BEQ('.ac_ratio')
+            LDWI('wt_mask');PEEK();XORI(16);_BNE('.ac_done')
+            LDWI('wt_stride');PEEK();XORI(1);_BNE('.ac_done')
+            LDWI(v('voices')+32);DEEK();SUBW(R10);ADDI(2);_BLT('.ac_ratio')
+            SUBI(4);_BLE('.ac_done')
+            label('.ac_ratio')
+            # n = round(16*E/Tc). Use two envelope cycles for n=3/2.
+            LDW(R9);LSLW(4);STW(R11)
+            LDW(R10);_SHRIU(1);ADDW(R11);STW(R13)
+            LDW(R10);RDIVU(R13);_BEQ('.ac_done');STW(R14);SUBI(8);_BGT('.ac_done')
+            LDW(R9);_SHRIU(1);STW(R12)
+            LDW(R14);MULW(R10);SUBW(R11);ADDW(R12);_BLT('.ac_half')
+            SUBW(R12);SUBW(R12);_BLE('.ac_table')
+            label('.ac_half')
+            LDW(R10);LSLW();ADDW(R10);SUBW(R11);SUBW(R11);ADDW(R12);_BLT('.ac_done')
+            SUBW(R12);SUBW(R12);_BGT('.ac_done');MOVQW(0,R14)
+            label('.ac_table')
+            LDW(R14);LSLW();LDXW(vAC,'ac_gates');_BEQ('.ac_done');STW(R15)
+            LDWI('buzz_word');DEEK();ADDWI(-0x140);_BEQ('.ac_pair')
+            ADDWI(-0x200);_BNE('.ac_done')
+            # Move a pure A ramp to slot 1, leaving its oscillator intact.
+            LDWI('buzz_word');DOKEI(0x140)
+            LDWI('loaded');PEEK();XORI(34);_BEQ('.ac_pair')
+            CALLI('pt_ac_save')
+            LDWI('loaded');POKEQ(34);LDWI('last_p');DOKEQ(0)
+            LDWI('edge');POKEQ(0);LDWI('wt_mask');POKEQ(0);LDWI('wt_stride');POKEQ(1)
+            MOVIW('ay_saw',R16);LDWI('wt_curve');DOKEA(R16);LDWI('gate_load');DOKEA(R16)
+            label('.ac_pair')
+            LDWI('pair_lanes');DOKEI(0x0301)
+            LDWI('pair_dirty');PEEK();SUBI(64);SUBW(R14);_BEQ('.ac_done')
+            LDWI('pair_signature');DOKEQ(0);LDWI('ac_load');DOKEA(R15)
+            LDW(R14);ADDI(64);ST(R14);LDWI('pair_dirty');POKEA(R14)
+            label('.ac_done')
         LDW(R8);_BNE('.fast_gain')
         # Don't read the DAC table if no lane is using the envelope.
         LDWI('slow_live');PEEK();_BNE('.slow_mix')
@@ -1058,8 +1201,8 @@ def scope():
             # T+N and E+N without a pure-N contribution. The default
             # gain, knee and both roundings fit one indexed read.
             LDWI('pure_n');PEEK();_BNE('.mix_slow')
-            LDWI('mix_gain');PEEK();XORI(6);_BNE('.mix_slow')
-            LDW(R20);ADDWI('noise_150');PEEKA(R20);_BRA('.voices')
+            LDWI('mix_gain');PEEK();XORI(5);_BNE('.mix_slow')
+            LDW(R20);ADDWI('noise_125');PEEKA(R20);_BRA('.voices')
             label('.mix_slow');LDW(R20)
         SUBI(40);_BLE('.noise_ready')
         _SHRIU(2);ADDI(40);STW(R20)
@@ -1210,10 +1353,21 @@ def scope():
         LDWI('pair_lanes');DEEK();_BEQ('.ordinary')
         STW(R16);LDI(4);SUBW(R11);XORW(R16);ANDI(255);_BEQ('.pair_lower')
         LDWI('buzz_word');ADDI(1);PEEK();XORI(2);ST(R16+1);MOVQB(64,R16)
-        LDW(R16);DOKE(R10);LDW(R8);_BRA('.key')
+        LDW(R16);DOKE(R10)
+        if ac_gates:
+            LDWI('pair_dirty');PEEK();XORI(64);_BNE('.normal_pair_key')
+            LDWI('buzz_period');DEEK();LSLW(2);LDXW(vAC,'buzz_keys');_BRA('.key')
+            label('.normal_pair_key')
+        LDW(R8);_BRA('.key')
         label('.pair_lower')
         LDWI('buzz_word');DEEK();DOKE(R10);LDW(R8);_BRA('.key')
         label('.ordinary')
+        if harmonic:
+            # The table already contains the gated envelope. Keep OSC4
+            # available for noise instead of splitting the two signals.
+            LDWI('loaded');PEEK();XORI(224);_BNE('.standard_wave')
+            LDWI('buzz_word');DEEK();ADDWI(-0x140);_BEQ('.normal_first')
+            label('.standard_wave')
         LD(R13);SUBI(3);_BGE('.duet_tone')
         LDW(R12);_BNE('.used')
         # A single short square may sweep far above the 3..8 gated
@@ -1432,10 +1586,17 @@ def scope():
             LD(R22+1);_BEQ('.no_shapes')
             LDWI('native_flags');DOKEA(R23)
             LDWI('extra_kind');DEEK();_BEQ('.no_extra')
-            # SAW already in slot 2, PWM owns slot 3, no spare noise
-            # assignment and no plain square. Only remap the active saws.
+            # A gated-off PWM voice needs no table changes. Keep the
+            # saw in slot 2 across rests instead of rebuilding slot 3
+            # twice. Any square, TRI or borrowed noise takes the allocator.
             SUBI(1);_BNE('.allocate')
-            LD(R23);XORI(6);_BNE('.allocate')
+            LD(R23);XORI(6);_BEQ('.keep_saw')
+            if 'pt_phase' not in args.opts:
+                XORI(4);_BNE('.allocate')
+                LD(R22+1);ANDI(4);_BEQ('.allocate')
+            else:
+                _BRA('.allocate')
+            label('.keep_saw')
             for i in range(3):
                 LD(R23+1);ANDI(1<<i);_BEQ('.steady_saw'+str(i))
                 LDWI(v('packet')+1+4*i);POKEQ(2)
@@ -1446,8 +1607,22 @@ def scope():
             LDSB(R22+1);_BLT('.assigned')
             label('.check_saw')
             LD(R23);ANDI(3);_BEQ('.assigned');XORI(2);_BNE('.allocate')
-            LD(R23);ANDI(4);_BNE('.allocate')
+            LD(R23);ANDI(4);_BNE('.mixed_saw')
             LDWI('slot3_kind');PEEK();XORI(1);_BEQ('.assigned');_BRA('.allocate')
+            label('.mixed_saw')
+            # A percussion square borrowed slot 2 on the last tick. If
+            # slot 1 still holds the ramp, reuse it until AY needs it.
+            # Never infer ownership from a silent envelope alone.
+            LDW(R8);_BNE('.allocate')
+            LDWI('rom_tri');PEEK();XORI(3);_BNE('.allocate')
+            LDWI('gate_load');DEEK();_BNE('.allocate')
+            for i in range(3):
+                LDWI(v('voices')+34+i*38);PEEK();_BNE('.allocate')
+            for i in range(3):
+                LD(R23+1);ANDI(1<<i);_BEQ('.steady_ramp'+str(i))
+                LDWI(v('packet')+1+4*i);POKEQ(1)
+                label('.steady_ramp'+str(i))
+            _BRA('.assigned')
             label('.no_shapes')
             LDWI('extra_kind');DEEK();_BNE('.dry_alloc')
             LDWI('native_flags');DEEK();_BEQ('.no_icons')
@@ -1466,6 +1641,13 @@ def scope():
         LDWI('pair_dirty');POKEQ(0);MOVIW('ay_saw',R10);MOVIW(0x703,R11)
         CALLI('pt_copywave')
         label('.load')
+        if upper_slot:
+            # A spare upper slot can be filled ahead of the deadline.
+            LDWI('ac_load');DEEKA(R10);LDW(R10);_BEQ('.main_load')
+            for lane in range(4):
+                LDWI(0x1fb + 256*lane);PEEK();ANDI(3);XORI(3);_BEQ('.main_load')
+            LDWI('ac_load');DOKEQ(0);MOVIW(0x703,R11);CALLI('pt_copywave')
+            label('.main_load')
         LDWI('gate_load');DEEKA(R10);LDW(R10);_BEQ('.out')
         if not small_keys:
             LDWI('rom_tri');POKEQ(0)
@@ -1496,7 +1678,11 @@ def scope():
         # When the previous packet still reads slot 1, start its
         # replacement slightly before the boundary. Include the
         # frame wrap for deadlines near the top of the display.
+        if upper_slot:
+            LDWI('ac_load');DEEK();BNE('.early_slot')
         LDWI('gate_load');DEEK();BEQ('.poll')
+        if upper_slot:
+            label('.early_slot')
         LD(0x0b);XORI(246);BEQ('.a_only')
         LDW(R9);SUBI(168);BRA('.early')
         label('.a_only');LDW(R9);SUBI(112)
@@ -1810,9 +1996,27 @@ def scope():
     def burst():
         nohop();label('pt_burst')
         MOVIW(0x701,R11)
+        if upper_slot:
+            LDWI('pair_dirty');PEEK();ANDI(192);BNE('.pair_one')
         LDWI('pair_lanes');DEEK();BEQ('.pair_one')
         PUSH();CALLI('pt_duofill');POP();RET()
         label('.pair_one')
+        if ac_gates:
+            # ID 1 is the two-gate saw. Only the initial fill uses the
+            # packed bins. Subsequent pt_gate moves still read ay_saw.
+            LDWI('loaded');PEEK();XORI(1);BNE('.ac_other')
+            PUSH();CALLI('pt_ac_fill');POP();RET()
+            label('.ac_other')
+        # With both accelerators the dispatch and the fills no longer
+        # fit in one vCPU page. Keep other builds on the inline path.
+        if bass and ac_gates:
+            PUSH();CALLI('pt_single_fill');POP();RET()
+        else:
+            single_fill()
+
+    def single_fill():
+        if bass and ac_gates:
+            nohop();label('pt_single_fill')
         if bass:
             LDWI('loaded');PEEK();SUBI(2);BEQ('.one_saw')
             SUBI(2);BEQ('.three_saw');SUBI(6);BNE('.stock_fill')
@@ -1880,6 +2084,69 @@ def scope():
             POKEA(R12+2*i);ADDI(4)
         STW(R11);DBNE(R10,'.octave')
         LDWI('gate_load');DOKEI(0);RET()
+
+    def wave_plan():
+        # Only on an edit. R8 = PWM owner, R9 = primary icon, R10 = mask.
+        # pt_output walks C/B/A indices, so store A at native_keys[2].
+        label('tone_select');PUSH()
+        LDWI('native_flags');DOKEQ(0)
+        LDWI('sid');PEEK();STW(R8);STW(R9);MOVQW(0,R10)
+        for i in range(3):
+            tag=str(i)
+            tryhop(66)
+            LD(R8);XORI(i+1);BEQ('.empty'+tag)
+            LDWI(v('tone_wave')+i);PEEK();BEQ('.empty'+tag)
+            STW(R11);LD(R9);BNE('.primary'+tag)
+            MOVQB(i+1,R9)
+            label('.primary'+tag)
+            # Menu SAW=1, TRI=2. Request bits are TRI=1, SAW=2.
+            LDI(3);SUBW(R11);STW(R11);ORW(R10);STW(R10)
+            LDW(R11);ADDWI(256<<i)
+            label('.empty'+tag)
+            STW(R11);LDWI(v('native_keys')+4-2*i);DOKEA(R11)
+        tryhop(176)
+        LD(R10);BEQ('.save_mode')
+        LD(R8);BEQ('.save_mode')
+        LDI(3);SUBW(R8);LSLW();ADDWI('native_keys');DOKEQ(4)
+        LD(R10);ORI(4);ST(R10)
+        label('.save_mode')
+        LDWI('native_mode');POKEA(R10)
+        LD(R9);BEQ('.shape_ready');ADDWI(v('tone_wave')-1);PEEK()
+        label('.shape_ready')
+        STW(R11);LDWI('sid_shape');PEEK();SUBW(R11);BEQ('.same_shape')
+        # The phase continues, but the open bins contain a different curve.
+        LD(R8);BEQ('.clear_icons')
+        LDWI(v('sid')+1);PEEK();BEQ('.clear_icons')
+        LDWI(v('sid')+1);POKEQ(255);BRA('.clear_icons')
+        label('.same_shape')
+        LDWI('sid_voice');PEEK();SUBW(R9);BEQ('.save_owner')
+        label('.clear_icons')
+        LDWI('pwm_cache')
+        for i in range(7):
+            if i: ADDI(1)
+            POKEQ(0)
+        label('.save_owner')
+        LDWI('sid_shape');POKEA(R11);LDWI('sid_voice');POKEA(R9)
+        LDWI(v('sid')+4);POKEQ(0);LDWI('last_p');DOKEQ(0)
+        # 254 = an old graph (M: stays), 255 = plain MODE label.
+        # Skip unchanged rows in four instructions. Never carry a live
+        # register across either renderer or a video-bank switch.
+        for i in range(3):
+            tag = str(i)
+            tryhop(80)
+            LDWI(v('tone_cache')+i);PEEK();SUBI(254);BLT('.unchanged'+tag)
+            STW(R11);MOVQW(i,R8)
+            LDWI('native_seen');PEEK();ANDI(255^(1<<i));ST(R10)
+            LDWI('native_seen');POKEA(R10)
+            LDWI(v('tone_wave')+i);PEEK();STW(R9);BNE('.redraw'+tag)
+            LDWI('sid');PEEK();XORI(i+1);BEQ('.redraw'+tag)
+            LD(R11);BNE('.unchanged'+tag)
+            CALLI('tone_reset_label');BRA('.unchanged'+tag)
+            label('.redraw'+tag)
+            MOVQW(0,R10);CALLI('pt_icon')
+            label('.unchanged'+tag)
+        tryhop(2)
+        POP();RET()
 
     def direct():
         # Request bits 1 TRI, 2 SAW, 4 PWM, 8 unmodified square.
@@ -2136,13 +2403,48 @@ def scope():
         label('.load_restore');MOVIW(0x701,R11);CALLI('pt_copywave')
         LDWI('rom_tri');POKEA(R9);POP();RET()
 
+    def ac_save():
+        nohop();label('pt_ac_save')
+        LDWI('loaded');PEEK();XORI(1);BNE('.discard')
+        LDWI('edge');PEEKA(R17);LDWI('ac_edge');POKEA(R17);RET()
+        label('.discard');LDWI('ac_edge');POKEQ(0);RET()
+
+    def ac_fill():
+        nohop();label('pt_ac_fill');PUSH()
+        MOVIW('fast_gate_2',R10);CALLI('pt_copywave')
+        LDWI('gate_load');DOKEQ(0)
+        LDWI('ac_restore');PEEK();BEQ('.filled')
+        # Follow the shorter direction around the double gate. Keep
+        # the packet address (commit) or the shared key (early fill).
+        ADDI(16);ANDI(31);SUBI(16);LSLW(6);STW(R17)
+        LDWI('ac_restore');POKEQ(0);MOVW(R8,R19);MOVW(R17,R8)
+        CALLI('pt_gate');MOVW(R19,R8)
+        label('.filled');POP();RET()
+
+    def ac_half():
+        # For two ramps choose the half-cycle closest to the old C
+        # phase. OSC has a seven-bit low byte, not a linear word.
+        nohop();label('pt_ac_half')
+        LDWI(0x1ff);PEEK();_SHRIU(1);STW(R13)
+        LDWI(0x3ff);PEEK();SUBW(R13);ADDI(64);ANDI(128);ORW(R13);ST(R11+1)
+        LDWI(0x1ff);PEEK();ANDI(1);LSLW(6);STW(R12)
+        LDWI(0x1fe);PEEK();ANDI(127);_SHRIU(1);ORW(R12);ST(R11)
+        LDW(R11);RET()
+
     def commit():
         label('pt_commit')
+        if upper_slot:
+            PUSH();tryhop(158)
+            LDWI('ac_load');DEEKA(R10);LDW(R10);_BEQ('.ac_resident')
+            LDWI('ac_load');DOKEQ(0);MOVIW(0x703,R11)
+            PUSH();CALLI('pt_copywave');POP()
+            label('.ac_resident')
         if not small_keys:
             LDWI('rom_tri');PEEK();BEQ('.tri_ready');ANDI(1);BNE('.tri_ready')
             PUSH();CALLI('pt_restore');POP()
             label('.tri_ready')
-        nohop()
+        if upper_slot: tryhop(148)
+        else: nohop()
         # Only overwrite a live wave at the packet boundary.
         LDWI('gate_load');DEEKA(R10);LDW(R10);BEQ('.ready')
         PUSH();CALLI('pt_burst');POP()
@@ -2160,8 +2462,16 @@ def scope():
         label('.keep')
         LDWI('pair_lanes');DEEK();BEQ('.pair_normal')
         STW(R10);LD(R10);ST(R9+1);MOVQB(254,R9);MOVQB(254,R10)
-        DEEKV(R9);DOKE(R10);LDWI('pair_lanes');DOKEI(0)
+        if ac_gates:
+            LDWI('pair_dirty');PEEK();XORI(64);BNE('.same_step')
+            PUSH();CALLI('pt_ac_half');POP();BRA('.sync_pair')
+            label('.same_step')
+        DEEKV(R9)
+        if ac_gates:
+            label('.sync_pair')
+        DOKE(R10);LDWI('pair_lanes');DOKEI(0)
         label('.pair_normal')
+        if upper_slot: tryhop(140)
         LDWI('mirror_lanes');DEEKA(R9);LD(R9);BEQ('.no_mirror')
         STW(R10);MOVQB(254,R9);DEEKV(R9);STW(R11)
         LD(R10);ANDI(2);BEQ('.mirror_c')
@@ -2183,6 +2493,7 @@ def scope():
         if not small_keys:
             LDW(R17);BEQ('.committed');DOKEA(R18)
             label('.committed')
+        if upper_slot: POP()
         RET()
 
     module(name='pt3.s', code=[('IMPORT', name) for name in (
@@ -2193,16 +2504,29 @@ def scope():
         'pair_signature','pair_anchor','pair_key','pt_pair','mirror_lanes','pair_lanes','pair_dirty','gate_load', 'retrigger', 'buzz_word', 'buzz_period', 'classic', 'slow_live', 'slow_half', 'slow_sample', 'ay_saw', 'ay_triangle', 'ay_down', 'slow_gain', 'env_noise', 'restart_lane', 'step_base' if small_keys else 'packed_tail' if 'pt_wide_key' in args.opts else 'step_lo', 'stc_cursor', 'pure_n', 'noise_gain', 'voices', 'packet', 'slow_level', 'tone_keys', 'noise_keys')]
         + ([('IMPORT','hit_samples')] if fast_sample and 'pt_hits' in args.opts else [])
         + ([('IMPORT','sid_delta')] if not small_keys and 'pt_wide_key' in args.opts else [])
+        + ([('IMPORT','orn_keys'),('IMPORT','asm_periods')] if fast_sample and 'pt_orn_keys' in args.opts else [])
         + ([('IMPORT', name) for name in ['phrase_next','phrase_tick']+
             ['phrase_values'+str(i) for i in range(8)]] if 'pt_phrase' in args.opts else [])
         + ([('IMPORT','bass_pair')] if bass_pair else [])
+        + ([('CODE','pt_single_fill',single_fill)] if bass and ac_gates else [])
+        + ([('IMPORT','ac_load')] if upper_slot else [])
+        + ([('IMPORT','harm_resident')] if harmonic_pair else [])
+        + ([('IMPORT','harm_index'),('IMPORT','harm_states'),('IMPORT','harm_waves'),
+            ('IMPORT','song_index'),('CODE','pt_harmonic',harmonic_lookup)] if harmonic else [])
+        + ([('IMPORT','ac_gates'),('IMPORT','fast_gate_2'),
+            ('IMPORT','ac_edge'),('IMPORT','ac_restore'),('CODE','pt_ac_save',ac_save),
+            ('CODE','pt_ac_fill',ac_fill),
+            ('CODE','pt_ac_half',ac_half)] if ac_gates else [])
         + ([('IMPORT','bass_locks'),('IMPORT','bass_bins'),('CODE','pt_bass_fill',bass_fill)] if bass else [])
         + ([('IMPORT','glide_active')] if 'pt_glide' in args.opts else [])
         + ([('IMPORT','glide_offsets'),('IMPORT','glide_tables'),('IMPORT','scan_offsets'),('IMPORT','scan_tables'),('IMPORT','intro_bins'),('IMPORT','intro_steps'),('IMPORT','intro_origin'),('IMPORT','phase_epoch')] if 'pt_scan' in args.opts else [])
         + ([] if small_keys else [('IMPORT','sid'), ('IMPORT','sid_gain'), ('IMPORT','sid_shape'), ('CODE','pt_sid',sid_pwm),
             ('IMPORT','native_flags'), ('IMPORT','native_keys'), ('IMPORT','native_mode'),
+            ('IMPORT','sid_voice'), ('IMPORT','tone_wave'), ('IMPORT','pwm_cache'),
+            ('IMPORT','pt_icon'), ('IMPORT','tone_cache'), ('IMPORT','tone_reset_label'), ('IMPORT','native_seen'),
+            ('EXPORT','tone_select'), ('CODE','tone_select',wave_plan),
             ('CODE','pt_restore',restore), ('IMPORT','extra_kind'), ('IMPORT','noise_copy'), ('IMPORT','rom_tri'), ('IMPORT','slot3_kind'), ('IMPORT','ramp'), ('IMPORT','sid_triangle'), ('CODE','pt_direct',direct),
-            ('IMPORT','sid_150'), ('IMPORT','sid_width'), ('IMPORT','noise_150')])
+            ('IMPORT','sid_150'), ('IMPORT','sid_width'), ('IMPORT','noise_125')])
         + ([] if 'pt_no_psg' in args.opts else [('EXPORT','pt_unpack'), ('CODE','pt_unpack',unpack)])
         + [('EXPORT','pt_fast'), ('CODE','pt_fast',fast), ('EXPORT','pt_gate'), ('CODE','pt_gate',gate), ('CODE','pt_third',third), ('CODE','pt_run',run), ('EXPORT','scatter'), ('CODE','scatter',scatter), ('EXPORT', 'pt_buzz'), ('CODE', 'pt_buzz', buzz),
            ('EXPORT', 'pt_cell'), ('CODE', 'pt_cell', cell),
