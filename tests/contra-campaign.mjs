@@ -71,6 +71,68 @@ const timeline=process.argv.includes('--jungle-timeline');
 const captureLogic=Number(process.argv.find(a=>a.startsWith('--logic='))?.slice(8));
 if(captureLogic)assert(timeline&&captureLogic>0&&Number.isInteger(captureLogic));
 const draws=[];
+const transitions=process.argv.includes('--transitions');
+const rewards=process.argv.includes('--rewards');
+const rewardGaps=[],fallGaps=[],rewardY=[0,0];
+let maxMove=0,lastScan=0,settled=0;
+function measureRewards(scan){
+    const gap=scan-lastScan;
+    lastScan=scan;
+    let moving=false,falling=false;
+    for(let i=0;i<2;i++){
+        const a=first.drop+i*16,slot=i?6:1;
+        if(!r[a+8]||r[a+11]||r[a+14]>1){rewardY[i]=0;continue;}
+        const y=r[first.oldY+slot]+4;
+        if(rewardY[i])maxMove=Math.max(maxMove,Math.abs(y-rewardY[i]));
+        if(r[a+14]===1){
+            assert.equal((r[a+9]+4)&7,0,'Item bottom off the tile grid');
+            if(y!==r[a+9]){
+                assert.equal(y,rewardY[i]-2);
+                rewardY[i]=y;
+            }else{settled++;rewardY[i]=0;}
+            continue;
+        }
+        if(!r[a+13]&&r[a+9]<=116){
+            assert.equal(r[first.oldPose+slot],[128,129,126,124,125,127][r[a+10]]);
+            assert.equal(y,Math.max(12,r[a+9]));
+            if(r[a+8]>=22&&r[a+8]<=138){
+                const base=184+12*(r[first.oldPose+slot]-124);
+                const x=r[a+8]+w(first.camera)-6;
+                for(let j=2;j<=6;j++)for(let k=3;k<=8;k++)
+                    assert.equal(r[(y+4+j)*256+((x+k)&255)],r[0x800+256*j+base+k],
+                        'reward letter '+logic+' y='+y+' x='+x);
+            }
+        }
+        moving=true;
+        if(r[a+7]<128)falling=true;
+        rewardY[i]=y;
+    }
+    if(moving)rewardGaps.push(gap);
+    if(falling)fallGaps.push(gap);
+}
+function reportRewards(){
+    assert(settled>0);
+    assert(maxMove<=4,'Jump in displayed reward position');
+    for(const [what,gaps] of [['air',rewardGaps],['fall',fallGaps]]){
+        gaps.sort((a,b)=>a-b);
+        const scans=gaps.reduce((a,b)=>a+b,0);
+        console.log(what,'draws',gaps.length,'scans',scans,'fps',(gaps.length*cpu.hz/104200/scans).toFixed(2),
+            'p95',gaps[Math.floor(.95*gaps.length)],'max',gaps.at(-1),'dy',maxMove);
+        assert(gaps.length>20);
+    }
+}
+const exits=new Set(),headers=new Set(),quiet=new Map(),loot=[];
+let inventory=-1;
+function checkHeader(level){
+    // Bank 1 demo HUD, two four-tile GAME OVER legends on an otherwise
+    // empty header. Compare the final pixels to the Jungle CHR decode.
+    for(let y=0;y<8;y++)for(let x=0;x<160;x++){
+        const col=x-(x>=112?112:24),tile=Math.floor(col/6),dx=col%6;
+        const ink=tile>=0&&tile<4&&dx<4&&(expected[first.hudTiles+4*tile+dx]&(128>>y));
+        assert.equal(r[0x800+y*256+x],ink?(x>=112?7:48):0,'HUD '+level+' '+x+','+y);
+    }
+    headers.add(level);
+}
 let previousDraw=0,previousLogic=0,logic=0;
 function recordDraw(scan){
     const step=r[first.logicFrame];
@@ -78,6 +140,7 @@ function recordDraw(scan){
     previousLogic=step;
     previousDraw=r[first.ticks];
     const camera=w(first.camera);
+    if(rewards)measureRewards(scan);
     if(logic===captureLogic){
         writeFileSync('build/'+folder+'logic-'+name+'-'+logic+'.bin',r);
         console.log(name,'Captured Jungle RAM at logic',logic);
@@ -172,7 +235,7 @@ function capture(id){
     if(!process.argv.includes('--capture')||captures.has(id))return;
     const data=Buffer.alloc(160*120);
     for(let y=0;y<120;y++)for(let x=0;x<160;x++){
-        if(starts===2&&r[11]===251&&y>=8&&(x<16||x>=144))continue;
+        if(r[11]===251&&y>=8&&(x<16||x>=144))continue;
         data[y*160+x]=r[r[256+2*y]*256+((x+(y>=8?r[273]:0))&255)];
     }
     writeFileSync('build/'+folder+'campaign-'+name+'-'+id+'.bin',data);
@@ -182,6 +245,24 @@ const match=(offset,bytes)=>assert.equal(sha(r.subarray(offset,offset+bytes.leng
 function advance(n,buttons=0){
     cpu.inReg=255^buttons;
     for(let i=0;i<n*104200;i++)cpu.tick();
+}
+function checkPickup(){
+    // Snapshot a completed standing pose. Exercise the real item loop
+    // with a resting badge, including the old S-over-L demo failure.
+    const saved={...cpu},before=r.slice(),x=r[first.heroX],y=r[first.heroY]-4;
+    assert.equal(r[first.inAir],0);
+    for(const demo of [0,1])for(const [kind,dx,gun,rapid] of
+        [[4,0,4,0],[2,0,2,0],[3,0,3,1],[1,0,1,0],[4,20,3,1]]){
+        Object.assign(cpu,saved);r.set(before);
+        r[first.demo]=demo;r[first.weapon]=3;r[first.rapid]=1;
+        const a=first.drop;
+        r.set([0,2*(x+dx-16),0,2*y,0,0,0,0,x+dx,y,kind,0,0,0,1,0],a);
+        advance(9);
+        assert.deepEqual([r[first.weapon],r[first.rapid],!!r[a+8]],[gun,rapid,dx!==0],
+            'pickup '+[demo,kind,dx]);
+    }
+    console.log(name,'10 manual and demo pickup checks passed');
+    process.exit(0);
 }
 function verifyReturn(reason){
     let delay=0;
@@ -219,6 +300,14 @@ function verifyReturn(reason){
                 assert.equal(r[first.demo],Number(reason==='idle'));
                 assert.equal(r[first.lives],3);
                 assert.equal(w(first.points),0);
+                if(transitions&&reason!=='idle'){
+                    // One active player and two reserve medals.
+                    for(let y=0;y<8;y++)for(let x=0;x<160;x++){
+                        const dx=(x-24)%6;
+                        const on=x>=24&&x<34&&dx<4&&(expected[first.hudTiles+16+dx]&(128>>y));
+                        assert.equal(r[0x800+y*256+x],on?48:0,'manual HUD '+x+','+y);
+                    }
+                }
                 console.log(name,reason,'title to Jungle OK, request delay',delay);
                 return;
             }
@@ -268,7 +357,7 @@ for(let f=0;f<36000;f++){
         }
         if(auditRuns&&cpu.pc===0xfa00)predictRuns();
         if(cpu.pc!==0x307)continue;
-        if(timeline&&starts===1&&r[first.ticks]!==previousDraw&&
+        if((timeline||rewards)&&starts===1&&r[first.ticks]!==previousDraw&&
            r[first.state]===4&&!r[first.busy]&&!w(first.finish))recordDraw(f);
         if(placed!==null){
             assert.equal(w(24),placed,'Native sprite position');
@@ -309,13 +398,14 @@ for(let f=0;f<36000;f++){
             assert.deepEqual([...r.slice(layout.overlayMatch.address,layout.overlayMatch.address+16)],layout.overlayMatch.data);
             match(512,program.slice(0,1280));match(32768,program.slice(1280));
             console.log(name,'continuation unpacked at scan',f);
-            if(timeline){
+            if(rewards)reportRewards();
+            if(timeline||rewards){
                 assert(!captureLogic,'Requested logic tick had no completed draw');
                 assert(draws.length>1000&&stops>0);
                 const filename='build/'+folder+'jungle-'+name+(mate?'-mate':'-solo')+'.json';
                 writeFileSync(filename,JSON.stringify({rom:name,gt:sha(gt),mate,draws}));
                 console.log(name,'Jungle completed draws',draws.length,'logic',logic);
-                process.exit(0);
+                if(timeline)process.exit(0);
             }
         }
         starts++;
@@ -331,9 +421,20 @@ for(let f=0;f<36000;f++){
             const dot=(x,y)=>r[256*r[256+y*2]+16+x];
             assert.deepEqual([dot(51,66),dot(52,65),dot(53,66),dot(54,67),dot(55,66)],[63,63,63,63,63]);
             assert.deepEqual([dot(81,69),dot(82,69),dot(93,68),dot(96,68),dot(90,76)],[0,63,0,0,7]);
+            if(transitions)for(let y=0;y<5;y++)for(let x=0;x<3;x++)
+                assert.equal(dot(57+x,64+y),['101','101','111','001','001'][y][x]==='1'?63:0,'title 4');
             capture('title');captures.add('title');
         }
         if(r[first.state]===4&&!r[first.busy]&&!w(first.finish)){
+            if(process.argv.includes('--pickup-check')&&r[first.ticks]===40)checkPickup();
+            if(transitions){
+                const loadout=r[first.weapon]+16*r[first.rapid];
+                if(loadout!==inventory){inventory=loadout;loot.push(loadout);}
+                if(!headers.has(1))checkHeader(1);
+                if(w(first.camera)===728)capture('reward');
+                if(r[first.drop+14]===1&&r[first.drop+10]===2&&r[first.drop+8])
+                    assert.equal(r[first.drop+9],36,'F must rest on the 40px ledge');
+            }
             if(audit&&rates.get('Jungle')?.tick!==r[first.ticks])sample('Jungle',16+w(first.camera));
             count('Jungle',r[first.ticks]);
             if(hot){
@@ -342,6 +443,11 @@ for(let f=0;f<36000;f++){
             }
         }
         if(r[first.state]===4&&r[first.demo])stages.add(1);
+        if(transitions&&r[first.state]===4&&w(first.finish)>350&&!r[first.busy]){
+            assert.equal(r[first.oldW+5],0);
+            if(mate)assert.equal(r[first.oldW+4],0);
+            exits.add(1);capture('exit1');
+        }
         if(r[first.state]===7){assert.equal(r[first.kills],20);stops++;}
         if(f%1800===0)console.log(f,'state',r[first.state],'camera',w(first.camera));
         continue;
@@ -349,6 +455,12 @@ for(let f=0;f<36000;f++){
     if(!r[late.ready]||!label(r[late.stage])){
         if(r[356]===96&&r[396]===116&&r[256]===125){
             const id=r[late.stage];cards.add(id);capture('card'+id);
+            if(transitions){
+                for(const p of [0x1fa,0x2fa,0x3fa,0x4fa])assert.equal(r[p],127,'stage card sound '+id);
+                if(id===4)for(let y=0;y<5;y++)for(let x=0;x<3;x++)
+                    assert.equal(r[(96+y)*256+92+x],['101','101','111','001','001'][y][x]==='1'?63:0,'stage 4');
+                quiet.set(id,(quiet.get(id)||0)+1);
+            }
         }
         continue;
     }
@@ -362,6 +474,10 @@ for(let f=0;f<36000;f++){
         assert.equal(r[late.partner],Number(mate));
         assert(cards.has(stage));
         stages.add(stage);
+        if(transitions){
+            assert.equal(r[late.weapon]+16*r[late.rapid],inventory,'lost weapon entering '+stage);
+            assert(quiet.get(stage)>10);
+        }
         if(leave&&stage===2){
             if(auditRuns){
                 assert(runChecks>0);
@@ -404,6 +520,20 @@ for(let f=0;f<36000;f++){
         if(stage===2&&room===5&&r[late.eye])capture('eye');
     }
     const key=[stage,room,r[late.lives],r[late.done]].join('/');
+    if(transitions){
+        inventory=r[late.weapon]+16*r[late.rapid];
+        if(!headers.has(stage)&&r[late.ticks]>4)checkHeader(stage);
+        if(r[late.done]&&r[late.exitTime]===45){checkHeader(stage);capture('exit'+stage);}
+        if(stage===3&&r[late.done]&&r[late.walk]&&w(late.py)<70)capture('jump3');
+        if(stage===5&&r[late.retreat]===1){
+            if(w(late.px)>118)exits.add('snow'+room);
+            if(w(late.px)>90)capture('walk'+room);
+        }
+        if(r[late.done]&&r[late.exitTime]>5&&r[late.exitTime]<74){
+            if(stage===3&&r[late.walk]&&w(late.py)<70)exits.add(stage);
+            if((stage===2||stage===4)&&w(late.px)<=6&&w(late.py)<82)exits.add(stage);
+        }
+    }
     if(key!==prev||f%1200===0){
         console.log(f,key,'cam',cam,'dragon',r[late.dragon],'player',w(late.px),w(late.py),'points',w(late.points));
         prev=key;
@@ -458,6 +588,12 @@ for(let f=0;f<36000;f++){
     }
 }
 assert.deepEqual([...stages],plus?[1,2,3,4,5]:extended?[1,2,3,4]:[1,2,3]);
+if(transitions){
+    console.log('HUD',...headers,'exits',...exits,'muted scans',Object.fromEntries(quiet),'Jungle guns',loot);
+    assert.deepEqual([...headers],[1,2,3,4,5]);
+    assert.deepEqual([...exits],[1,2,3,4,'snow0','snow1','snow2']);
+    assert.deepEqual(loot,[0,1,17,3,2,3,19]);
+}
 if(audit&&plus&&name==='place'){
     assert(placements>1000&&placed===null);
     console.log('Native sprite placements',placements);

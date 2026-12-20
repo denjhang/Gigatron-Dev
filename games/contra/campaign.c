@@ -9,6 +9,7 @@ unsigned resume[4];
 volatile byte songReq,fxReq;
 extern volatile __near byte gameFrame,pad,jumpSerial,fireSerial,muted;
 extern void audio_start(void),play_tick(void),first_stage(void),overlay_boot(void);
+extern void silence(void);
 extern void stage_art(unsigned),rect_fill(unsigned,unsigned,unsigned);
 extern void transfer(unsigned,unsigned,unsigned);
 #if BONUS
@@ -133,25 +134,7 @@ static void black(void)
 /* Drawing, clipping, saved rectangles and the 112-row wrap live in
    campaign.s. Reset the cursor once per simulation step. */
 
-static void hud(void)
-{
-    char s[]="P1 00   GUN  M   000000";
-    int i;
-    unsigned n=points;
-    s[3]='0'+lives/10;s[4]='0'+lives%10;
-    s[13]="NMFSL"[weapon];s[14]=rapid?'R':' ';
-    for(i=22;i>=17;i--){s[i]='0'+n%10;n/=10;}
-    text(18,0,WHITE,s);
-#if EXTENDED
-#if BONUS
-    if(stage==SNOW)text(116,0,GOLD,room==2?"UFO":room?"TANK 2":"TANK 1");
-    else
-#endif
-    text(116,0,GOLD,stage==SECOND?"BASE 2":INDOOR?"BASE 1":"FALLS");
-#else
-    text(116,0,GOLD,stage==BASE?"BASE 1":"FALLS");
-#endif
-}
+#include "hud.h"
 
 static void backdrop(byte n)
 {
@@ -194,7 +177,7 @@ static void prepare(byte level)
 {
     int i;
     byte card;
-    ready=done=0;stage=level;black();
+    ready=done=0;stage=level;silence();black();
 #if BONUS
     indoor=!(level&1);
 #endif
@@ -287,6 +270,7 @@ static void lose(void)
 {
     if(invuln||dying||protect)return;
     fxReq=FX_DEATH;dying=25;
+    weapon=rapid=0;
     lives--;hud();
 }
 static void reset_rounds(void)
@@ -419,7 +403,7 @@ static void base_hit(Round *s)
         if(!n){core=0;retreat=16;}
         else if(BOSS&&!(hps[2]|hps[4]|hps[5]|hps[6])){eye=1;liveTargets|=1;}
 #endif
-        hud();return;
+        return;
     }
 }
 
@@ -609,8 +593,8 @@ static void enemy_step(void)
             if(absd(px-ix)<9&&absd(py-iy)<14){
                 if(power==1)rapid=1;
                 else if(power==6)protect=160;
-                else weapon=power-1;
-                power=0;fxReq=FX_POWER;hud();
+                else if(weapon!=power-1){weapon=power-1;rapid=0;}
+                power=0;fxReq=FX_POWER;
             }else{
                 static const byte ids[]={0,51,52,49,47,48,50};
                 pose(ids[power],ix,iy-cam);
@@ -709,7 +693,6 @@ static void snow_room(void)
     px=room==2?64:20;py=80;vy=face=retreat=wave=0;
     invuln=28;grounded=1;wait=18;droneWait=0;
     backdrop(room);
-    rect_fill(POS(18,14),GOLD,POS(3*armor,1));
 }
 
 static void snow_hit(Round *s)
@@ -726,11 +709,9 @@ static void snow_hit(Round *s)
     s->ttl=0;
     hit=2;
     --armor;
-    rect_fill(POS(18+3*armor,14),0,0x103);
     if(!armor){
         points+=room==2?500:200;
         reset_rounds();
-        hud();
         retreat=28;
         boom(enemyX,room==2?32:63);
     }
@@ -741,6 +722,14 @@ static void snow_step(byte keys,byte jump)
     byte id;
     int x;
     if(retreat){
+        /* Walk through the opening after the last explosion. Keep
+           both actors in the normal save/restore path until offscreen. */
+        if(retreat==1&&px<(partner?138:124)){
+            px+=2;
+            if(partner)pose(150+((ticks>>2)%3),px-14,80);
+            if(px<124)pose(2+((ticks>>2)%5),px,80);
+            return;
+        }
         if(!--retreat){
             if(room==2)done=1;
             else{room++;snow_room();}
@@ -855,6 +844,29 @@ static void finish_card(void)
     }
 }
 #endif
+#if EXTENDED
+/* Bank 3 $bec4 / $bf13. Retire the combat layers before the first
+   exit pose, then continue through the same save/restore compositor. */
+static void leave_stage(void)
+{
+    used=0;
+    if(INDOOR){
+        if(px>6)px-=2;
+        else py-=3;
+        if(partner)pose(px>6?151:146,128-px,py);
+        pose(px>6?81+((exitTime>>2)%3):145,px,py);
+    }else if(stage==FALLS){
+        if(absd(px-64)>3)px+=px<64?2:-2;
+        else{
+            if(!walk){walk=1;vy=-8;}
+            py+=vy++;
+            if(vy>0&&py>=86)return;
+        }
+        if(partner)pose(150,px+12,py);
+        pose(walk?8+(exitTime&1):2,px,py);
+    }
+}
+#endif
 static void run(void)
 {
     byte keys=pad,newpress=keys&~previous,jump;
@@ -874,12 +886,11 @@ static void run(void)
 #if BONUS
             if(stage==SNOW)memcpy(envdata+1,normalEnv,sizeof(normalEnv));
 #endif
-            songReq=SONG_CLEAR;
-#if BONUS
-            if(stage==SNOW)text(48,0,GOLD," SNOW CLEAR ");else
-#endif
-            text(48,0,GOLD,INDOOR?" BASE CLEAR ":" FALLS CLEAR ");
+            fxReq=0;songReq=SONG_CLEAR;
         }
+#if EXTENDED
+        leave_stage();
+#endif
         if(++exitTime<75)return;
 #if BONUS
         if(stage<SNOW){start(stage+1);return;}

@@ -208,7 +208,6 @@ static void collect(byte type)
         if(enemyHP)kill_enemy();
         shots[FOE]=0;
     }
-    if(type<=4)weapon_hud();
     fxReq=FX_POWER;points+=10;
 }
 
@@ -234,7 +233,9 @@ static void move_item(struct Item *p)
         y=p->py>>8;
         if(surfaces((camera+p->x-16)>>3)&floorBit[(y+8)>>4]){
             if(!p->rest){
-                y=(y&240)+10;p->py=makew(y,(byte)p->py);
+                /* Snap to the row the feet actually hit. At the apex
+                   of a box drop the centre can already be in that row. */
+                y=((y+8)&240)-8;p->py=makew(y,(byte)p->py);
                 p->y=y>>1;
             }
             p->vx=p->vy=0;p->rest=1;
@@ -245,16 +246,10 @@ static void move_item(struct Item *p)
 pickup:
     /* Bank 7 check_players_collision, collision code 2. Use the
        unscaled sprite anchors and the four posture-specific boxes. */
-    /* Reject separated vertical bands before testing gun priority
-       or indexing a posture box. All four boxes fit +/-22 NES pixels. */
-    if((byte)(p->x-heroX+14)>28)return;
+    /* The prone box reaches 19 NES pixels on either side. */
+    if((byte)(p->x-heroX+10)>20)return;
     y=p->py>>8;
     if((byte)((bodyY>>8)-y+22)>44 || heroPose==132 || dying)return;
-    /* Rank replacements only in the demo. R and utility items stack. */
-    if(demo && p->type && p->type<=4){
-        static const byte rank[]={0,1,2,4,3}; /* stock, M, F, S, L */
-        if(rank[p->type]<rank[weapon])return;
-    }
     {
         static const byte bounds[][4]={{8,13,26,26},{15,11,18,22},
                                       {20,19,16,38},{22,11,43,22}};
@@ -431,7 +426,7 @@ static byte exit_tick(unsigned t,byte keys)
     if(t==200){speed=-1040;bodyY=makew(196,(byte)bodyY);roll=0;}
     if(t>=200 && t<=304){
         heroX=88+((t-199)>>1);
-        if(heroX>140)heroX=140;
+        if(partner){mateX=heroX-14;mateY=heroY;matePose=52+runPose[t%48];}
         if(t<=252){
             speed+=35;bodyY+=speed;
             heroY=(bodyY>>9)+6;
@@ -441,6 +436,6 @@ static byte exit_tick(unsigned t,byte keys)
             heroY=96;bodyY=180u<<8;heroPose=walkseq[((t-253)>>3)%6];
         }
     }
-    if(t==305)heroPose=stand[0];
+    if(partner&&t>304&&mateX<140)mateX++;
     return t==464;
 }

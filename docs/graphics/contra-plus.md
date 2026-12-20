@@ -6,7 +6,7 @@ Mode 2, 2026-12-20, branch `codex/contra-rom`. The single-file build keeps the [
 
 Choose [standard 128k7s8](http://127.0.0.1:8769/?gt1=contra-plus.gt1&rom=gigatron.rom&watch=1) or [Unpack](http://127.0.0.1:8769/?gt1=contra-plus.gt1&rom=unpack.rom&watch=1). The local emulator installs the GTB3 trailer once. All later loads run on the vCPU. No SD card or subsequent requests for game data are required.
 
-Jump over the first tank's shots and shoot to the right. The second tank fires pairs of shells. Move sideways to dodge the carrier's falling shots and hold Up while firing to hit its underside. A small flying saucer can intercept shots. The gold line below the score shows remaining armor. The player keeps lives, score, weapon, rapid fire and the optional companion.
+Jump over the first tank's shots and shoot to the right. The second tank fires pairs of shells. Move sideways to dodge the carrier's falling shots and hold Up while firing to hit its underside. A small flying saucer can intercept shots. The player carries lives, score, weapon, rapid fire and the optional companion between stages. Losing a life resets the weapon and rapid fire.
 
 These are fixed-screen adaptations of the two tank encounters and the carrier battle. The original cartridge supplies the tile and sprite graphics, the carrier tile order and the Snow Field music. The combat timing, health, positions and AI are specific to this version. The 21-section approach, scrolling terrain, remaining enemy waves and stages 6–8 are absent.
 
@@ -24,7 +24,7 @@ Without this service the card reads **Start / Base 1**. Start gives control to t
 
 On 2026-12-20 a one-off emulator check extended the campaign replay at `5991de8` beyond its usual stop at `BONUS CLEAR`. Both Unpack solo and standard companion stayed on the card for 360 idle video samples and another 12 samples with A held for the first six. After five samples of Start and 220 released, both were in stage 2, room 0, with demo control off. Holding Left for 20 samples and releasing for five moved the player from x = 64 to x = 44 on both ROMs. Only controller input changed during the extension.
 
-## Memory lifetime
+## Memory lifetime in the first bonus build
 
 1. Jungle runs from the same prefix as the four-stage version. It owns the art window until the handoff.
 2. With interrupts stopped and the display black, the continuation uses the previous 4 KiB program dictionary. The bootstrap copies a short routine from bank 3 at $8040 to common RAM at $7D00. The decoded program is installed in bank 1 before the scratch space changes owners.
@@ -201,6 +201,53 @@ node tests/contra-campaign.mjs place --plus --reload --game-over
 node tests/contra-campaign.mjs unpack --plus --reload --exit-demo
 node tests/contra-campaign.mjs stock --plus --mate --reload --exit-demo
 node tests/contra-rom-audio.mjs build --place
+```
+
+## Gameplay corrections after Place
+
+### HUD, pickups and weapons
+
+Bank 1 uses `draw_hud_sprites` for every stage. The two programs now include the same `hud.h`. Both read the US tile pairs $02/$03 through $0A/$0B, scale them to four by eight pixels and use the cartridge's horizontal offsets. A manual game shows one medal per reserve life up to four. The demo shows the two GAME OVER legends even when the second character is absent. The companion still shares the lead player's life counter in this port. The custom gun, score, room, armor and stage-clear labels no longer occupy the top row. The title and stage card sample the same digit 4 from the original pattern.
+
+The field test found an F at world x = 804 with its centre at y = 45 inside a platform whose top is y = 40. Bank 0 probes eight NES pixels below the item. The old projection aligned the centre to its own tile even when the probe and centre were in the same solid row. The GT now anchors the bottom of the 12×8 badge to the surface actually hit. The final visual correction rises by at most two rows per draw. Collision and pickup timing use the physical position throughout.
+
+The previous demo also rejected L while carrying S, even with both centres at x = 75. The rank filter is gone. Bank 7's posture boxes now apply to both controller paths. A changed gun clears rapid fire, while a duplicate preserves it. The revised demo moves one two-tick input from running to firing before the fortress. The observed inventory is normal, M, M with rapid fire, S, F, S, S with rapid fire. All 20 enemies, both cannons and the gate still count. The additional F raises the score from 950 to 960.
+
+### Transitions
+
+* Jungle follows bank 3 $BE92. At NES x = $F8 the sprite retires instead of standing at the boundary. The remaining clear music and the timer continue.
+* The bases use the elevator sequence at $BEC4. The US $91 poses carry the lead player up the left side and the companion up the right.
+* Waterfall follows $BF13. The player approaches the centre, jumps and disappears during descent. The port uses the current GT scene and simplified timing.
+* The Snow Field encounters use the rightward exit from $BF4C after the explosion sequence. These are still three fixed scenes.
+
+The IRQ keeps the oscillators active while the tracker waits for stage decompression. The loader now clears pending effects, writes attenuation 127 to all four voices and invalidates the tone and duty caches. The test reads all four attenuation registers throughout the visible loading cards. This does not measure the analog output or rule out a click at the exact boundary.
+
+The continuation dictionary grew from 16 to 19 pages. It samples $CF00–$D7FF, $E800–$E8FF, $F300–$FAFF and $8000–$80FF of the opening program, excluding mutable bytes. The decoder derives the program address from the dictionary size. The two elevator poses use two pages previously available to prepare stock sprite routines. The remaining poses use the ordinary renderer when no prepared routine fits.
+
+### Preview 7 measurements
+
+The 72,588-byte build has SHA-256 `7f2f0cdd0c2b5117b6ab578b3aa3e7f5b6c8a2bcd8442ff389b94cf27d467db6`. Bank 3 holds 32,610 bytes with 158 free. The last opening fragment ends at $FEE8. A larger experiment linked successfully but crashed on startup. The campaign builder now reserves the last page for the stack.
+
+| Mode 2 route | Jungle | Base 1 | Waterfall | Base 2 | Snow | Overall | Airborne | Falling |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Place solo | 27.52 | 23.54 | 20.91 | 23.98 | 29.47 | 25.42 | 23.26 | 24.38 |
+| Standard solo | 20.98 | 23.33 | 20.70 | 23.60 | 29.54 | 23.08 | 17.97 | 19.34 |
+| Place companion | 21.03 | 20.72 | 17.43 | 21.34 | 28.54 | 21.47 | 18.46 | 19.63 |
+| Standard companion | 15.75 | 20.36 | 17.56 | 20.74 | 28.27 | 19.34 | 14.41 | 15.56 |
+
+Rates count completed draws per emulated second. Overall divides the sum of all stage draws by total active time. The last two columns cover the same 204 airborne and 89 descending pickup updates in Jungle. The vCPU7 code rejects empty ground cells before calling the dynamic surface check. The renderer also reuses backgrounds while scrolling when the badge is clear of the runner. Place solo took 526 video samples for airborne updates and 219 for descent, down from 547 and 227 before these optimizations. The largest observed vertical step fell from seven pixels to four. The companion run still takes up to five samples per descending update.
+
+Standard and Place matched all 128 × 112 playfield pixels at 1,927 shared solo ticks and 1,827 shared companion ticks in Jungle. Later stage draw counts matched. The two bases have different sampled screen hashes across ROMs, so these tests establish neither identical presentation timing nor full visual equivalence. Both routes checked exits, card silence and the HUD in all five areas. Each ROM passed ten controlled pickup cases, demo cancellation and a Game Over return to Jungle. The old loader fallback was tested on standard solo. All figures come from emulation.
+
+```sh
+for rom in stock place; do
+    node tests/contra-campaign.mjs "$rom" --plus --pickup-check
+    node tests/contra-campaign.mjs "$rom" --plus --pixels --rewards --transitions --capture --reload
+    node tests/contra-campaign.mjs "$rom" --plus --pixels --rewards --transitions --mate --reload
+    node tests/contra-campaign.mjs "$rom" --plus --reload --exit-demo
+    node tests/contra-campaign.mjs "$rom" --plus --reload --game-over
+done
+python -I tests/contra-compare-jungle.py stock place
 ```
 
 ## Reproduction

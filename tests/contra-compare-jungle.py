@@ -9,7 +9,8 @@ def read(folder, rom, mate):
     data = json.loads((folder / f'jungle-{rom}-{route}.json').read_text('utf8'))
     assert data['rom'] == rom and data['mate'] == mate
     draws = data['draws']
-    assert draws[0]['logic'] == 2 and draws[-1]['logic'] == 5000
+    # The new demo picks up F before S and releases fire one step sooner.
+    assert draws[0]['logic'] == 2 and draws[-1]['logic'] in (4988,5000)
     assert draws[-1]['kills'] == 20 and draws[-1]['camera'] == 1536
     assert all(a['scan'] <= b['scan'] and b['logic'] - a['logic'] in (2, 4)
                for a, b in zip(draws, draws[1:]))
@@ -23,6 +24,7 @@ def compare(folder, left, right):
         a_id, a = read(folder, left, mate)
         b_id, b = read(folder, right, mate)
         assert a_id == b_id, 'Use identical GT1s for this ROM comparison'
+        assert max(a)==max(b),'The two runs must complete on the same tick'
         common = sorted(a.keys() & b.keys())
         print(route, len(a), len(b), 'common', len(common),
               'only', left, len(a)-len(common), 'only', right, len(b)-len(common))

@@ -150,6 +150,7 @@ def data(project,out,preview=False,extended=False,bonus=False,shots=None):
     def emit(name,values,kind='byte'):
         text.append(f'static const {kind} {name}[]='+array(values)+';')
     emit('font',gfx['intro'](parts,bank)[1])
+    emit('hudTiles',gfx['hud_tiles'](parts,bank))
     emit('floors',masks,'unsigned')
     emit('rowRing',[v for a in range(16,128) for v in (a,0)]*2)
     emit('route',route(masks))
@@ -207,6 +208,7 @@ def data(project,out,preview=False,extended=False,bonus=False,shots=None):
     if extended:
         layers.append(sum(second+gemini,[]))
         sets[0]+=list(range(0x68,0x6d))
+        sets[0].append(0x91)
     if bonus:
         layers.append(sum(snow,[]))
         # These IDs have no call sites in the corresponding renderer.
@@ -265,6 +267,7 @@ def data(project,out,preview=False,extended=False,bonus=False,shots=None):
             add(i,im,badge='SLFBRM'[i-47] if 47<=i<=52 else None)
             if phase and i in (1,2,3,4,5,6,13,14,15,16,17,18):add(i+128,im,True)
         for i in ([0x50,0x51,0x52] if not phase else [13,14,15]):add(150+i-(13 if phase else 80),picture(i,'_p2'))
+        if extended and not phase:add(146,picture(0x91,'_p2'))
         if not phase:
             ppu=bytearray(0x4000)
             gfx['decode'](parts['graphic_data_11'][2],ppu)
@@ -301,7 +304,10 @@ def data(project,out,preview=False,extended=False,bonus=False,shots=None):
             ids=([100,39,40,84,150,151,93,94,95,96,8] if not phase else
                  [121,150,151,8,9,22,13,14,15,16,17,18,39,40,72,73,74,76,77,
                   122,123,124,125,126,67,53,54,55,2,3,4,5,6,34,35])
-            limit=(len(buf)+255)&~255
+            limit=(len(buf)+111+255)&~255
+            # Leave the rarest poses on the general renderer when the
+            # elevator sprites occupy the final preparation pages.
+            ids=ids[:(0x7f00-limit)//256]
             assert limit-len(buf)>=111 and limit+len(ids)*256<=0x7f00
             buf.extend(bytes(limit-len(buf)))
             assert 3*len(ids)<111 and all(poses[i] for i in ids)
@@ -432,7 +438,7 @@ def build(project,out,preview,extended=False,recycle=False):
     prefix=project/'build'/('contra-prefix4.gt1' if extended else 'contra-prefix.gt1')
     first=ram(prefix.read_bytes())
     layout=json.loads(prefix.with_suffix('.gt1.map.json').read_text())
-    seed_pages=[(0xd000,8),(0xe800,1),(0xf300,7)]
+    seed_pages=[(0xcf00,9),(0xe800,1),(0xf300,8),(0x8000,1)]
     dictionary=bytearray()
     holes=set()
     if extended:
@@ -441,7 +447,7 @@ def build(project,out,preview,extended=False,recycle=False):
                 if f['kind']=='BSS':
                     holes.update(len(dictionary)+p-addr for p in range(max(addr,f['start']),min(addr+count*256,f['end'])))
             dictionary.extend(first[addr:addr+256*count])
-        assert len(dictionary)==4096
+        assert len(dictionary)==19*256
     out.mkdir(parents=True,exist_ok=True)
     shots={}
     header,art=data(project,out,preview,extended,recycle,shots if recycle else None)
@@ -451,7 +457,7 @@ def build(project,out,preview,extended=False,recycle=False):
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         work=Path(tmp)
         (work/'campaign.h').write_text(header,'ascii')
-        for f in ['campaign.c','rect.s']:shutil.copyfile(HERE/f,work/f)
+        for f in ['campaign.c','hud.h','rect.s']:shutil.copyfile(HERE/f,work/f)
         (work/'campaign.s').write_text(f'EXTENDED={extended}\nSEED_PAGES={seed_pages!r}\nRECYCLE={recycle}\nSPRITE_PAGES={sprite_pages}\nSHOTS={shots!r}\n'+(HERE/'campaign.s').read_text('utf8'),'utf8')
         (work/'score.s').write_text('CAMPAIGN=True\nSUSTAIN=True\nTONES=True\n'+(HERE/'score.s').read_text('utf8'),'utf8')
         overlay=(ROOT/'games/block-shooter/game.ovl').read_text('utf8')

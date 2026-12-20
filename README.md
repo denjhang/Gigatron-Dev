@@ -1,5 +1,17 @@
 # Contra Plus on Gigatron 128K
 
+**[Download Place](https://github.com/denjhang/Gigatron-Dev/releases/download/contra-2026.12.20-preview.7/Contra-Plus-Place.zip)** · **[Download standard 128k7s8](https://github.com/denjhang/Gigatron-Dev/releases/download/contra-2026.12.20-preview.7/Contra-Plus-128k7s8.zip)** · [GT1 only](https://github.com/denjhang/Gigatron-Dev/releases/download/contra-2026.12.20-preview.7/contra-plus.gt1) · [Preview 7 release notes](https://github.com/denjhang/Gigatron-Dev/releases/tag/contra-2026.12.20-preview.7)
+
+Play **stages 1–4 and a Snow Field bonus** in one Mode 2 game. Each ZIP includes the same GT1, the selected Gigatron ROM and the 128K web emulator. Extract one ZIP and run `python -I play.py` from its directory with Python 3.10 or later. Keep the terminal open. The browser fetches interface libraries from the internet. The title reads **STAGE 1~4**.
+
+| Title | Stage 1 · Jungle | Stage 2 · Base 1 |
+|:---:|:---:|:---:|
+| ![Title with STAGE 1~4 above 1 PLAYER](docs/screenshots/title.png) | ![Flame pickup above a ledge](docs/screenshots/reward.png) | ![Base 1 boss firing at the player](docs/screenshots/eye.png) |
+| **Stage 3 · Waterfall** | **Stage 4 · Base 2** | **Bonus · Snow Field** |
+| ![Waterfall summit battle](docs/screenshots/boss.png) | ![Gemini battle at the end of Base 2](docs/screenshots/gemini.png) | ![Snow Field tank](docs/screenshots/snow1.png) |
+
+These are captures from the Place emulator run, enlarged four times from 160 × 120 pixels. The demo displays GAME OVER at both corners, as in the original US demo. Manual play shows reserve lives.
+
 This branch, `codex/contra-rom`, explores how far a Gigatron can take a scrolling action game in **Mode 2**. The same GT1 runs on the standard **128k7s8** ROM and the experimental **Unpack**, **Pairs** and **Place** ROMs. The vCPU handles gameplay, scrolling, sprite composition, music and stage decompression. The loader supplies the initial image and can reload it when the game asks to return to the title.
 
 [Play locally](#play-locally) · [Build from source](#build-from-source) · [Performance and tests](#performance-and-tests) · [Technical report](docs/graphics/contra-plus.md) · [PT3 player and downloads](README-PT3.md)
@@ -14,6 +26,8 @@ The title leads into **Jungle → Base 1 → Waterfall → Base 2 → Snow Field
 | A | Jump, or leave the automatic demo. |
 | B | Fire, or leave Options. |
 | Start | Confirm a selection, pause or resume. Tap briefly to avoid a system reset. |
+
+The keyboard uses the arrow keys for movement, Page Up for Start, Delete for A and Insert for B.
 
 Choose **2 Players** for an AI companion. In **Options**, Demo Mode lets the AI control the lead player too. Leave the title idle for five seconds after the explosion ends to start the solo demo.
 
@@ -50,11 +64,23 @@ python -I games/contra/campaign.py --project "$PROJECT" --base2
 python -I games/contra/campaign.py --project "$PROJECT" --plus
 ```
 
-The first game command builds the shared prefix, the second creates the four-stage comparison build, and the third produces `build/contra-plus.gt1` and its profiler map. Keep cartridge data, extractions and generated images local. This research branch contains source and tests. The [PT3 releases](README-PT3.md#downloads) belong to the music player.
+The first game command builds the shared prefix, the second creates the four-stage comparison build, and the third produces `build/contra-plus.gt1` and its profiler map. Run `python -I games/contra/package.py` to assemble both download kits in `build/contra-release`. Keep the cartridge, extraction files and build outputs out of Git.
 
 ## Performance and tests
 
 The goal is to approach **30 actual draws per second** without dropping actors or skipping render passes. Measure completed draws over active emulated time, excluding menus, stage cards and loading. The [benchmark report](docs/graphics/contra-plus.md) separates solo and companion results, stage costs and distinct playfield images.
+
+| Preview 7 | Jungle | Base 1 | Waterfall | Base 2 | Snow bonus | Overall FPS |
+|---|---:|---:|---:|---:|---:|---:|
+| Place solo | 27.52 | 23.54 | 20.91 | 23.98 | 29.47 | **25.42** |
+| Standard solo | 20.98 | 23.33 | 20.70 | 23.60 | 29.54 | **23.08** |
+| Place companion | 21.03 | 20.72 | 17.43 | 21.34 | 28.54 | **21.47** |
+| Standard companion | 15.75 | 20.36 | 17.56 | 20.74 | 28.27 | **19.34** |
+
+[Preview 7 measurements](docs/graphics/contra-plus.md#preview-7-measurements) cover falling weapons, transitions and ROM comparisons.
+
+<details>
+<summary>Earlier experiments at 9e73664</summary>
 
 | Mode 2 replay | Jungle | Base 1 | Waterfall | Base 2 | Snow bonus | Overall FPS |
 |---|---:|---:|---:|---:|---:|---:|
@@ -68,6 +94,8 @@ The goal is to approach **30 actual draws per second** without dropping actors o
 | Place companion | 20.93 | 20.68 | 18.18 | 20.91 | 28.05 | **21.42** |
 
 **Experimental result.** Place accelerates sprite positioning in the bases, Waterfall and Snow Field. Pairs and Place have identical draw counts and sampled playfield sequences across all ten stage and route comparisons. In Jungle, ROM timing affects which simulation ticks reach the screen. The [Place report](docs/graphics/contra-plus.md#place-and-the-shared-base-border) explains how the comparison caught a one-pixel alignment error and an incorrect companion pose.
+
+</details>
 
 ```sh
 python -I tests/verify.py

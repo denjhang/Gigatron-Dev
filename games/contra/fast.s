@@ -389,12 +389,26 @@ def scope():
         label('.gone');MOVQB(0,R14);MOVQW(0,R20)
         label('.out');MOVW(R8,T2);MOVQW(R10,T3);COPYN(16)
         # Negative means no terrain probe or pickup can be needed.
-        LD(R20);BNE('.probe')
+        LD(R20);JNE('item_floor')
+        label('item_near')
         LD(R16+1);BNE('.away');LD(R14);BEQ('.away')
         LD(R17);BNE('.probe')
-        LD('heroX');STW(R19);LD(R14);SUBW(R19);ADDI(14);ANDI(255);SUBI(29);BGE('.away')
+        LD('heroX');STW(R19);LD(R14);SUBW(R19);ADDI(10);ANDI(255);SUBI(21);BGE('.away')
         label('.probe');LD(R20);RET()
         label('.away');LDWI(65535);RET()
+
+    def item_floor():
+        # Reject empty terrain before returning to C. The dynamic bridge
+        # mask only removes bits. Solid candidates still run surfaces(),
+        # as do the separate eight-pixel columns at the fortress.
+        nohop();label('item_floor')
+        LD(R14);ADDW('camera');SUBI(16);LSLW(4);STW(R18)
+        LD(R18+1);SUBI(100);BGE('.dynamic')
+        LD(R18+1);LSLW();LDXW(vAC,'levels');STW(R18)
+        LD(R11+1);ADDI(8);LSLW(4);STW(R19)
+        LD(R19+1);LSLW();LDXW(vAC,'floorBit');ANDW(R18);BNE('.dynamic')
+        MOVQB(0,R20);LDI(0);JEQ('item_near')
+        label('.dynamic');LDI(1);RET()
 
     def isolated():
         # R8..R11 hold the half-open patch, R12 the slot being updated.
@@ -667,7 +681,8 @@ def scope():
 
     def move_badge():
         # R8 slot, R9/R10 screen centre, R11 sprite id. Fast path for
-        # a stationary viewport and an unchanged, fully visible mask.
+        # an unchanged, fully visible mask. Both old and new X values
+        # are clipped against the incoming viewport before any write.
         tryhop(190);label('move_badge');PUSH()
         MOVW(R8,R12);MOVW(R11,R16)
         LDW(R12);ADDWI('oldPose');PEEK();XORW(R16);BNE('.missItem')
@@ -856,6 +871,8 @@ def scope():
         ('IMPORT','inAir'),('IMPORT','spinseq'),('EXPORT','arc'),('CODE','arc',arc),
         ('EXPORT','glide'),('CODE','glide',glide),
         ('EXPORT','fall'),('CODE','fall',fall),
+        ('IMPORT','levels'),('IMPORT','floorBit'),
+        ('EXPORT','item_floor'),('EXPORT','item_near'),('CODE','item_floor',item_floor),
         ('EXPORT','isolated'),('CODE','isolated',isolated),
         ('EXPORT','advance'),('CODE','advance',advance),
         ('IMPORT','bolt'),('IMPORT','born'),('IMPORT','paint'),

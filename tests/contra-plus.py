@@ -37,7 +37,7 @@ def poses(folder, index, art):
 def verify(project):
     base, plus = BUILD / 'base2', BUILD / 'plus'
     gt = (plus / 'contra-plus.gt1').read_bytes()
-    # The loader page also contains 21 unrelated overlay bytes after seed.
+    # The loader page also contains unrelated overlay bytes after seed.
     def opening(blob):
         image = ram(blob[:-32775] + bytes([0, 2, 0]))
         return image[:0x5eb]+image[0x600:]
@@ -45,7 +45,7 @@ def verify(project):
     info = json.loads((plus / 'contra-plus.gt1.map.json').read_text())
     bank = gt[-32768:]
     first = ram((project / 'build/contra-prefix4.gt1').read_bytes())
-    seed = first[0xd000:0xd800]+first[0xe800:0xe900]+first[0xf300:0xfa00]
+    seed = first[0xcf00:0xd800]+first[0xe800:0xe900]+first[0xf300:0xfb00]+first[0x8000:0x8100]
     program, pos = read_stream(bank, 768, seed)
     assert program == (plus / 'campaign-program.bin').read_bytes()
     assert pos == word(bank, 8) - 32768

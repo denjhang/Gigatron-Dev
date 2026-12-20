@@ -8,10 +8,17 @@ def scope():
 
     def install():
         nohop();label('audio_start')
+        LDWI('vIRQ_v5');DOKEI('music_irq')
+        LDI(255);ST('frameCount')
+        label('silence')
+        # Loading a stage suspends the tracker, but the video IRQ keeps
+        # all four oscillators running. Retire FX and force a fresh mix.
+        LDWI('fxReq');POKEQ(0)
+        for i in range(4):
+            LDWI(0x1fa+256*i);POKEQ(127)
         LDWI(65535);STW('waveCache')
         for i in range(4):STW(v('toneCache')+2*i)
-        LDWI('vIRQ_v5');DOKEI('music_irq')
-        LDI(255);ST('frameCount');RET()
+        RET()
 
     def irq():
         nohop();label('music_irq')
@@ -343,7 +350,7 @@ def scope():
 
     code=[('BSS','tracks',voices,64,2),('PLACE','tracks',0,127),('EXPORT','audio_start'),('EXPORT','play_tick'),('BSS','irqzp',workspace,7,1),('PLACE','irqzp',0,255)]
     code.extend([('BSS','toneCache',cached,11,2),('PLACE','toneCache',0,255),
-                 ('EXPORT','muted'),('EXPORT','waveCache')])
+                 ('EXPORT','muted'),('EXPORT','waveCache'),('EXPORT','silence')])
     if TONES:code.append(('IMPORT','romPath'))
     if CAMPAIGN:code.extend([('IMPORT','lastMusic'),('EXPORT','audio'),('CODE','audio',audio)])
     for name in ('gameFrame','fireSerial','jumpSerial','okSerial','pad'):code.append(('EXPORT',name))

@@ -212,11 +212,12 @@ def make(archive,prefix,parts,decks=False,columns=False,optimized=False,campaign
     assert all(floors[i]==56 for start in (48,66) for i in range(start,start+8))
     out=[f'#define TITLE_TAIL {tail}u',
          'static const byte font[]='+array(font)+';',
+         'static const byte hudTiles[]='+array(graphics['hud_tiles'](parts,bank))+';',
          'static const byte runPose[]='+array([pose for pose in groups[1] for _ in range(8)])+';',
          'static const byte walkseq[]='+array(sum(groups,[]))+';',
          'static const byte stand[]='+array(still)+';',
          'const byte spinseq[]='+array([pose for pose in curl for _ in range(5)])+';',
-         'static const unsigned levels[]='+array(collision[:200:2]+collision[200:])+';',
+         'const unsigned levels[]='+array(collision[:200:2]+collision[200:])+';',
          'static const byte lake[]='+array(water[::2])+';',
          'static byte land[]='+array(floors[::2])+';',
          f'#define GATE_LEDGE {floors[201]}',
@@ -305,8 +306,6 @@ def make(archive,prefix,parts,decks=False,columns=False,optimized=False,campaign
     for i,n in enumerate([0x27,0x28,0x43,0x36,0x37,0x4d,0x3b,0x3c]):
         add(104+i,n)
     add(112,0xaa)
-    add(113,"player_1_lives_medal.png")
-    add(114,"player_2_lives_medal.png")
     for i,n in enumerate((0xa,0xb,0xa,0xb,0xc)):
         add(115+i,n,False,i in (2,3),i in (2,3))
     for i,n in enumerate((0x35,0x38,0x39,0x3a,0x2f,0x30,0x31,0x32,0x33,0x34,0x2c,0x26,0x18)):
@@ -472,7 +471,7 @@ def build(out,header,raw,packed,bolts,cc,compile_gt1,mode,name,meta,campaign=Fal
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         work=Path(tmp)
         (work/'opening.h').write_text(header,encoding='ascii')
-        for f in ['opening.c','stage.h','rect.s']:shutil.copyfile(HERE/f,work/f)
+        for f in ['opening.c','stage.h','hud.h','rect.s']:shutil.copyfile(HERE/f,work/f)
         (work/'score.s').write_text(f'CAMPAIGN={campaign}\nSUSTAIN={sustain}\nTONES={tones}\n'+(HERE/'score.s').read_text('utf8'),encoding='utf8')
         # Keep the original masked stream available for pixel comparisons.
         # Specialize the high-frequency poses without embedding any artwork
@@ -534,6 +533,9 @@ def build(out,header,raw,packed,bolts,cc,compile_gt1,mode,name,meta,campaign=Fal
         binary.write_bytes(gt)
         side=work/'contra.gt1.map.json'
         info=json.loads(side.read_text())
+        # The linker can otherwise place live data in the descending stack.
+        if campaign and max(f['end'] for f in info['fragments']) > 0xff00:
+            raise ValueError('Campaign prefix must leave the last page for the stack')
         if tones:
             symbols={f['name']:f['start'] for f in info['fragments']}
             for symbol,length in [('fxTracks',28),('volume',16),('pulseGain',16)]:

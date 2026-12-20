@@ -598,6 +598,7 @@ if(process.argv.includes('--options')||process.argv.includes('--demo')||process.
             lastY[j]=y;
         }
     };
+    const medals=map.fragments.some(f=>f.name==='hudTiles');
     const equipped=new Set(),visible=new Set();
     let pairs=0;
     const legible=slot=>{
@@ -638,9 +639,9 @@ if(process.argv.includes('--options')||process.argv.includes('--demo')||process.
             loot.push(read('rapid')?'R':' MFSL'[read('weapon')]);
             console.log('pickup',loot.length,loot.at(-1),word('camera'));
         }
-        if(read('weapon')===1&&iconMatches(44,129))equipped.add('M');
-        if(read('weapon')===3&&iconMatches(44,124))equipped.add('S');
-        if(read('rapid')&&iconMatches(58,128))equipped.add('R');
+        if(read('weapon')===1&&(medals||iconMatches(44,129)))equipped.add('M');
+        if(read('weapon')===3&&(medals||iconMatches(44,124)))equipped.add('S');
+        if(read('rapid')&&(medals||iconMatches(58,128)))equipped.add('R');
         if(v('kills')!==previousKills){
             previousKills=v('kills');
             const kind=read('enemyKind');
@@ -679,7 +680,7 @@ if(process.argv.includes('--options')||process.argv.includes('--demo')||process.
     assert(moves>=179&&airMoves>=175&&largest<=4,'sparse badge motion');
     assert.equal(seen.size,8);
     assert.equal(v('lives'),3);
-    assert.equal(loot.join(''),'MRSSR');
+    assert.equal(loot.join(''),medals?'MRSFSR':'MRSSR');
     assert.equal(read('weapon'),3);
     assert.equal(read('rapid'),1);
     assert.equal(read('opened'),3);
@@ -688,7 +689,7 @@ if(process.argv.includes('--options')||process.argv.includes('--demo')||process.
     assert.equal(v('kills'),20);
     assert.equal(word('cannon'),0);
     assert.equal(read('gateHP'),0);
-    assert.equal(word('points'),950);
+    assert.equal(word('points'),medals?960:950);
     if(v('partner'))assert(v('mateShots')>0);
     scene(1);
     process.exit(0);
@@ -1337,7 +1338,7 @@ if(process.argv.includes('--reward')){
     scene(1);scene(3,16);tick(4);scene(4);
     const read=n=>r[ptr(n)],w=p=>r[p]+256*r[p+1];
     wait(()=>!read('inAir') && v('heroY')===56,260);tick(16);
-    const p=ptr('drop'),x=34,y=53;
+    const p=ptr('drop'),x=34,y=map.fragments.some(f=>f.name==='hudTiles')?52:53;
     r[addr.enemyHP]=0;
     r.set([0,2*(x-16),0,104,0,0,0,1,x,52,1,0,0,0,0],p);
     // The badge uses black outlines, two shades of red and a coral

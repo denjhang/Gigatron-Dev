@@ -1,5 +1,6 @@
 # Common RAM loader and page-ring renderer for Base 1 and Waterfall.
 def scope():
+    program_start=0x800+(sum(count for _,count in SEED_PAGES)*256 if EXTENDED else 0)
     def first():
         org(0x7e00);label('first_stage')
         # The two compressed streams start in different address windows.
@@ -31,8 +32,8 @@ def scope():
         if RECYCLE:
             MOVIW(0x8040,T3);MOVIW(0x7d00,T2);COPYN(128);COPYN(64)
         if EXTENDED:CALLI('seed')
-        MOVIW(0x8300,T3);MOVIW(0x1800 if EXTENDED else 0x800,T2);CALLI('unpack')
-        MOVIW(0x1800 if EXTENDED else 0x800,T3);MOVIW(0x200,T2);MOVQB(5,R12)
+        MOVIW(0x8300,T3);MOVIW(program_start,T2);CALLI('unpack')
+        MOVIW(program_start,T3);MOVIW(0x200,T2);MOVQB(5,R12)
         label('.low');COPYN(128);COPYN(128);DBNE(R12,'.low')
         LDWI(0x8006);PEEK();STW(R12)
         LDI(0);JEQ('install')
@@ -73,7 +74,7 @@ def scope():
     def install():
         nohop();label('install')
         switch(1)
-        MOVIW(0x1d00 if EXTENDED else 0xd00,T3);MOVIW(0x8000,T2)
+        MOVIW(program_start+0x500,T3);MOVIW(0x8000,T2)
         label('.program');COPYN(128);COPYN(128);DBNE(R12,'.program')
         LDI(0);JEQ(0x7d00 if RECYCLE else 0x200)
 

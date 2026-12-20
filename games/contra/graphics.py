@@ -97,8 +97,11 @@ def intro(parts,bank,campaign=False):
         pattern=pixels(ppu,code if code!=32 else 0,[0,1,1,1])
         c=chr(code)
         ys=[0,1 if c=='Y' else 2,4 if c in 'APY' else 3,4 if c in 'SR' else 5,6]
+        if c=='4':ys=[1,2,4,6,6]
         for x in (1,3,5):
             def phase(y):
+                # Preserve the open counter, crossbar and single stem.
+                if c=='4':return {1:0 if y==2 else 1,3:2,5:5}[x]
                 if x==1 and y in (2,5,6) and c=='A':return 0
                 if x==1 and y==2 and c=='2':return 0
                 if c=='Y' and x==1 and y in (0,6):return 0
@@ -180,6 +183,32 @@ def intro(parts,bank,campaign=False):
             x+=4
     # SYS_VDrawBits emits bit 7 first.
     return list(map(bytes,scaled)),[int(f'{b:08b}'[::-1],2) for b in font],ppu
+
+
+def hud_tiles(parts,bank):
+    """Bank 1 draw_hud_sprites uses the same bank 4 CHR in every stage."""
+    ppu=bytearray(0x2400)
+    for i in block(bank(7),'level_1_graphic_data')[:-1]:
+        decode(parts[f'graphic_data_{i:02x}'][2],ppu)
+    result=[]
+    for code in (2,4,6,8,10):
+        src=pixels(ppu,code,range(4),True)+pixels(ppu,code+1,range(4),True)
+        if code!=10:
+            # Sample the strokes rather than blending them into the
+            # black shadow. Row seven of each NES glyph is empty.
+            ys={2:(0,2,3,6,8,10,12,14),4:(0,2,4,6,8,10,12,14),
+                6:(0,2,4,6,8,11,12,14),8:(0,3,5,6,8,10,12,14)}[code]
+            for x in (1,2,4,6):
+                result.append(sum(128>>j for j,y in enumerate(ys) if src[8*y+x]==2))
+            continue
+        for x in range(0,8,2):
+            bits=0
+            for y in range(0,16,2):
+                cell=[src[8*(y+j)+x+k] for j in range(2) for k in range(2)]
+                if cell.count(2)>=2 or 1 in cell:
+                    bits|=128>>(y//2)
+            result.append(bits)
+    return result
 
 
 def jungle(parts,bank):

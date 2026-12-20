@@ -293,23 +293,7 @@ static const byte drops[]={128,129,126,124,125,127};
    non-scrolling HUD rows, outside the visible 160 columns. */
 const unsigned badgeAddr[]={0x08b8,0x08c4,0x08d0,0x08dc,0x08e8,0x08f4};
 #define BADGE(id) badgeAddr[(id)-124]
-static void weapon_hud(void)
-{
-    rect_fill(0x082c,0,0x081a);
-    if(weapon)vram_copy(0x082c,BADGE(drops[weapon]),0x080c);
-    if(rapid)vram_copy(0x083a,BADGE(128),0x080c);
-}
-
-static void hud(void)
-{
-    int i;
-    rect_fill(0x0800,0,0x08a0);
-    if(weapon||rapid)weapon_hud();
-    for(i=1;i<lives&&i<=3;i++){
-        paint(AT(18+i*6,0),pics[113]);
-        if(partner)paint(AT(82+i*6,0),pics[114]);
-    }
-}
+#include "hud.h"
 
 #define FLOOR_Y(col) ((col)==201 ? GATE_LEDGE : land[(col)>>1])
 static byte ground(int x)
@@ -319,7 +303,7 @@ static byte ground(int x)
     return FLOOR_Y(col);
 }
 
-static const unsigned floorBit[]={0,1,2,4,8,16,32,64,128,256,512,1024,2048,4096,8192};
+const unsigned floorBit[]={0,1,2,4,8,16,32,64,128,256,512,1024,2048,4096,8192};
 /* The last eight columns include individual fortress collision masks. */
 #define LAYERS(col) levels[(col)>=200?(col)-100:(col)>>1]
 static unsigned surfaces(byte col)
@@ -468,6 +452,9 @@ static void draw_item(struct Item *p,int slot,unsigned offset)
        the first playfield row without touching 8.8 motion or catches. */
     byte y=p->y;
     if(y<12&&!p->fly)y=12;
+    /* A box can launch just below a platform. Ease the last few rows
+       of the snap without delaying either the floor or pickup test. */
+    if(p->rest==1 && oldW[slot] && oldY[slot]+2>y)y=oldY[slot]+2;
     p->late=0;
     if(!p->x || y<12 || y>116){
         if(oldW[slot])clear_slot(slot);
@@ -481,7 +468,9 @@ static void draw_item(struct Item *p,int slot,unsigned offset)
            (byte)(oldY[slot]+7-oldY[5])<oldH[5]+7)dirtyActors=3;
     }else{
         byte id=p->fly?109:drops[p->type];
-        if(!scrolled && !dirtyActors && move_badge(slot,p->x,y,id))return;
+        /* Both footprints are in world space. For a released reward the
+           old rectangle is still valid when the camera moves. */
+        if(!dirtyActors && (!scrolled||!p->fly) && move_badge(slot,p->x,y,id))return;
         wideScratch=66;
         scratch+=offset;
         actor(id,p->x,y+4,slot);
@@ -489,6 +478,9 @@ static void draw_item(struct Item *p,int slot,unsigned offset)
     }
 }
 
+/* A badge far above or below P1 cannot touch his sliding underlay.
+   Include both poses and up to four rows of vertical travel. */
+#define CLEAR_RUNNER(p) (!(p).x || (byte)((p).x-61)>38 || (byte)(heroY+9-(p).y)>37)
 static void draw(void)
 {
     scratch=AT((byte)(camera+191)&224,8);
@@ -517,7 +509,9 @@ static void draw(void)
 #endif
     }else if(oldW[3])clear_slot(3);
     audio();
-    if(partner && (scrolled||dirtyActors||mateX!=63||!oldW[4]||oldPose[4]!=matePose||
+    if(partner&&mateX>=140){
+        if(oldW[4])clear_slot(4);
+    }else if(partner && (scrolled||dirtyActors||mateX!=63||!oldW[4]||oldPose[4]!=matePose||
        oldY[4]+oldH[4]!=mateY||oldX[4]+(oldW[4]>>1)!=camera+47)){
         if(scrolled)scratch+=0x2000;
         if(scrolled&&!dirtyActors&&mateX==63&&oldW[4]&&oldW[4]==widths[matePose]&&oldH[4]==heights[matePose]&&
@@ -526,13 +520,16 @@ static void draw(void)
            ((!enemyHP&&!flash)||enemyX>76||enemyX<40)){
             slide(AT((byte)(16+oldX[4]),oldY[4]),scratch,WH(oldW[4],oldH[4]),pics[matePose]);
             oldX[4]+=scrolled;oldPose[4]=matePose;
-        }else actor(matePose,mateX,mateY,4);
+        }else actor(matePose,mateX,mateY<25?25:mateY,4);
         if(scrolled)scratch-=0x2000;
     }
     /* Bit 0 also covers overlapping drops. Only bit 1 invalidates
        the runner: protect() sets it when his actual pixels overlap.
        A scrolling partner publishes later, so keep both bits there. */
-    if(!scrolled && !(dirtyActors&2) &&
+    /* Bank 3 make_off_screen_player_invisible_exit at NES X=$f8. */
+    if(heroX>=140){
+        if(oldW[5])clear_slot(5);
+    }else if(!scrolled && !(dirtyActors&2) &&
        oldW[5] && oldPose[5]==heroPose && oldY[5]+oldH[5]==heroY &&
        oldX[5]+(oldW[5]>>1)==camera+heroX-16){
         /* Same displayed pixel and pose. */
@@ -540,7 +537,7 @@ static void draw(void)
        camera. Slide only while P1 still occupies the scroll anchor. */
     }else if(scrolled && heroX==80 && !(dirtyActors&(partner?3:2)) && oldW[5] && oldW[5]==widths[heroPose] && oldH[5]==heights[heroPose] &&
        oldY[5]+oldH[5]==heroY && (!clouds || oldY[5]>=72 || heroY<=48 || oldX[5]>=oldX[2]+32) && !blast &&
-       (!drop[1].x||drop[1].x>99||drop[1].x<61)&&(!drop[0].x||drop[0].x>99||drop[0].x<61) && ((!enemyHP&&!flash)||enemyX>94||enemyX<56) &&
+       CLEAR_RUNNER(drop[1]) && CLEAR_RUNNER(drop[0]) && ((!enemyHP&&!flash)||enemyX>94||enemyX<56) &&
        (!partner||mateX<=63)){
         slide(AT((byte)(16+oldX[5]),oldY[5]),scratch,WH(oldW[5],oldH[5]),pics[heroPose]);
         oldX[5]+=scrolled;oldPose[5]=heroPose;
@@ -613,15 +610,20 @@ static void begin(void)
 static void result(byte won)
 {
     blank();
+#if CAMPAIGN
+    /* The continuation owns the next stage card. */
+    if(won){show(END);return;}
+    centre(32,RED,"GAME OVER");
+    centre(86,AQUA,"START  /  TITLE");
+    songReq=SONG_OVER;
+    show(OVER);
+#else
     centre(32,won?GOLD:RED,won?"STAGE 1 CLEAR":"GAME OVER");
     centre(50,WHITE,won?"JUNGLE":"TRY AGAIN");
-#if CAMPAIGN
-    if(won)centre(86,AQUA,"STAGE 2  BASE 1");
-    else
-#endif
     centre(86,AQUA,"START  /  TITLE");
     if(!won)songReq=SONG_OVER;
     show(won?END:OVER);
+#endif
 }
 
 /* Bank 7 $d97a/$d9cb/$d9ec. bodyY is the unscaled 8.8 sprite
@@ -920,7 +922,7 @@ static const byte routine[][2]={
     {28,193},{14,65},{15,69},
     {1,0},{22,197},{22,69},{1,128},{30,68},
     {1,128},{30,68},{38,65},
-    {1,197},{27,68},{1,132},{14,1},{34,64},
+    {1,197},{27,68},{1,132},{13,1},{35,64},
     /* Clear the ledge, strafe both wall cannons, then hold on the core. */
     {60,73},
     {32,2},{32,73},{26,2},{26,73},{26,2},{26,73},
@@ -1175,10 +1177,8 @@ int main(void)
 #if CAMPAIGN
         else if(state==END){
             extern void next_bank(unsigned,unsigned,unsigned,unsigned);
-            if(clock0>=120||(press&OK)){
-                next_bank(makew(partner,demo),makew(rapid,weapon),lives,points);
-                title(1);
-            }
+            next_bank(makew(partner,demo),makew(rapid,weapon),lives,points);
+            title(1);
         }
 #endif
         else if(demo){if(clock0>=180)title(1);}
