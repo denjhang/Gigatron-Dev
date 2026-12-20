@@ -607,10 +607,101 @@ for tile in (0xd0,0xd1):
                 for x in (6,4,2,0)) for y in range(0,10,2)]
     sparks.append([(256*j+m.start(),list(m.group())) for j,r in enumerate(rows)
                    for m in re.finditer(rb'[^\x00]+',r)])
+# $FD47 contains two hardware sprites per object. Decode colour, offset
+# and flip bits before reducing. The upper and lower fans share their art.
+if not opts.reference:
+    with zipfile.ZipFile(next((PROJECT/'games').glob('Yie*Japan*1.4*.zip'))) as z:
+        prg=z.read(z.namelist()[0])[16:16400]
+    with (OUT/'screens.h').open('a') as h:
+        encode(h,'throws',[prg[0x3d07:0x3d07+41]])
+        encode(h,'tempo',[prg[0x2892:0x28a6]])
+        # Keep the coverage of fine brickwork and highlights during the
+        # $F855 colour rotation. The roof and gong have separate palettes.
+        tints=[]
+        for dark,shade,solid,light,edge,shine in [
+                (20,40,60,41,61,62), (4,5,9,25,26,46), (21,21,42,42,42,63)]:
+            palette=bytearray(range(64))
+            for old,new in zip((1,2,3,22,23,43),(dark,shade,solid,light,edge,shine)):
+                palette[old]=new
+            tints.append(palette)
+        encode(h,'wallTints',tints)
+    for i in range(8):
+        y,t,a,_,dy,u,b,dx=prg[0x3d47+8*i:0x3d4f+8*i]
+        rows=[bytearray(12) for j in range(14)]
+        for tile,attr,left,top in [(t,a,0,y+1),(u,b,dx-256 if dx>=128 else dx,y+1+(dy-256 if dy>=128 else dy))]:
+            k=4096+16*tile
+            for j in range(8):
+                for col in range(8):
+                    v=k+(7-j if attr&128 else j)
+                    bit=col if attr&64 else 7-col
+                    ink=((chr_data[v]>>bit)&1)+2*((chr_data[v+8]>>bit)&1)
+                    if ink:
+                        rows[(top+j-(160 if i<4 else 176))//2][(left+col+8)//2 if i<4 else (left+col)//2]=(0,39,9,63)[ink]
+        sparks.append([(256*j+m.start(),list(m.group())) for j,r in enumerate(rows)
+                       for m in re.finditer(rb'[^\x00]+',r)])
+    digits=[a+b+b for a,b in zip(sample.popups[2],sample.popups[3])]
+    sparks.append([(256*j+m.start(),list(m.group())) for j,r in enumerate(digits)
+                   for m in re.finditer(rb'[^\x00]+',r)])
+
+# Pack the literal span streams into bank 3 around the expanded fighters
+# ($8000..$bbff) and the IRQ mirror ($c800..$dfff). The loader only
+# writes normal RAM. Transpose 32-byte strips into the 96 hidden columns
+# and unpack the hot walking cells there once the bank is populated.
+def stage_masks():
+    inline={0,1,8,9,14,16,18,20,56,58,59,60,71,72}
+    streams=masks+mirrors+sparks
+    for i in (14,15,16):
+        streams.append([(d//256*256+30-d%256-len(r),r[::-1]) for d,r in mirrors[i]])
+    streams.append([(j*256,list(r[90:94])) for j,r in enumerate(atlas[:70])])
+    streams.append([(j*256,list(r[24:64])) for j,r in enumerate(atlas[110:114])])
+    data=bytearray(44*256)
+    head=len(streams)*2
+    for i,spans in enumerate(streams):
+        if i in inline:continue
+        packed=bytes(v for d,row in spans for v in [d&255,d>>8,len(row),*row])+b'\xff'
+        if head<3072<head+len(packed):head=3072
+        assert head+len(packed)<=len(data),(i,head,len(packed))
+        addr=head+(0xbc00 if head<3072 else 0xd400)
+        data[2*i:2*i+2]=addr.to_bytes(2,'little')
+        data[head:head+len(packed)]=packed
+        head+=len(packed)
+    print('Bank 3 mask bytes',head)
+    strips=[bytearray(96) for _ in range(120)]
+    copies=[]
+    first=last=0
+    for col,n in enumerate((3,3,2)):
+        top=0
+        for height in [32]*n+[12]*((120-32*n)//12):
+            base=12 if height==32 else 0
+            x=32*(last if base else first)
+            if base:last+=1
+            else:first+=1
+            for j in range(height):
+                offset=(base+j)*256+x
+                strips[top+j][32*col:32*col+32]=data[offset:offset+32]
+            copies.append(((0xe000 if base else 0xbc00)+x,0x08a0+256*top+32*col,256*height+32))
+            top+=height
+    assert first==last==8
+    return strips,copies,sorted(inline)
+if opts.reference:
+    packed_atlas=atlas
+    copies=inline=[]
+else:
+    packed_atlas,copies,inline=stage_masks()
+    with (OUT/'screens.h').open('a') as h:
+        print('#define AUX_MASK',len(masks)+len(mirrors)+len(sparks),file=h)
+        print('static const unsigned uploads[][3]={'+','.join('{%d,%d,%d}'%s for s in copies)+'};',file=h)
 (OUT/'game.c').write_text(f'#define VIDEO_MODE {mode}\n#define REFERENCE {int(opts.reference)}\n'+(HERE/'game.c').read_text())
 (OUT/'audio.s').write_text(f'REFERENCE={opts.reference}\n'+(HERE/'audio.s').read_text())
-(OUT/'draw.s').write_text(f'REFERENCE={opts.reference};VIDEO_MODE={mode}\nORIGINS={origins!r}\nMASKS={masks!r}\nMIRRORS={mirrors!r}\nSPARKS={sparks!r}\n'+(HERE/'draw.s').read_text())
+(OUT/'draw.s').write_text(f'REFERENCE={opts.reference};VIDEO_MODE={mode}\nORIGINS={origins!r}\nMASKS={masks!r}\nMIRRORS={mirrors!r}\nSPARKS={sparks!r}\nINLINE={inline!r}\n'+(HERE/'draw.s').read_text())
 shutil.copy(ROOT/'games/block-shooter/game.ovl',OUT)
+if not opts.reference:
+    with (OUT/'game.ovl').open('a') as ovl:
+        print("""
+def map_place(module,names):
+    return [('PLACE',name,0xc800,0xdfff) for name in names
+            if name in ('pulse0','pulse1','pulseGain','song13','song14','song15','song16')]
+""",file=ovl)
 compile_gt1 = runpy.run_path(str(ROOT/'scripts/build.py'))['compile_gt1']
 staging=OUT/'assembled'
 staging.mkdir(exist_ok=True)
@@ -620,7 +711,7 @@ compile_gt1(cc,OUT,'kungfu','game.ovl',['game.c','draw.s','audio.s'])
 
 target=staging/'kungfu.gt1'
 gt=target.read_bytes()
-payload=b''.join(bytes([8+y,160,len(row)])+row for y,row in enumerate(atlas))
+payload=b''.join(bytes([8+y,160,len(row)])+row for y,row in enumerate(packed_atlas))
 assert len(unique)<120
 # The loader copies the 160 visible bytes on each page into expansion RAM.
 # Keep the last row blank while the GT1 is streaming over the loader.
@@ -640,7 +731,7 @@ print('With atlas:',target.stat().st_size)
 sidecar=target.with_suffix('.gt1.map.json')
 layout=json.loads(sidecar.read_text())
 if not opts.reference:
-    # set_actor shadows the IRQ's banked code and data in bank 3.
+    # init_masks shadows the IRQ's banked code and data in bank 3.
     by_name={v['name']:v for v in layout['fragments']}
     for key in ('pulse0','pulse1','pulseGain','song13','song14','song15','song16'):
         v=by_name[key]

@@ -46,7 +46,8 @@ const frames=Number(process.argv[2]??600);
 // Stage-select captures are for art extraction and isolated stage tests.
 // Normal input-only recordings never enter this branch.
 const stage=Number(process.argv.find(a=>a.startsWith('--stage='))?.slice(8)||1);
-if(!Number.isInteger(stage)||stage<1||stage>5)throw Error('stage 1..5');
+if(!Number.isInteger(stage)||stage<1||stage>100)throw Error('stage 1..100');
+const bonus=process.argv.includes('--bonus');
 const spar=process.argv[3]==='spar'||process.argv[3]==='spar2';
 const opponents=process.argv[3]==='spar2'?2:1;
 const inputs=spar?[]:process.argv[3]==='wang'?Array.from({length:frames},(_,f)=>f>=30&&f<34?8:f>=285?128:0):process.argv[3]?JSON.parse(fs.readFileSync(process.argv[3],'utf8')):[];
@@ -66,10 +67,13 @@ for(let f=0;f<frames;f++){
  board.renderBuffer.clearBuffer();
  priority.fill(0);
  events.length=0;
- if(f===113&&stage>1){
+ if(f===113&&(stage>1||bonus)){
   const ram=board.memory.ramPage;
-  ram[0x61]=stage;
-  ram[0x63]=ram[0x68]=stage-1;
+  ram[0x61]=((Math.floor(stage/10)%10)<<4)|(stage%10);
+  ram[0x63]=stage-1;
+  ram[0x68]=bonus?0:(stage-1)%5;
+  ram[0xf8]=Math.floor((stage-1)/5);
+  ram[0x64]=Number(bonus);
  }
  // Isolated graphics extraction only. Never use this mode for input comparisons.
  const atlasStart=process.argv.includes('--chen-atlas')?3736:process.argv.includes('--tao-atlas')?1960:238;

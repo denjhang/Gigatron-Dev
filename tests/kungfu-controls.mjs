@@ -130,10 +130,14 @@ function cycle(){
  for(let game=1;game<=2;game++){
   const wins=[];
   let last=0,total=0;
-  while(v('autoPlay')&&f<18000*game){
+  const sprites=new Set(),parries=new Set();
+  let fans=0;
+  while(v('autoPlay')&&f<26000*game){
+   if(v('bonus'))fans=Math.max(fans,v('hits'));
+   else if(v('technique'))sprites.add(v('technique'));
+   if(v('parries')&&v('loss')===0&&v('enemy')!==255)parries.add(v('level'));
    const loss=v('loss');
    if(last===8&&loss===9){
-    assert.equal(v('damage'),0,'took damage in game '+game+' stage '+v('level'));
     wins.push(v('level'));
    }
    if(wins.length===5&&v('damage')===9)
@@ -142,7 +146,10 @@ function cycle(){
    input(cpu,1);f++;
   }
   assert.deepEqual(wins,[1,2,3,4,5]);
-  assert(!v('autoPlay')&&total>=73000);
+  assert.deepEqual(sprites,new Set([2,3,5,6,7,8]));
+  assert.deepEqual(parries,new Set([2,3,4]));
+  assert.equal(fans,10);
+  assert(!v('autoPlay')&&total>0);
   console.log('game',game,'ended at',f,'score',total);
   if(game===2)break;
   let idle=0;

@@ -84,7 +84,7 @@ function play(seed){
   }
   if(residue&&(!ko||falling)){stale++;issue('popup');}
  }
- for(;f<(auto?18000:4400);f++){
+ for(;f<(auto?26000:4400);f++){
   cpu.inReg=input();inputs.push(255^cpu.inReg);
   for(let i=0;i<104200;i++){
    cpu.tick();

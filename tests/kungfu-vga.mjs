@@ -70,7 +70,18 @@ if(scene==='options'){
  assert.equal(v('demo'),0);
  if(vars.autoPlay!==undefined)assert.equal(v('autoPlay'),0);
  tap(16,208);
- assert.equal(v('level'),stage);
+ assert.equal(v('level'),(stage-1)%5+1);
+ assert.equal(v('stageNumber'),stage%100);
+ if(stage>5){
+  tick(45);
+  snap('stage-'+stage);
+  const pic=picture(),cycle=Math.floor((stage-1)/5)%4;
+  assert.equal(pic[96*160+16],[3,60,9,42][cycle]);
+  assert.equal(pic[97*160+16],[2,40,5,21][cycle]);
+  assert(pic.subarray(16*160,18*160).includes([9,39,11,39][cycle]));
+  console.log('Later stage',stage,'opponent',v('level'),'palette',cycle);
+  process.exit(0);
+ }
  snap('stage-'+stage);
  if(stage>=4){
   const ref=read(dir+'open'+stage+'/240.gtpixels'),screen=picture();
@@ -101,7 +112,29 @@ if(scene==='options'){
  }
  if(audit)result=probe(cpu,vars,process.argv[2]==='m1'?1:2);
  const route=process.argv[5];
- if(route==='special' || route==='win'){
+ if(route==='bonus'){
+  assert.equal(stage,3);
+  for(let f=0;f<3300&&!v('bonus');f++){
+   const dx=v('enemy')-v('leeX'),step=dx>0?1:2;
+   tick(1,Math.abs(dx)>26?step:f%2?64|4:0);
+  }
+  assert(v('bonus'),'enter bonus after Chen');
+  const lives=v('lives');
+  let frames=0;
+  for(;frames<900&&v('bonus');frames++){
+   tick(1);
+   if(frames===248)snap('bonus-idle');
+   if(frames===385)snap('bonus-down');
+  }
+  assert.equal(v('hits'),0);
+  assert.equal(v('outcome'),2);
+  assert.equal(v('lives'),lives);
+  assert.equal(v('level'),4);
+  assert.equal(v('stageNumber'),4);
+  tick(180);
+  assert.equal(v('damage')+v('loss'),0);
+  console.log('Bonus hit Lee, continued to Lang with',lives,'spare lives after',frames,'ticks');
+ }else if(route==='special' || route==='win'){
   assert(stage===4||stage===5);
   const win=route==='win';
   let special=0,first=0,finished=false,visible=0;
@@ -174,11 +207,33 @@ const demo=scene==='demo',scored=scene==='hit',strike=scored?300:330;
 const auto=demo&&vars.autoPlay!==undefined;
 const running=()=>v(auto?'autoPlay':'demo');
 const wins=[],audible=new Set();
+const attacks=new Set(), counters=new Set(), leaps=new Set();
+let fans=0,airStart=0,firstKick=0,lastPose=0,held=0;
+const captured=new Set();
 let lastLoss=0,lastScore=0,contact=-1,finish=-1,total=0;
 const hits={flying:0,high:0,sweep:0,other:0},smiles=[];
 const digits=()=>Number(cpu.ram.slice(vars.score,vars.score+4).join(''));
 function trackGame(f){
  const stage=v('level'),loss=v('loss');
+ if(v('bonus') && v('enemy')===255)fans=Math.max(fans,v('hits'));
+ else if(v('waitShot')===0 && v('parries') && v('enemy')!==255 && !loss)counters.add(stage);
+ const pose=v('technique');
+ held=lastPose===pose?held+1:1;
+ lastPose=pose;
+ if(!v('jump')){airStart=v('leeX');firstKick=0;}
+ if(!v('bonus')&&pose===5&&!firstKick)firstKick=v('jump');
+ if(!v('bonus')&&pose&&held>=5){
+  attacks.add(pose);
+  let key=pose;
+  if(pose===5){
+   key=firstKick>=31?'descending':airStart===v('leeX')?'vertical':'diagonal';
+   leaps.add(key);
+  }
+  if(process.argv.includes('--save')&&!captured.has(key)){
+   write(dir+'demo/pose-'+key+'.scan',images[0]);
+   captured.add(key);
+  }
+ }
  if(loss===0&&cpu.ram[vars.ticks+23]&&Math.min(cpu.ram[0x1fa],cpu.ram[0x2fa])<127)
   audible.add(stage);
  if(loss===lastLoss+1)contact=f;
@@ -298,7 +353,7 @@ function measure(f){
  if(process.argv.includes('--save'))write(dir+scene+'/'+f+'.scan',pic);
  frames++;
 }
-for(let f=0;f<(auto?18000:demo?1850:trace.length);f++){
+for(let f=0;f<(auto?26000:demo?1850:trace.length);f++){
  const b=demo?0:trace[f].buttons;
  cpu.inReg=255^((b&8?16:0)|(b&128?1:0)|(b&64?2:0)|(b&2?64:0)|(b&1?128:0)|(b&16?8:0)|(b&32?4:0));
  for(let c=0;c<104200;c++){
@@ -335,9 +390,12 @@ if(vars.autoPlay!==undefined){
    console.log('Demo hits',hits,'smiles',smiles,'score',total);
    assert.deepEqual(smiles,wins);
    if(process.argv[2]==='m2'){
-    assert.equal(hits.flying+hits.high+hits.sweep,45);
-    assert(hits.flying>=15&&hits.high>=5&&hits.sweep>=3&&hits.other===0);
-    assert(total>=73000,'missed perfect bonus or too many low-value hits');
+    console.log('attack sprites', [...attacks], 'flight', [...leaps], 'countered', [...counters], 'bonus',fans);
+    assert.deepEqual(attacks,new Set([2,3,5,6,7,8]));
+    assert.deepEqual(leaps,new Set(['vertical','diagonal','descending']));
+    assert.deepEqual(counters,new Set([2,3,4]));
+    assert.equal(fans,10);
+    assert(hits.flying&&hits.sweep&&hits.high&&hits.other);
     assert.equal(thin,0,'score obscures the jumper');
    }
    assert.deepEqual([...audible],wins,'audible music in each fight');

@@ -91,6 +91,15 @@ def chain_copy():
     label('.links');LD('videoY');SUBW(R11);ANDI(255);SUBI(26);BLT('.links')
     LDW(R10);BLIT();RET()
 
+def tint():
+    nohop();label('tint')
+    LD(R10);BNE('.tint')
+    label('.walls');PEEKV(R8);ADDW(R9);PEEK();POKE(R8)
+    INC(R8);DBNE(R11,'.walls');RET()
+    label('.tint');PEEKV(R8);XORI(9);BNE('.skip')
+    LD(R10);POKE(R8)
+    label('.skip');INC(R8);DBNE(R11,'.tint');RET()
+
 def present():
     # v7 BLIT visits the bottom row first. Allow for the full transfer,
     # not just the first row, before the beam reaches the destination.
@@ -117,6 +126,22 @@ def clear():
     MOVW(R8,T2);MOVIW(0,T3);LDWI(0x100e);FILL();RET()
 
 def dispatch(name, masks, base):
+    if not REFERENCE:
+        nohop();label(name)
+        if name=='spark':
+            # Direct hits and popups can coincide with the scan of Lee's
+            # head. Scratch surfaces sit below $5100 and need no wait.
+            LD(R8+1);SUBI(81);BLT('.ready')
+            label('.avoid');LD('videoY');SUBI(122);BLT('.ready')
+            SUBI(72);BLT('.avoid')
+            label('.ready')
+        LD(R9)
+        for i in INLINE:
+            if base<=i<base+len(masks):
+                XORI(i-base);JEQ('pose_mask%d'%i);LD(R9)
+        if base:ADDI(base)
+        ST(R9);LDI(0);JEQ('bank_mask')
+        return
     # A linker-generated page hop overwrites vLR. Keep the tail dispatch
     # entirely in one page so the mask's RET goes back to the C caller.
     nohop();label(name);LD(R9)
@@ -141,17 +166,24 @@ def mirror():
 def spark():
     dispatch('spark', SPARKS, len(MASKS)+len(MIRRORS))
 
+def bank_mask():
+    nohop();label('bank_mask');enter(192)
+    LD(R9);LSLW();ADDWI(0xbc00);DEEK();STW(T3)
+    unpack()
+
 def unpack():
     # Literal spans for less frequent poses share one copy loop. Read the
     # offset one byte at a time because DEEK wraps at the page boundary.
-    nohop();label('unpack')
+    if REFERENCE:nohop();label('unpack')
     label('.span');PEEKV(T3);XORI(255);BEQ('.end')
     XORI(255);ST(R10);INCV(T3)
     PEEKV(T3);ST(R10+1);INCV(T3)
     LDW(R10);ADDW(R8);STW(T2)
     PEEKV(T3);INCV(T3)
     label('.copy');COPY();BNE('.copy');BRA('.span')
-    label('.end');RET()
+    label('.end')
+    if REFERENCE:RET()
+    else:leave()
 
 def atlas_spans():
     # The active atlas is already resident. Reuse its pixels rather than
@@ -233,9 +265,10 @@ def generate(i, runs):
     return [('CODE',name,code),('DATA',data,literal,len(pixels),1)]
 
 items=[('EXPORT','erase'),('CODE','erase',clear),('EXPORT','blit'),('CODE','blit',draw),('EXPORT','paint'),('CODE','paint',paint)]
-items.append(('CODE','unpack',unpack))
+if REFERENCE:items.append(('CODE','unpack',unpack))
+else:items.extend([('EXPORT','bank_mask'),('CODE','bank_mask',bank_mask),('PLACE','bank_mask',0x200,0x6ff)])
 if not REFERENCE:
-    for name,fn in [('chain_copy',chain_copy),('walk_copy',walk_copy),('present',present)]:
+    for name,fn in [('chain_copy',chain_copy),('walk_copy',walk_copy),('present',present),('tint',tint)]:
         items.extend([('EXPORT',name),('CODE',name,fn)])
 items.append(('CODE','atlas_spans',atlas_spans))
 items.append(('CODE','reversed_spans',reversed_spans))
@@ -244,5 +277,5 @@ for name,fn in [('load_rows',load_rows),('fetch_row',fetch_row),('bank_copy',ban
     if name in ('load_rows','fetch_row','bank_copy','actor_copy','expand_actor'): items.append(('PLACE',name,0x200,0x6ff))
 items.extend([('EXPORT','spark'),('CODE','spark',spark)])
 for i,runs in enumerate(MASKS+MIRRORS+SPARKS):
-    items+=generate(i,runs)
+    if REFERENCE or i in INLINE:items+=generate(i,runs)
 module(name='draw.s',code=items)

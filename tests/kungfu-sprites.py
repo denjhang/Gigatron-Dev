@@ -83,3 +83,23 @@ for stage in range(1,6):
     draw.text((152*stage+6,2),f'GT {stage}')
     strip.paste(enlarge(frame.crop((x-10,76,x+14,96)),6),(152*stage+4,20))
 strip.save(win/'victories.png')
+
+# These are VGA frames, including opponents, contact and scoring. Keep
+# vertical and diagonal launches separate even though both use $05.
+moves=[(7,'High kick'),('diagonal','Rising kick'),(2,'Punch'),(3,'Middle kick'),
+       (8,'Low punch'),(6,'Sweep'),('vertical','Vertical jump'),('descending','Late kick')]
+if (root/'demo/pose-7.scan').exists():
+    sheet=Image.new('RGB',(4*238,2*190),(30,32,36))
+    draw=ImageDraw.Draw(sheet)
+    bg=(root/'arena.gtpixels').read_bytes()
+    for i,(key,title) in enumerate(moves):
+        data=(root/f'demo/pose-{key}.scan').read_bytes()
+        xs=[k%160 for k in range(60*160,96*160)
+            if data[k] in (19,39) and (k>=76*160 or data[k]!=bg[k])]
+        assert xs, title
+        x=max(16,min(98,(min(xs)+max(xs))//2-23))
+        dest=(i%4*238+4,i//4*190)
+        draw.text((dest[0],dest[1]+2),title)
+        frame=pixels(data,160,120).crop((x,63,x+46,96))
+        sheet.paste(enlarge(frame,5),(dest[0],dest[1]+20))
+    sheet.save(root/'demo/attacks.png')
