@@ -132,7 +132,9 @@ def load_sources(match,chr_data):
         offset=4096+16*tile
         bits=chr_data[offset:offset+8]
         xs={0xd2:(5,6,7),0xd5:(0,1,2)}.get(tile,(4,5,6))
-        ys=(0,2,4,5,6) if tile==0xd3 else (0,2,3,5,6)
+        # $D3's upper left stroke occurs only on row 1. Row 2
+        # contains just the right edge and leaves the 2 disconnected.
+        ys=(0,1,4,5,6) if tile==0xd3 else (0,2,3,5,6)
         if tile==0xd5:assert all((v>>4)==(v&15) for v in bits)
         popups.append([bytes([*(47 if bits[y]&(128>>x) else 0 for x in xs),0]) for y in ys])
     backdrop=match[240]
@@ -175,7 +177,9 @@ def sample_cell(bits):
         if c=='M' and y==1:xs=(1,2,5)
         if c=='W' and y==5:xs=(1,4,5)
         if c=='K' and y in (1,5):xs=(0,2,5)
-        if c=='R' and y==5:xs=(1,2,5)
+        # Follow the bowl to its right edge, then the diagonal leg.
+        if c=='R' and y==4:xs=(1,3,4)
+        if c=='R' and y==5:xs=(1,3,6)
         rows.append(bytes(63 if bits[y]&(128>>x) else 0 for x in xs)+bytes(1))
     return rows
 

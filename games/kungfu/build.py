@@ -295,6 +295,17 @@ with zipfile.ZipFile(next((PROJECT/'games').glob('Yie*Japan*1.4*.zip'))) as z:
     sample.load_sources({f:Image.frombytes('RGBA',(256,240),(MATCH/f'{f}.rgba').read_bytes())
                          for f in (25,240)},z.read(z.namelist()[0])[16400:])
 
+# Use the same NES strokes for stage selection, credits and the results
+# panel as for the HUD. SYS_VDrawBits reads three columns, MSB first.
+columns=bytearray(menu.font)
+for bits,c in sample.names.items():
+    if c in '0123456789R':
+        rows=sample.sample_cell(bits)
+        offset=3*(ord(c)-32)
+        for x in range(3):
+            columns[offset+x]=sum(128>>y for y,row in enumerate(rows) if row[x])
+menu.font=bytes(columns)
+
 def screen(frame, source=MATCH, shift=0):
     image = Image.frombytes('RGBA', (256,240), (source/f'{frame}.rgba').read_bytes())
     if shift:
@@ -655,12 +666,21 @@ def stage_masks():
     inline={0,1,9,14,16,18,20,56,58,59,60,71,72}
     if mode==1:
         inline.update((80,81))  # Lang's rotating shuriken
+        # Keep a whole page for the stack. Store occasional hit sparks
+        # in the bank space freed by the four superseded popup digits.
+        inline.difference_update((56,58,59))
     inline.add(len(masks)+len(mirrors)+34)  # monochrome 300 popup
     streams=masks+mirrors+sparks
     for i in (14,15,16):
         streams.append([(d//256*256+30-d%256-len(r),r[::-1]) for d,r in mirrors[i]])
-    streams.append([(j*256,list(r[90:94])) for j,r in enumerate(atlas[:70])])
+    digit_rows=50 if mode==1 else 70
+    streams.append([(j*256,list(r[90:94])) for j,r in enumerate(atlas[:digit_rows])])
     streams.append([(j*256,list(r[24:64])) for j,r in enumerate(atlas[110:114])])
+    if mode==1:
+        # One contiguous cell per score. Only the flight score needs a
+        # transparent mask. Pack the three 12x5 cells side by side.
+        streams.append([(y*256,list(b''.join(sample.popups[n][y]+sample.popups[3][y]*2
+                                               for n in range(3)))) for y in range(5)])
     data=bytearray(44*256)
     head=len(streams)*2
     # Keep both walking poses inline. Fit a reflected jump before the
@@ -773,6 +793,10 @@ print('With atlas:',target.stat().st_size)
 
 sidecar=target.with_suffix('.gt1.map.json')
 layout=json.loads(sidecar.read_text())
+if mode==1:
+    # The compiler shares upper RAM with the downward-growing stack.
+    # Crossing $ff00 can corrupt stage selection on a deep call.
+    assert max(f['end'] for f in layout['fragments'])<=0xff00,'Mode 1 stack reserve'
 if not opts.reference:
     # init_masks shadows the IRQ's banked code and data in bank 3.
     by_name={v['name']:v for v in layout['fragments']}

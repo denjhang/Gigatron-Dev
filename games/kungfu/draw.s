@@ -136,8 +136,14 @@ def present():
     # Mode 1. Move it into the post-arena window with the wider copies.
     wide=55 if VIDEO_MODE==1 else 61
     LD(R10);SUBI(wide);BLT('.small')
-    label('.widewait');LD('videoY');ANDI(1);BNE('.widewait')
-    LD('videoY');SUBI(192);BLT('.widewait');SUBI(26);BGE('.widewait')
+    if VIDEO_MODE==1:
+        # Test parity and range on the SAME scan sample. Reading twice
+        # can pass the even check just before vblank, then accept 195.
+        label('.widewait');LD('videoY');SUBI(192);BLT('.widewait')
+        SUBI(26);BGE('.widewait');ANDI(1);BNE('.widewait')
+    else:
+        label('.widewait');LD('videoY');ANDI(1);BNE('.widewait')
+        LD('videoY');SUBI(192);BLT('.widewait');SUBI(26);BGE('.widewait')
     BRA('.publish')
     label('.small');ADDI(wide-40);BLT('.narrow')
     ADDI(13)

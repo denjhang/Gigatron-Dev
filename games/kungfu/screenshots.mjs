@@ -24,6 +24,8 @@ const dir='games/kungfu/screenshots/';
 const frames=new Map([
  [120,'title'],
  [640,'wang'],
+ [842,'score-200'],
+ [1066,'score-300'],
  [1935,'tao'],
  [3420,'chen'],
  [5150,'bonus'],

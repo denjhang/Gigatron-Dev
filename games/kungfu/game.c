@@ -209,9 +209,13 @@ static void floating(void) {
 #if !REFERENCE
     if (airPopup && popup==3) { spark(0x50ff+marker,34);return; }
 #endif
+#if VIDEO_MODE==1 && !REFERENCE
+    chain_copy(0x50ff+marker,(const byte*)(0x71b6+12*(popup-1)),0x050c);
+#else
     glyph(0x50ff+marker,9+popup);
     glyph(0x5103+marker,13);
     glyph(0x5107+marker,13);
+#endif
 }
 
 static void add_score(byte carry) {
@@ -574,6 +578,12 @@ static void compose(byte pose,byte x,byte wx,byte prior) {
     if (shake==1) blit(FLASH_BACK,(const byte*)(base+flash-0x5400),FLASH_AREA);
     if (shake) spark(base+flash-0x5400,flashId);
 publish:
+#if VIDEO_MODE==1
+    /* The last two score rows overlap the top of the floor strip.
+       Include them in the same transfer as the moving opponent. */
+    if (life && !jump && !shake)
+        blit(base+marker-1,(const byte*)(0x74b6+12*(popup-1)),0x020c);
+#endif
     present(0x5400+l,(const byte*)(base+l),size);
 }
 #endif
@@ -738,6 +748,11 @@ static void init_masks(void) {
     bank_mask((unsigned)guard,AUX_MASK+2);
     bank_mask(0x08fa,AUX_MASK+3);
     bank_mask(0x76b8,AUX_MASK+4);
+#if VIDEO_MODE==1
+    /* $71b6..$75d9 fits between UNDER and the staff clear at $60da.
+       The chain begins immediately below the score cells. */
+    bank_mask(0x71b6,AUX_MASK+5);
+#endif
     /* Masks are live even in the first fight, so the IRQ must run
        in both mappings before the first button press. */
     do {
@@ -1367,8 +1382,14 @@ static void fight(void) {
 #else
                 spark(flash,flashId);
 #endif
-            } else if (!REFERENCE && !points && freeze>=23 && (freeze&1)) {
-                /* Hold each recoil pose for two refreshes. */
+            } else if (!REFERENCE && !points && freeze>=23 && ((freeze&1)
+#if VIDEO_MODE==1
+                /* Retain both initial recoil poses. If behind, wait six
+                   ticks between later shifts while still polling input. */
+                || (freeze<42 && (byte)(ticks-t)>=6 && freeze!=36 && freeze!=30 && freeze!=24)
+#endif
+                )) {
+                /* Hold each recoil pose for at least two ticks. */
                 continue;
             } else if (!points && jump && freeze>=23) {
                 if (REFERENCE && saved) blit(saved,(const byte*)UNDER,0x0f16);
@@ -1818,12 +1839,21 @@ step:
         }
         /* Consume every pad sample. Under load combine consecutive
            in-flight transfers, leaving the hit and takeoff untouched. */
-        if (!freeze && (byte)(ticks-t)>=2 && (level>=2 || !dirty) &&
-            (!underBall || drawBall) && (!turn || turn==1) && enemy==prior &&
+        /* On later rounds a walking opponent can advance every two
+           ticks. When facing left the compositor redraws both bodies.
+           Merge at most one moving step into the next pair of poses. */
+        if (!freeze && (byte)(ticks-t)>=2 &&
+            (((level>=2 || !dirty) && enemy==prior) ||
+             (facing && (level==1 || level==5) && state<2 && !turn &&
+              (byte)(ticks-t)>=5 && (jump ? (jump&3)!=1 : (t&3)))) &&
+            (!underBall || drawBall) && (!turn || turn==1) &&
             !(links && (age==8 || age==9)) &&
             ((pose>=7 && oldpose>=7 &&
               (!(jump&1) || (jump<49 && pose==oldpose &&
-                ((jump&2) || (jump>=9 && jump<=41 && (jump&4) && (byte)(ticks-t)>=3))))) ||
+                /* Four jump steps fit the 20-row patch only near
+                   the apex. The old 9..41 window wrote row 21 to
+                   $3800, visible four times at the left of the arena. */
+                ((jump&2) || (jump>=21 && jump<=33 && (jump&4) && (byte)(ticks-t)>=3))))) ||
              (!jump && oldpose<7 && (pose==oldpose || (pose<2 && oldpose<2)) &&
                 ((t&3) || ((t&4) && (byte)(ticks-t)>=4))))) {
             drawBall=0;
@@ -1882,6 +1912,15 @@ restore_chain:
             if (dirty) present(0x5804+(enemy>>1),staff+1024,0x101d);
             goto foreground;
         }
+#if VIDEO_MODE==1
+        /* Mu advances four NES pixels per tick. Combine intermediate
+           positions before the near-jump path can publish two full
+           composites. Always show contact, takeoff and landing. */
+        if (level==5 && state==8 && !freeze && ticks!=t &&
+            (!jump ? ((t&1) || ((t&2) && (byte)(ticks-t)>=6)) :
+             (saved && jump<49 && (!(jump&1) || ((jump&2) && (byte)(ticks-t)>=6)))))
+            goto rendered;
+#endif
         if (pose>=7 && (oldpose<7 || (dirty && airY>=152 && abs((int)enemy-x)<60))) {
             mixed=1;
             compose(pose,next,enemy,prior);
@@ -1889,12 +1928,6 @@ restore_chain:
             if (life) floating();
             goto rendered;
         }
-#if VIDEO_MODE==1
-        /* Mu moves every tick during the dive. His old and new anchors
-           both fit the composite rectangle on the second tick. */
-        if (level==5 && state==8 && !freeze && !jump && (t&1) && ticks!=t)
-            goto rendered;
-#endif
         if ((saved && !jump) || (level==5 && state==8 && dirty && !jump)) {
             saved=0;
             compose(pose,next,enemy,prior);
@@ -2243,16 +2276,26 @@ title_loop:
     played=1;enabled=1;
     audio_start();
     while (!ticks) {}
+#if !REFERENCE
+    /* Cache the selected 28x5 label below the last row of the chain
+       atlas and to the right of its saved background. Fetching five rows
+       from the expansion bank crossed the scan halfway through LEVEL. */
+    blit(0x7ae0,(const byte*)(hard?0x5a48:0x5048),0x051c);
+#endif
     while (ticks<81) {
         audio();
         if (cancelled) goto title_loop;
         if ((played&7)==3 && played<=75) {
             t=played;
             if (!(t&8)) black(hard?0x5a48:0x5048,0x051c);
+#if REFERENCE
             else {
                 byte row;
                 for (row=hard?82:72;row<(hard?87:77);row++) fetch_row((8+row)<<8,(136+title[row])<<8);
             }
+#else
+            else present(hard?0x5a48:0x5048,(const byte*)0x7ae0,0x051c);
+#endif
             while (ticks==t) {}
         }
     }

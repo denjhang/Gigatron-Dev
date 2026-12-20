@@ -13,7 +13,8 @@ const tag=mode===1?'m1-':'';
 const game=read(file),map=JSON.parse(read(file+'.map.json'));
 assert.equal(createHash('sha256').update(game).digest('hex'),map.sha256);
 const vars=Object.fromEntries(map.fragments.map(f=>[f.name,f.start]));
-const demo=process.argv.includes('--demo');
+const soak=process.argv.includes('--soak');
+const demo=soak||process.argv.includes('--demo');
 // Move away from the opening position for 26 ticks, then hold still.
 // This exercises the idle fighter path while the weapon keeps moving.
 const shotStage=process.argv.includes('--tao')?2:process.argv.includes('--lang')?4:0;
@@ -120,7 +121,47 @@ function inspectThrows(pic){
 const flyingScore=['##...#...#.','..#.#.#.#.#','##..#.#.#.#','..#.#.#.#.#','##...#...#.']
  .flatMap((row,y)=>[...row].flatMap((c,x)=>c==='#'?[(73+y)*160+x]:[]));
 let completeScores=0,checkedScore=false;
-const groups={},faults=[],previous=Buffer.alloc(19200),route=shotStage===2?'tao':shotStage===4?'lang':fixed?'chen':demo?'demo':bonusOnly?'bonus':'pad';
+const groups={},faults=[],previous=Buffer.alloc(19200);
+const route=shotStage===2?'tao':shotStage===4?'lang':fixed?'chen':soak?'soak':demo?'demo':bonusOnly?'bonus':'pad';
+// All bright passes can agree while the top and bottom of LEVEL arrive
+// on different refreshes. Compare the whole 28x5 rectangle at VGA OUT.
+const title=read(dir+'title.gtpixels');
+const labelAt=(pic,y)=>Buffer.concat(Array.from({length:5},(_,i)=>pic.subarray((y+i)*160+72,(y+i)*160+100)));
+const label=labelAt(title,72);
+let blinkOff=false,blinks=0,partialLabels=0;
+const completePopups=[0,0,0,0],missingDigits=[0,0,0,0];
+const numbers=[
+ ['010','101','101','101','010'],
+ ['010','010','010','010','010'],
+ ['010','101','010','100','111'],
+ ['110','001','110','001','110']
+].map(rows=>rows.join(''));
+const margin=Buffer.alloc(16);
+let marginErrors=0;
+function checkText(f,pic){
+ if(demo&&pic.subarray(13*160,22*160).equals(title.subarray(13*160,22*160))){
+  const area=labelAt(pic,72);
+  if(!area.some(Boolean))blinkOff=true;
+  else if(!area.equals(label)){
+   if(!partialLabels++)write(dir+tag+route+'-partial-label.scan',pic);
+  }else if(blinkOff){blinks++;blinkOff=false;}
+ }
+ const value=v('popup'),x=v('marker')-1;
+ // Sample once per refresh in the middle of the grounded score's lifetime.
+ // The first copy and the final erase may still be in progress in RAM.
+ if(!v('life')||v('life')>23||v('life')<10||v('jump')||v('airPopup')||
+    !ram[vars.ticks+23]||v('out')||!value||value>3||v('bonus'))return;
+ for(let i=0;i<15;i++)for(let j=0;j<3;j++){
+  if(numbers[j?0:value][i]==='1'&&pic[(73+(i/3|0))*160+x+4*j+i%3]!==47){
+   if(!missingDigits[value]++){
+    console.log('incomplete score',f,value,x,v('level'));
+    write(dir+tag+route+'-missing-'+value+'.scan',pic);
+   }
+   return;
+  }
+ }
+ completePopups[value]++;
+}
 let lastTime=0,lastTick=0,live=false,misses=0,frames=0,longest=0,run=0;
 let worst=1,worstFrame=0;
 function add(group,delta,changed){
@@ -167,10 +208,12 @@ function inspectShot(pic,level){
 
 // The bonus screen stops both melodies. PERFECT must still play fx10
 // on channel three, then return all four channel gains to silence.
+const bonusHits=[],damageAtKO=[];
 let perfect=0,quiet=0,pulseLeak=0,results=0;
 const fxEnd=map.fragments.find(f=>f.name==='fx10').end;
 function inspectResult(){
  if(++results<3)return; // allow the foreground to finish muting
+ if(results===3)bonusHits.push(v('hits'));
  if(ram[0x1fa]!==127||ram[0x2fa]!==127)pulseLeak++;
  if(v('hits')!==10)return;
  const ptr=ram[vars.ticks+14]+256*ram[vars.ticks+15];
@@ -188,6 +231,20 @@ const finish=probe(cpu,vars,mode,{
  show(f,pic,time){
   if(f>2)assert.equal(time-lastTime,period,'VGA period at '+f);
   frames++;lastTime=time;
+  checkText(f,pic);
+  // A flight patch taller than 20 rows can spill into aliased arena
+  // pages even when every scanline and every individual BLIT agrees.
+  if(f>2 && pic[96*160+16]){
+   for(let y=0;y<120;y++){
+    const i=y*160;
+    if(pic.subarray(i,i+16).equals(margin)&&pic.subarray(i+144,i+160).equals(margin))continue;
+    if(!marginErrors++){
+     console.log('dirty margin',f,y);
+     write(dir+tag+route+'-margin.scan',pic);
+    }
+    break;
+   }
+  }
   if(v('bonus')&&v('out'))inspectResult();
   else results=0;
   if((demo||shotStage)&&!v('out')&&ram[vars.ticks+23]&&[2,4].includes(v('level')))
@@ -252,12 +309,15 @@ if(!demo){
  assert.equal(v('stageNumber'),stage);
 }
 let lastLoss=0,lastDamage=0,contact=-1000;
-const duration=shotStage?600:fixed?recorded.length:demo?9800:bonusOnly?6000:Math.ceil(600*hz/period);
+const duration=shotStage?600:fixed?recorded.length:demo&&!soak?9800:bonusOnly?6000:Math.ceil(600*hz/period);
 for(let i=0;i<duration;i++){
  const l=v('level'),x=v('leeX'),dx=v('enemy')-x,step=dx>0?1:2,dist=Math.abs(dx);
  if(bonusOnly&&!fixed&&l===4)break;
  const a=v('damage'),b=v('loss');
- if(b===9&&lastLoss===8)wins.push(v('stageNumber'));
+ if(b===9&&lastLoss===8){
+  wins.push(v('stageNumber'));
+  damageAtKO.push(a);
+ }
  if(a!==lastDamage||b!==lastLoss)contact=a+b?i:-1000;
  lastDamage=a;lastLoss=b;
  let cmd;
@@ -266,13 +326,23 @@ for(let i=0;i<duration;i++){
  else if(demo)cmd=0;
  else if(v('bonus')&&v('enemy')===255){
   cmd=0;
+  // The Mode 1 pad needs time for pending inputs. Step left between
+  // throws to separate close pairs on the route starting at stage 99.
+  const wrapBonus=mode===1&&!bonusOnly;
+  const reachFast=wrapBonus?50:40,reachSlow=wrapBonus?43:35;
   let best=256;
   for(let j=0;j<3;j++){
    const t=ram[vars.fan+j],u=ram[vars.fanX+j],gap=t&64?x-u:u-x;
-   if(t&&gap>0&&gap<best&&gap<=((t&128)?40:35)){
+   if(t&&gap>0&&gap<best&&gap<=((t&128)?reachFast:reachSlow)){
     best=gap;cmd=(t&64?2:1)|(j===0?64:j===1?128:68);
    }
   }
+  if(wrapBonus&&!cmd&&(!v('thrown')||x>112))cmd=2;
+ }else if(mode===1&&!bonusOnly&&(l===3||(l===1&&v('lives')<2))){
+  // Mode 1 can miss the same jumping approach on every retry.
+  // High kick just outside Chen's reach, or after losing a life to Wang.
+  const range=l===3?32:30;
+  cmd=dist>range?step:i%2?step|64:0;
  }else if(l===4)cmd=dist>28?step:i%2?64:0;
  else if(v('jump'))cmd=192;
  else if(i-contact<53&&dist<36)cmd=step^3;
@@ -286,13 +356,23 @@ for(const row of Object.values(groups)){
  row.distinctArenaFramesPerSecond=row.images/seconds;
 }
 const report={sha256:map.sha256,route,capacity,frames,wins,completeScores:fixed?completeScores:undefined,rotations:[...rotations].sort(),groups,longest,worst,worstFrame,misses,faults,stats,
+ blinks,partialLabels,completePopups,missingDigits,marginErrors,bonusHits,damageAtKO,
  weapons,trails,retreatChecks,handTrails,perfect,quiet,pulseLeak,tailFrames,tailRange:tailFrames?tailMax-tailMin:undefined};
 write(dir+tag+'pressure-'+route+'.json',JSON.stringify(report,null,2)+'\n');
 console.log(report);
 assert.equal(pulseLeak,0,'bonus screen restarted a pulse channel');
 if(demo){
  assert(perfect>=20&&quiet>=50,'missing PERFECT jingle or silent tail');
- assert.equal(tailFrames,35,'incomplete PERFECT tail');
+ assert.equal(partialLabels,0,'partial LEVEL label during title blink');
+ assert(blinks>=(soak?15:5),'insufficient title blink coverage');
+ assert(completePopups[2]>0,'no 200-point score observed');
+ assert.deepEqual(missingDigits,[0,0,0,0],'incomplete grounded score');
+ // A second run may have started by the final refresh. Require every
+ // completed bonus round, including the first, to be perfect.
+ const runs=soak?4:1;
+ assert.deepEqual(bonusHits,Array(runs).fill(10),'each bonus must be PERFECT');
+ assert.equal(tailFrames,35*runs,'incomplete PERFECT tail');
+ assert.deepEqual(wins,Array.from({length:runs*5},(_,i)=>1+i%5));
  assert.equal(tailMax,tailMin,'oscillation after PERFECT');
 }
 if(demo||shotStage){
@@ -323,6 +403,7 @@ if(shotStage){
 }
 assert(groups.play.maxLag<capacity,'input ring overrun');
 if(!fixed&&!shotStage)assert.equal(rotations.size,8,'missing rotation at VGA OUT');
+assert.equal(marginErrors,0,'pixels outside arena');
 assert.equal(misses+stats.splits+stats.mixed,0,'scanout mismatch');
 assert.equal(stats.fxMiss+stats.irqMiss+stats.uneven,0,'audio clock');
 // A bright-line comparison alone misses a whole refresh containing

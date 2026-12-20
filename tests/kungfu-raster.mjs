@@ -89,7 +89,8 @@ export function probe(cpu,vars,mode=1,capture=null){
   if(capture && line>=35 && line<=514 && col>=36 && col<196){
    const pass=(line-35)&3,idx=((line-35)>>2)*160+col-36;
    if(!pass) screen[idx]=this.out&63;
-   else if(pass===2 && screen[idx]!== (this.out&63))capture.diff(frame,idx,screen[idx],this.out&63);
+   else if((pass===2 || (mode===1 && pass===1)) && screen[idx]!== (this.out&63))
+    capture.diff(frame,idx,screen[idx],this.out&63);
   }
   if(capture && line===514 && col===196)capture.show(frame,screen,time);
   if(line>=259 && line<=418 && col>=36 && col<196){
