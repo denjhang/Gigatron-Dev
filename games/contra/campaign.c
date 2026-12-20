@@ -65,7 +65,11 @@ byte grounded,face,walk,delay,invuln,action,companion;
 extern __near byte lastMusic;
 extern void audio(void);
 #define music audio
+#if BONUS
+extern const unsigned *pics,*sizes;
+#else
 const unsigned *pics,*sizes,*leaves;
+#endif
 const byte *ringTable=rowRing;
 static byte jseq,fseq,previous,panning;
 unsigned saved[COUNT],extent[COUNT],priorXY[COUNT],priorID[COUNT];

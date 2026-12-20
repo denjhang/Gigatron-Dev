@@ -60,14 +60,14 @@ let pending=false,checked=0,edgeCount=0,snowChecks=0;
 const audit=process.argv.includes('--pixels');
 const changes=new Map();
 function sample(key,left){
-    if(!changes.has(key))changes.set(key,{last:null,frames:0,distinct:0});
+    if(!changes.has(key))changes.set(key,{last:null,frames:0,distinct:0,hash:createHash('sha256')});
     const meter=changes.get(key),pixels=Buffer.alloc(128*112);
     for(let y=0;y<112;y++){
         const row=r[272+2*y]*256;
         for(let x=0;x<128;x++)pixels[y*128+x]=r[row+((left+x)&255)];
     }
     if(!meter.last||!pixels.equals(meter.last))meter.distinct++;
-    meter.frames++;meter.last=pixels;
+    meter.frames++;meter.last=pixels;meter.hash.update(pixels);
 }
 // Recompose Waterfall and bonus images from the map and raw transparent
 // runs. This catches stale underlays, destruction errors and ring errors.
@@ -126,6 +126,29 @@ function capture(id){
     captures.add(id);
 }
 const match=(offset,bytes)=>assert.equal(sha(r.subarray(offset,offset+bytes.length)),sha(bytes),'memory at '+offset);
+function checkPreparedRuns(art){
+    // Independently assemble every installed row, including sprites that the
+    // demo never visits. No routine may reach the next page or its raw data.
+    const dispatch=Buffer.alloc(160);
+    let page=254,partial=0;
+    for(let j=art.length-111;art[j];j+=3,page--){
+        const id=art[j];
+        assert(!dispatch[id]&&id<160&&page*256>=32768+art.length);
+        dispatch[id]=page;
+        let p=art.readUInt16LE(j+1)-32768;
+        const code=[];
+        for(let n=0;n<19&&art[p+2];n++){
+            code.push(0x11,art[p],art[p+1],0x99,0xa0,0x2b,0x88,0xc6,0x8a,3,0x35,0xcf,art[p+2]);
+            p+=3+art[p+2];
+        }
+        if(art[p+2])partial++;
+        code.push(255);
+        match(32768+page*256,Buffer.from(code));
+    }
+    match(0x17f00,dispatch);
+    assert(partial>0);
+    console.log('Prepared sprites',254-page,'with interpreted tails',partial);
+}
 for(let f=0;f<36000;f++){
     if(mate&&starts===1){
         if(wait)wait--;
@@ -195,7 +218,9 @@ for(let f=0;f<36000;f++){
     }
     if(stage!==r[late.stage]){
         stage=r[late.stage];
-        match(65536,file(folder+'campaign-art'+(stage-2)+'.bin'));
+        const art=file(folder+'campaign-art'+(stage-2)+'.bin');
+        match(65536,art);
+        if(plus&&late.prepare_runs&&!(r[late.romPath]&64))checkPreparedRuns(art);
         assert.equal(r[late.rowsPath],name==='stock'?0:2);
         assert.equal(r[late.demo],1);
         assert.equal(r[late.partner],Number(mate));
@@ -298,6 +323,7 @@ match(0x18000,gt.subarray(-32768,-32768+lo));
 match(0x18000+hi,gt.subarray(-32768+hi));
 for(const [key,{scans,draws}] of rates)console.log('rate',key,scans,draws,(draws*cpu.hz/104200/scans).toFixed(2));
 for(const [key,{frames,distinct}] of changes)console.log('changed',key,distinct,'/',frames,(distinct*cpu.hz/104200/rates.get(key).scans).toFixed(2));
+for(const [key,meter] of changes)console.log('playfield',key,meter.hash.digest('hex'));
 for(const [level,counters] of costs){
     const buckets=new Map();
     let total=0;

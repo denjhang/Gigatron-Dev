@@ -114,6 +114,7 @@ def scope():
         MOVW(T2,R10);LDWI(0x801);PEEK();ST(T2+1);ST(R11)
         LDWI(0x802);PEEK();ST(R12)
         label('.poses');COPYN(128);COPYN(128);DBNE(R12,'.poses')
+        if RECYCLE:CALLI('prepare_runs')
         # One four-color palette followed by four 2bpp scanlines.
         # T3 reads the common buffer. T2 writes to the live bank 2 atlas.
         MOVW(R10,T2)
@@ -127,6 +128,28 @@ def scope():
         LD(T2+1);SUBI(4);ST(T2+1);BRA('.tile')
         label('.strip');LD(T2+1);XORW(R11);ANDI(255);BNE('.tile')
         switch(1);POP();RET()
+
+    def prepare_runs():
+        # Bank 2 stays mapped. T2 follows the last sprite page and T3
+        # points at the packed atlas. Preserve the latter for the caller.
+        nohop();label('prepare_runs')
+        LD('romPath');ANDI(64);BNE('.native')
+        MOVW(T3,R18);LDW(T2);SUBI(111);STW(R13)
+        MOVIW(0xff00,T2);MOVQW(0,T3);LDWI(0x01a0);FILL()
+        MOVQB(254,R14)
+        label('.nextPose');PEEKV(R13);BEQ('.complete')
+        ADDHI(255);POKEA(R14);INCV(R13);DEEKV(R13);STW(R15);ADDSV(2,R13)
+        MOVQB(0,T2);LD(R14);ST(T2+1);MOVQB(19,R16)
+        label('.emit');LDW(R15);ADDI(2);PEEK();BEQ('.finish');STW(R17)
+        MOVIW('.template',T3);COPYN(13)
+        DEEKV(R15);STW(R19);LDW(T2);SUBI(12);DOKEA(R19)
+        LDW(T2);SUBI(1);POKEA(R17)
+        LDW(R15);ADDI(3);ADDW(R17);STW(R15);DBNE(R16,'.emit')
+        label('.finish');LDI(255);POKE(T2);DEC(R14);BRA('.nextPose')
+        label('.complete');MOVW(R18,T3)
+        label('.native');RET()
+        # 19 x 13 bytes plus RET fit in one page. Patch dx,dy and count.
+        label('.template');LDWI(0);ADDW(R8);STW(T2);ADDSV(3,T3);COPYN(1)
 
     def rows():
         # dst, map address, pixel offset within cell, size
@@ -164,10 +187,17 @@ def scope():
         label('.skip');RET()
         label('.replace');PUSH();CALLI('erase');POP()
         label('.append')
-        LDW(R8);LSLW();STW(R11);LDWI('pics');DEEK();ADDW(R11);DEEK();BEQ('.skip')
+        LDW(R8)
+        if RECYCLE:ST(R21)
+        LSLW();STW(R11)
+        if RECYCLE:ADDW('pics')
+        else:LDWI('pics');DEEK();ADDW(R11)
+        DEEK();BEQ('.skip')
         ADDI(2);STW(R18)
         LDW(R8);STXW(R16,'priorID');LDW(R9);STXW(R16,'priorXY')
-        LDWI('sizes');DEEK();ADDW(R11);DEEK();STW(R15);STXW(R16,'extent')
+        if RECYCLE:LDW(R11);ADDW('sizes')
+        else:LDWI('sizes');DEEK();ADDW(R11)
+        DEEK();STW(R15);STXW(R16,'extent')
         LD(R15);STW(R12);ADDWI('.half');PEEK();STW(R13)
         LD(R9);SUBW(R13);BGE('.positive');LDI(0)
         label('.positive');STW(R14);ADDW(R12);SUBI(128);BLE('.fits')
@@ -184,19 +214,46 @@ def scope():
         MOVW(R15,R10);MOVW(R18,R9)
         LD(R16);ADDI(2);ST('used');ST('retained')
         if not EXTENDED:LDWI('leaves');DEEK();ADDW(R11);DEEK();STW(R20)
-        PUSH();CALLI('save_patch');LDI(0);JEQ('draw_pose')
+        PUSH();CALLI('save_patch')
+        if RECYCLE:
+            LD(R21);SUBI(31);JEQ('pellet31');SUBI(1);JEQ('pellet32')
+        LDI(0);JEQ('draw_pose')
         label('.half');bytes(*[n//2 for n in range(17)])
+
+    def pellet(index,raw):
+        def draw():
+            # Save/restore and dirty tracking have already happened. The
+            # generic path handles the two possible split rows at the seam.
+            nohop();label('pellet'+str(index))
+            LD(R8+1);SUBI(125);JGT('draw_pose')
+            POP()
+            i=0
+            while raw[i+2]:
+                x,y,n=raw[i:i+3]
+                row=raw[i+3:i+3+n]
+                assert x+n<=3 and y<3
+                LDWI(x+256*y);ADDW(R8)
+                if n==1:POKEQ(row[0])
+                else:
+                    DOKEI(row[0]+256*row[1])
+                    if n==3:LDWI(x+256*y+2);ADDW(R8);POKEQ(row[2])
+                i+=n+3
+            RET()
+        return draw
 
     def erase():
         nohop();label('erase');PUSH()
-        LD('used');STW(R16)
-        label('.previous');LD('retained');XORW(R16);BEQ('.erased')
+        LD('used');STW(R20 if RECYCLE else R16)
+        label('.previous');LD('retained');XORW(R20 if RECYCLE else R16);BEQ('.erased')
         LD('retained');SUBI(2);ST('retained');STW(R16)
         LDXW(R16,'saved');STW(R14)
         LDXW(R16,'extent');STW(R15)
         CALLI('restore_patch')
-        LD('used');STW(R16);BRA('.previous')
-        label('.erased');POP();RET()
+        if not RECYCLE:LD('used');STW(R16)
+        BRA('.previous')
+        label('.erased')
+        if RECYCLE:MOVW(R20,R16)
+        POP();RET()
 
     def patch(restore):
         # R14 physical address, R15 width/height, R16 slot offset.
@@ -222,18 +279,20 @@ def scope():
     def sprite():
         # Unbanked vCPU7 destination with a 112-page wrap, X already clipped.
         nohop();label('draw_pose')
-        if RECYCLE:LD('romPath')
-        else:LDWI('romPath');PEEK()
-        ST(R22)
+        if not RECYCLE:LDWI('romPath');PEEK();ST(R22)
         switch(2)
         LD(R10+1);STW(R12);LD(R8+1);ADDW(R12);SUBI(128);BGT('.seam')
-        LD(R22);ANDI(64);BEQ('.portable')
+        LD('romPath' if RECYCLE else R22);ANDI(64);BEQ('.portable')
         MOVIW(0xfa00,'sysFn');SYS(36);BRA('.painted')
         label('.portable')
         if not EXTENDED:
             LDW(R20);BEQ('.plainSpan')
             CALL(R20);BRA('.painted')
         label('.plainSpan');MOVW(R9,T3)
+        if RECYCLE:
+            LD(R21);ADDHI(255);PEEK();BEQ('.spanRow')
+            ST(R20+1);MOVQB(0,R20);CALL(R20)
+            # T3 now points to the first remaining span or the terminator.
         label('.spanRow');DEEKV(T3);ADDW(R8);STW(T2);ADDSV(2,T3)
         PEEKV(T3);BEQ('.painted');INCV(T3)
         label('.copySpan');COPY();BNE('.copySpan');BRA('.spanRow')
@@ -276,8 +335,14 @@ def scope():
         LDSB(R11+1);STW(R12);LDXW(R8,2);ADDW(R12);STXW(R8,2)
         LDXW(R8,2);SUBW(R9);STW(R13);SUBW(R10);BLT('.clipped')
         SUBI(111);BGE('.clipped')
-        LDW(R8);ADDI(6);PEEK();SUBI(1);ST(R12)
-        LDW(R8);ADDI(6);POKEA(R12);LDW(R13);RET()
+        if RECYCLE:
+            # The low byte is a positive TTL, so the subtraction cannot
+            # borrow from the adjacent weapon byte.
+            LDXW(R8,6);SUBI(1);STXW(R8,6)
+        else:
+            LDW(R8);ADDI(6);PEEK();SUBI(1);ST(R12)
+            LDW(R8);ADDI(6);POKEA(R12)
+        LDW(R13);RET()
         label('.clipped');LDW(R8);ADDI(6);POKEQ(0);LDWI(65535);RET()
 
     def transfer():
@@ -291,17 +356,21 @@ def scope():
         ADDSV(2,R8);BRA('.rect')
         label('.empty');RET()
 
-    code=[('IMPORT',key) for key in ['pics','sizes','leaves','ringTable','priorXY','priorID','saved','extent']]
+    code=[('IMPORT',key) for key in ['ringTable','priorXY','priorID','saved','extent']]
     if RECYCLE:
+        code.extend([('EXPORT','prepare_runs'),('CODE','prepare_runs',prepare_runs),('PLACE','prepare_runs',0x200,0x6ff)])
+        for index,raw in SHOTS.items():
+            sym='pellet'+str(index)
+            code.extend([('EXPORT',sym),('CODE',sym,pellet(index,raw))])
         def hot(name):
-            size=2 if name in ('cam','px','py','vy') else 1
+            size=2 if name in ('cam','px','py','vy','pics','sizes') else 1
             def loc():
                 label(name);space(size)
             return [('BSS',name,loc,size,size),('PLACE',name,0,255),('EXPORT',name)]
-        for key in ('cam','px','py','vy','stage','room','demo','partner','weapon','phase','romPath',
+        for key in ('cam','px','py','vy','pics','sizes','stage','room','demo','partner','weapon','phase','romPath',
                     'frame','ticks','hit','done','indoor','face','grounded','delay'):
             code.extend(hot(key))
-    else:code.extend([('IMPORT','romPath'),('IMPORT','phase')])
+    else:code.extend(('IMPORT',key) for key in ('romPath','phase','pics','sizes','leaves'))
     if EXTENDED:code.extend([('EXPORT','seed'),('CODE','seed',seed)])
     if RECYCLE:code.extend([('EXPORT','recycle'),('CODE','recycle',recycle)])
     code.extend([('BSS','sprite_state',actors,7,2),('PLACE','sprite_state',0,255),('EXPORT','lastMusic')])

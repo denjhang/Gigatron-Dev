@@ -126,7 +126,7 @@ def route(masks):
     return [v for step in plan for v in step]+[0,64,64]
 
 
-def data(project,out,preview=False,extended=False,bonus=False):
+def data(project,out,preview=False,extended=False,bonus=False,shots=None):
     rom,parts=game['cartridge'](project)
     z=ZipFile(project/'games/nes-contra-us-main.zip')
     prefix,=[n[:-len('src/bank2.asm')] for n in z.namelist() if n.endswith('src/bank2.asm')]
@@ -233,6 +233,10 @@ def data(project,out,preview=False,extended=False,bonus=False):
                 buf[a:a+2]=offsets[c].to_bytes(2,'little')
         poses=[0]*160
         def store_pose(i,w,h,raw):
+            if shots is not None and i in (31,32):
+                # Two common bullets can be drawn directly in program RAM.
+                expected=shots.setdefault(i,list(raw))
+                assert w==h==3 and expected==list(raw)
             # DEEK and SYS_Runs both need the dx,dy word in one page.
             starts=set()
             k=0
@@ -283,6 +287,19 @@ def data(project,out,preview=False,extended=False,bonus=False):
             code[2:4]=(leaves[i]+len(code)).to_bytes(2,'big')
             buf.extend(code+literals)
         if not extended:emit('fallsLeaves' if phase else 'baseLeaves',leaves,'unsigned')
+        if bonus:
+            # On stock ROM the card builds short routines in unused art pages.
+            # The last 111 bytes of the sprite stream describe the inputs.
+            ids=([100,39,40,84,150,151,93,94,95,96,8] if not phase else
+                 [121,150,151,8,9,22,13,14,15,16,17,18,39,40,72,73,74,76,77,
+                  122,123,124,125,126,67,53,54,55,2,3,4,5,6,34,35])
+            limit=(len(buf)+255)&~255
+            assert limit-len(buf)>=111 and limit+len(ids)*256<=0x7f00
+            buf.extend(bytes(limit-len(buf)))
+            assert 3*len(ids)<111 and all(poses[i] for i in ids)
+            for j,i in enumerate(ids):
+                off=limit-111+3*j
+                buf[off:off+3]=bytes([i])+(poses[i]+2).to_bytes(2,'little')
         print('art',phase,len(buf),'leaf count',sum(bool(p) for p in leaves))
         assert len(buf)<=127*256
         if stage>=2:
@@ -416,7 +433,8 @@ def build(project,out,preview,extended=False,recycle=False):
             dictionary.extend(first[addr:addr+256*count])
         assert len(dictionary)==4096
     out.mkdir(parents=True,exist_ok=True)
-    header,art=data(project,out,preview,extended,recycle)
+    shots={}
+    header,art=data(project,out,preview,extended,recycle,shots if recycle else None)
     sprite_pages=[(len(src)-end+255)//256 for src,_,end in art[:2]]
     cc=project/'toolchain/glcc-20251127-2.6.37/lib/gigatron-lcc/glcc'
     compile_gt1=runpy.run_path(str(ROOT/'scripts/build.py'))['compile_gt1']
@@ -424,7 +442,7 @@ def build(project,out,preview,extended=False,recycle=False):
         work=Path(tmp)
         (work/'campaign.h').write_text(header,'ascii')
         for f in ['campaign.c','rect.s']:shutil.copyfile(HERE/f,work/f)
-        (work/'campaign.s').write_text(f'EXTENDED={extended}\nSEED_PAGES={seed_pages!r}\nRECYCLE={recycle}\nSPRITE_PAGES={sprite_pages}\n'+(HERE/'campaign.s').read_text('utf8'),'utf8')
+        (work/'campaign.s').write_text(f'EXTENDED={extended}\nSEED_PAGES={seed_pages!r}\nRECYCLE={recycle}\nSPRITE_PAGES={sprite_pages}\nSHOTS={shots!r}\n'+(HERE/'campaign.s').read_text('utf8'),'utf8')
         (work/'score.s').write_text('CAMPAIGN=True\nSUSTAIN=True\nTONES=True\n'+(HERE/'score.s').read_text('utf8'),'utf8')
         overlay=(ROOT/'games/block-shooter/game.ovl').read_text('utf8')
         overlay=overlay.replace('(0x7800, 0x0800, None,   None,   7)','(0x7600,0x0800,None,None,7),(95,0x7e00,None,None,0),(417,0x7e5f,None,None,7)')
