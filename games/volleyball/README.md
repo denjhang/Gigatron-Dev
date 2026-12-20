@@ -1,122 +1,225 @@
-# Attack Four Volleyball · Gigatron 128K7
+# Attack 4 Volleyball · Engineering notes
 
-在标准 128k7s8 ROM 的 Mode 1 运行。单人控制左队，右队由电脑控制，每边四名球员。标题等待约五秒会进入日版演示节选。按 Start 可随时进入比赛。
+The Gigatron game **Attack 4 Volleyball** is based on the Japanese **MSX1** cartridge **Attack Four Volleyball**. We used the same cartridge dump in WebMSX to capture the original graphics and sound and to check the port against the [MSX reference](#msx-reference).
 
-[打开本机模拟器](http://127.0.0.1:8768/?gt1=volleyball.gt1&watch=1&sd=0)。如页面提示音频暂停，先启用声音。
+[Player guide and screenshots](../../README.md) · [Build instructions](../../README.md#build-and-run) · [Test commands](#reproduce-the-checks) · [MSX reference](#msx-reference)
 
-| 手柄 | 网页按键 | 操作 |
+The acceptance target for this branch is **Mode 1 at 30 updates per second** on the unmodified Gigatron **128k7s8** ROM. The game uses Mode 3 briefly during initialization and switches to Mode 1 for the title and play. The 160 × 120 display has three lit scanlines in every group of four.
+
+[Preview 1](https://github.com/denjhang/Gigatron-Dev/releases/tag/volleyball-2026.12.21-preview.1) ships the **51,302-byte** playable `volleyball.gt1`. Its SHA-256 is `e5cf80ff46e47ac86b8aa1e6baea30232ed96a6bb439232ccc4eeefc524d7a51`. The cartridge, reference GT1, maps, WebMSX captures and sound recordings stay local.
+
+## A rally from the inside
+
+| Receiving a return | Setting up a spike |
+| --- | --- |
+| ![Incoming ball, shadow, receiver arrow and floor target](screenshots/receive.png) | ![A pass transfers the arrow to the player near the net](screenshots/pass.png) |
+
+[game.c](game.c) runs the match as a sequence of service, rally, point and match-result states. Start can pause a serve or a rally. Returning from pause resets the timing reference so the game never tries to simulate the time spent paused.
+
+1. **Service.** The back player steps out of formation to serve. A or B starts a human serve. The CPU waits 32 updates, about one second.
+2. **Selection.** For an incoming shot, the team member with the smallest sum of horizontal and vertical distances to the target becomes the receiver. The first player in lineup order wins a tie. A manual pass targets the front player's home position, or the upper teammate's home position if the front player just made contact.
+3. **Movement.** The human receiver moves two horizontal pixels and one depth pixel per update. Diagonal movement applies both. The arrow follows the player, the brackets mark the target and the shadow follows the ball's ground coordinates.
+4. **Flight.** The engine interpolates horizontal position and depth with six fractional bits. It tracks height in MSX units and scales it by 5/8 for display. The change from ascent to descent follows the cartridge routine at `5ED1`.
+5. **Contact.** Once the receiving window opens, the player must be within nine horizontal pixels and six depth pixels of the ball. The ball must still be at least five height units high. A shot button stays buffered for five updates including the press. A low crossing within three pixels of the net center fails below 23 height units.
+6. **Return.** A passes on the first two contacts. B attacks after a pass. On a first touch B returns immediately. The CPU can pass or return on its first contact, then spikes after a pass. Its reaction delay rises from three updates on an ordinary return to six through nine on a spike.
+
+| Shot | Earliest contact | Time at 30 Hz | Base height | Initial rise parameter |
+| --- | ---: | ---: | ---: | ---: |
+| Serve or normal return | 20 updates | 0.67 s | 24 | 10 |
+| Pass | 18 updates | 0.60 s | 24 | 9 |
+| Spike | 12 updates | 0.40 s | 42 | 4 |
+
+A shot's horizontal distance plus its change in depth determines its power. The game raises the launch height by three times the extra downward speed and applies that speed on the last three steps before contact. This keeps the scheduled contact height and time unchanged. The extra speed ranges from 0 to 1 for a pass, 0 to 2 for a serve or return and 3 to 5 for a spike. A late receiver has less time to recover on a hard shot.
+
+The scoreboard tracks points and sets separately. Only the serving team earns a point for winning a rally. Winning as the receiver transfers the serve. A two-point lead at 15 or higher closes a set. Winning three sets ends the match. In the deuce test, 14–15 keeps play going and 14–16 starts the next set.
+
+### Match, exhibition and replay
+
+The live game calculates movement, shots, CPU decisions and scoring on the Gigatron. The three exhibition rallies feed planned shot targets into the same engine. The front player can jump to challenge a spike in the exhibition, but the jump does not alter the ball's path. The third rally leaves the score tied at 1–1.
+
+The exhibition highlights the red receiver and her target. Four white lights represent movement or aim. A yellow light means A and a cyan light means B. The game previews the planned button just before a hit and holds it for about five updates after contact. The movement and aim lights illustrate the nearest equivalent controls for the planned shots. In manual play the same lights track the controller. The lower right shows both set counts in team colors. The panel stays in place between points, when the third rally loops back to the opening serve and when the player takes over. Keyboard shortcuts belong to the emulator.
+
+The build also creates `build/volleyball/reference.gt1` for the WebMSX comparison test. That image plays frames 1550–2399 after the title using 425 motion updates and 850 audio updates. The playable `build/volleyball.gt1` omits the replay stream and loops the live exhibition until Start, A or B begins a match. Two-player support, the original option menus and the original pause sequence remain unimplemented.
+
+## Graphics and audio
+
+[build.py](build.py) samples the cartridge artwork at 5/8 scale and adjusts the court, stands, referee, substitutes, player faces, shoes, net tape, lines and ball at the target resolution. The title uses the 64 × 9 Gigatron wordmark from the Kung Fu port. The English lettering combines the cartridge's V and lowercase strokes with new glyphs on the same ten-row grid. The bottom credit includes a new 6 × 7 ampersand.
+
+| Asset | Dimensions | Use |
 | --- | --- | --- |
-| Start | PageUp | 开始、暂停或继续。比赛结束后重新开局 |
-| 方向键 | ↑ ↓ ← → | 移动黄箭头标出的接球队员。出球时上、下瞄准远近两侧，左、右选短球或深球 |
-| A | Delete | 发球或传给队友。第三次触球自动过网 |
-| B | Insert | 发球或直接回球。队友传球后用 B 扣球 |
+| 24 player poses | 10 × 15 each | Two frames per team for returns, serves, footwork, celebrations, passes and spikes |
+| Ball | 5 × 5 | Fixed white and gray silhouette with 21 opaque pixels |
+| Shadow | 5 × 3 | Ground position independent of height |
+| Receiver arrow and target | 5 × 3 each | Active player and expected contact point during manual play |
 
-向地面黄色落点标记移动，可以提前按住击球键。每次出球后自动选择下一位接球队员。计分牌黄点表示发球方。只有发球方赢回合才加分，接发方赢球则换发。至少 15 分且领先两分赢局，先赢三局结束。
+![Player sprites in two rows with two frames of each action per team](screenshots/poses.png)
 
-### 本机构建
+The sprite sheet shows the red team above the white team. Read the pairs from left to right for service, movement, a direct return, a pass, a spike and a celebration. The screenshot test exports this sheet from the build's pose data alongside the nine VGA captures.
 
-在排球工作树根目录执行。使用主仓库的日版卡带、GLCC 2.6.37 和已构建的模拟器 ROM。首次构建需要 Node 及本机 WebMSX 6.0.8 源码，后续可复用采集结果。独立检出时请将卡带放到当前仓库 games 下，也可以传入 `--rom`。分析脚本不参与编译。
+[draw.s](draw.s) keeps a redraw bit for each player. Movement and contact in the same update share one redraw. It checks overlap within each team, restores backgrounds in reverse order and draws the changed layers. The ball, shadow and markers have separate backups. Only the comparison build prepares the 188 replay patches during the title.
 
-```powershell
-$env:WEBMSX_ROOT = 'C:/tools/WebMSX'
-python -I games/volleyball/build.py
-python -I games/volleyball/serve.py
-```
+| Net challenge | Celebration |
+| --- | --- |
+| ![The two front players jump at the net during the opening exhibition](screenshots/block.png) | ![Four players facing the crowd with hands raised and faces visible](screenshots/cheer.png) |
 
-完整程序在 `build/volleyball.gt1`。保持服务运行，重新编译后网页会自动载入新版本。卡带、派生像素、音频及 GT1 仅用于本地构建。
+Both celebration poses are prepared in hidden framebuffer columns with overlapping teammates already composited. The renderer swaps the whole group after the scan passes it. Eyes, cheeks, mouth and chin stay aligned. Restoring the court uses its saved background and keeps all 120 display rows independently mapped through scene changes.
 
-### 对拍和手柄测试
+[audio.s](audio.s) plays four channels in phase. The builder integrates WebMSX mono output into 64 samples per refresh. The interrupt preserves in-flight BLIT and COPYN operations and changes wavetables at a consistent scan position. The captured excerpt keeps its original audio timeline. Matches and exhibitions trigger sampled effects on serves, digs, spikes, referee calls and celebrations. There is no added music.
 
-```powershell
+The playable GT1 uses 15 contact sounds derived from the cartridge. Serves have three levels. Passes, direct returns and spikes each have four. The builder changes playback speed and peak level before packing the wavetables. A fast incoming ball adds one level to the next hit at a downward speed of 10 height units per update, or 9 for a spike off a pass. The interrupt still plays 64 samples per refresh. Referee calls and cheers use their original waveforms.
+
+The impact test samples Gigatron OUTX once per horizontal sync and measures the first two refreshes of each contact after removing the mean. Across the 36 exhibition hits, the RMS values for passes ranged from 13.27 to 21.42 in output units. Spikes ranged from 39.84 to 49.45. Listen to `build/volleyball/impacts.wav` for examples in order of serve, pass, return and spike. One common gain preserves the differences between hits.
+
+## Measurements
+
+### Browser playback
+
+The current build (`e5cf80ff`) ran for 144.442 seconds in a visible Chromium 149 tab. With the controller idle, the game played 15 rallies across five exhibition loops. Web Audio stayed suspended. The measurements below cover active rallies and use the browser clock. The [impact test](#reproduce-the-checks) measures the audio separately from the Gigatron output.
+
+| Loop | Game updates/s observed | Complete ball moves/s | 95th percentile court interval | Longest court interval |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 29.950 | 28.929 | 38.7 ms | 83.1 ms |
+| 2 | 29.960 | 28.990 | 38.3 ms | 73.3 ms |
+| 3 | 29.946 | 28.875 | 38.6 ms | 64.0 ms |
+| 4 | 29.848 | 28.930 | 38.5 ms | 65.9 ms |
+| 5 | 29.953 | 28.983 | 39.0 ms | 70.3 ms |
+
+The final loop matched the first within 0.01 updates/s. The canvas had 18 gaps longer than 51 ms across the five loops. Only complete ball images count toward the motion column, so a partially drawn or obscured ball can extend the interval between detections.
+
+#### Earlier match test
+
+The 303-second browser run below used the earlier build with SHA-256 starting with `31e83fda`, before the new title and tutorial lights. The current build's controller, guide and replay measurements appear under [visual and sound checks](#visual-and-sound-checks).
+
+A visible Chromium 149 tab on Windows ran the regular web emulator for **303.372 seconds**. The controller played three sets, restarted the match and continued for another 800 refreshes. The tab stayed visible throughout. Web Audio stayed suspended, so this run used the frontend's wall clock. It measures silent playback. The audio comparisons below use the emulator's OUTX samples.
+
+| Segment | Active rally time | Game updates/s observed | Court changes/s | Complete ball moves/s | 95th percentile court interval | Longest court interval |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Set 1 | 38.300 s | 29.504 | 46.658 | 26.945 | 38.0 ms | 114.4 ms |
+| Set 2 | 34.661 s | 29.659 | 47.691 | 27.120 | 37.0 ms | 315.5 ms |
+| Set 3 | 34.511 s | 29.875 | 49.405 | 27.151 | 35.8 ms | 58.5 ms |
+| After restart | 5.495 s | 29.847 | 44.770 | 28.391 | 36.1 ms | 50.1 ms |
+
+The test reads the canvas at each `requestAnimationFrame` callback, with intervals measured by `performance.now()`. It counts changes between consecutive rally samples and excludes pauses between rallies. The full run had 38,617 callback intervals, averaging 127.51 callbacks/s, with a 5.99-second gap during startup. Callbacks are opportunities to paint. They cannot certify individual physical monitor refreshes.
+
+- **Game updates** count changes in the game's completion counter visible at those callbacks. Several completions between samples count once.
+- **Court changes** count a change to any sampled pixel in rows 25–94. The players, markers and ball can change on different scans during a single game update, so this rate can exceed 30.
+- **Complete ball moves** count distinct positions where all 21 ball pixels match at one of the five most recent positions. Incomplete images and repeated positions do not count. The test could not identify the complete ball in 1,235 of 14,261 samples. That makes this a conservative motion measure.
+
+This run showed no progressive decline across sets. The second set still had a 315.5 ms gap between court changes. The restart sample is shorter than a full set. Canvas readback and other work on the host may affect timing.
+
+### Game clock and pacing
+
+The Node tests use the browser emulator's CPU and GT1 loader with the standard ROM. A refresh takes 521 scanlines of 200 clocks each, about 60 Hz. The pacing test samples the completion counter every scanline. It excludes service waits, dead balls and menus, then compares the sprite layers against the expected court every eighth update and whenever an interval exceeds 50 ms.
+
+The long-run comparison below predates the tutorial lights.
+
+| Controller test | Before | After the pacing update |
+| --- | ---: | ---: |
+| Sustained pursuit over 20,500 refreshes | 28.852 updates/s | 30.000 updates/s |
+| Pursuit intervals over 50 ms | 1,147 / 9,741 | 34 / 10,129 |
+| Pursuit 99th percentile | 71.4 ms | 44.9 ms |
+| Peak backlog in refreshes | 14 | 2 |
+| Clock resets | 57 | 0 |
+| Intervals over 50 ms across three sets and restart | 222 / 3,308 | 27 / 3,310 |
+
+Three consecutive sets averaged **29.923, 29.908 and 29.907** rally updates/s. The first segment after restart averaged **29.894**. The earlier build also held its average on short rallies. Repeated reversals, overlaps and contacts during long rallies caused the largest backlog. The optimized renderer waits for the second refresh before publishing a new ball position on light frames. If it has already lifted the ball to repair an overlap, it restores it immediately.
+
+### Visual and sound checks
+
+| Check | Observed result |
+| --- | --- |
+| Idle title and transitions | The title appeared on refresh 6. Transition began on refresh 305, or 300 refreshes after directional input ended. Starting during a later loop retained the panel. |
+| Exhibition | 585 steps over 1,172 active refreshes, about 29.95 updates/s. All eight players participated in 17, 7 and 12 contacts with 12 spikes and 11 block attempts. The loop returned to service on refresh 2,025. |
+| Tutorial | Five consecutive loops averaged 29.98 updates/s each between completed rally steps. Across 2,950 updates, 1,480 tracked the red receiver. All six input lights worked in every loop and after switching to manual control. |
+| Celebration | 354 refreshes across three rallies, 21 team pose changes, no incomplete poses or disagreements between the three lit scanlines. |
+| Replay renderer | All 425 completed updates matched the enhanced offline composite in the top 95 rows. The first and last were 847.40 refreshes apart, about 30.02 updates/s. Maximum lateness was about 1.1 refreshes. |
+| VGA vs. WebMSX | Across 850 scans, rows 25–94 matched 95.035% of the scaled, palette-mapped MSX end-of-frame pixels. The static background contributes to this figure. All three lit scanlines agreed. |
+| Ball in replay | Against the first sprite attribute table of each pair, 433 of 518 eligible scans matched all 21 ball pixels at the expected position. Another 83 matched within two updates. Two remained unmatched. |
+| Audio | All 850 wavetable indices and all 64 entries in each of 133 non-default tables matched. OUTX sampled at HSYNC correlated at 0.9704 with WebMSX mono after a single 301-sample alignment. At 2.5% of each track's peak-to-peak range, 81 windows were active in both recordings, 83 in WebMSX and 91 on Gigatron. |
+| Manual controls | In 4,200 refreshes the controller produced 25 passes and 25 spikes. The 1,587 active updates over 3,182 refreshes averaged 29.92 updates/s. All 1,483 sampled in-flight ball images in memory were correct. The raster matched at least 20 of 21 pixels at a recent position on 3,120 of 3,188 scans. |
+| Rules and restart | Start interrupted a spike and an active sound effect during the third rally. The deuce test verified the two-point lead. In the serve-only test the CPU won three sets after a side out, then Start began a new match. |
+
+Fast motion can still produce partial images during a scan. Audio quantization and timing affect the tone. These tests cover the specified input routes and excerpt. Physical hardware and loudspeaker output have yet to be measured.
+
+## Reproduce the checks
+
+Follow the [build instructions](../../README.md#build-and-run) first. Run from the repository root. The comparison script needs NumPy and Pillow and reads the replay test's output.
+
+```sh
 node tests/volleyball-sprites.mjs
 node tests/volleyball-replay.mjs
 python -I tests/volleyball-compare.py
 node tests/volleyball-controls.mjs
+node tests/volleyball-controls.mjs --idle
+node tests/volleyball-controls.mjs --exhibition
+node tests/volleyball-guide.mjs --long
+node tests/volleyball-impact.mjs
 node tests/volleyball-controls.mjs --interrupt
 node tests/volleyball-controls.mjs --deuce
 node tests/volleyball-controls.mjs --whole
+node tests/volleyball-transitions.mjs --quick
+node tests/volleyball-transitions.mjs
+node tests/volleyball-cheer.mjs
+node tests/volleyball-pacing.mjs --long
+node tests/volleyball-pacing.mjs --sets
+node tests/volleyball-screens.mjs
 ```
 
-对比脚本用 NumPy 和 Pillow，先运行回放测试。在 `build/volleyball` 查看 `comparison.png`，听 `WebMSX.wav`、`Gigatron.wav`。WAV 为同一段演示，去直流并分别按峰峰值缩放，便于听音色和节奏。音量不代表实机绝对响度。
+Open `build/volleyball/comparison.png` and compare `WebMSX.wav` with `Gigatron.wav` in the same directory. The script removes the DC offset and scales each recording independently by its peak-to-peak range. Use the files to compare timing and tone. The scaling removes absolute loudness differences. The screenshot test writes nine screenshots and a sprite sheet to `build/volleyball/screens/`. It captures one lit scanline per Mode 1 row from the emulated VGA signal and enlarges each logical pixel to a 4 × 4 square.
 
-### 实现范围
+### Running the browser test
 
-标题采用功夫版的 64×9 Gigatron 标志，下一行是 `4v4 Women's VolleyBall`。复用卡带大写 V、B 和小写笔画，补齐新字形。日文标题已移除。底部保留原作者信息并以卡带黑字排印 `DENJHANG & CODEX 2026`，补画 6×7 的 &。
+Run `python -I tests/volleyball-browser.py` and open [the timing page](http://127.0.0.1:18768/?gt1=volleyball.gt1&watch=1&sd=0). Keep the page visible, leave the controls alone and avoid rebuilding during the match. The test server adds a controller and measurement code to the normal web frontend in memory. It leaves the regular game server and GT1 unchanged. The test finishes 800 refreshes after restart and saves `build/volleyball/browser.json`. Stop the test server with Ctrl+C.
 
-- 用本机 ROM 生成标题、看台、球场、裁判、替补、24 个球员动作、排球和球影。5/8 缩放后修补网带、边线、头发、五官、球鞋和球面弧线。记分牌和操作提示按 160×120 重排。
-- 参考功夫的 GLCC 构建、vCPU7 局部绘制、独立声音中断和 VGA 测试。在标题期间用图块和精灵预合成演示中出现的 189 种局部图案。演示仅回放 WebMSX 第 1550–2399 帧的动作和声音。实战独立运算球路、触球、走位和计分，使用相同图案。移动前依层次逆序恢复底图，单人变化走快速路径，球及各标记单独保存。
-- 高度更新采用原版 5ED1 的升降切换，水平和纵深按目标插值。选人、方向瞄准、击球窗口和电脑决策为 GT 适配逻辑。没有逐指令移植 Z80 程序，也未复刻双人、原版选项和暂停演出。
-- 直接积分 WebMSX 单声道输出，每个刷新周期 64 个样点，四个通道同相播放。垂直中断保护正在执行的 BLIT 和 COPYN，按统一扫描位置切换波表。发球、接球、扣球、判分和庆祝取自本机采样。没有添加背景音乐。演示使用原始采样时间线，实战按触球和得分事件触发。
+For a hands-off test, use [the exhibition timing page](http://127.0.0.1:18768/?gt1=volleyball.gt1&watch=1&sd=0&demo=1) on the same test server. The controller stays idle through the title and 15 rallies. Each entry in the `sets` array of `build/volleyball/browser-demo.json` covers one three-rally loop.
 
-### 2026-12-20 模拟器结果
+## MSX reference
 
-GT1 为 57,195 字节，SHA-256 为 `bd8633830726761b751176fb664f94d38614cbee9bc3f685d3e937d838957bec`。测试加载未修改的 128k7s8 ROM，和网页共用 CPU、GT1 加载器。按每次刷新 104,200 个时钟、约 60 Hz 换算。
-
-| 项目 | 本次测量 |
-| --- | --- |
-| 演示绘制完成点 | 425 次，首尾相隔 847.51 次刷新，约 30 FPS。每次完成后检查上方 95 行，均与美化后离线合成图一致。最晚约 1.2 次刷新 |
-| 实际 VGA 输出 | 850 次扫描，三个亮行无不一致。第 25–94 行与同帧 WebMSX 帧末画面按 5/8 采样、调色板映射后像素一致率 95.263%，包含大量静止背景 |
-| 排球 | 以每两次刷新中的首帧 SAT 为位置基准。在球应完整出现的 518 次扫描中，434 次在指定位置命中全部 21 个球像素。另 82 次能在前后两次更新内匹配，仍有 2 次未命中 |
-| 声音 | 850 个波表编号一致，133 次非默认静音编号的 64 项数据全数一致。比较 HSYNC 采集的 OUTX 与同段 WebMSX 单声道，经全局对齐 362 个采样后相关系数 0.9715。该偏移与采集起点有关。以各自全段峰峰值的 2.5% 为门限，原机 83 个活动窗口，GT 89 个，两者同时活动 81 个 |
-| 手柄 | 4,200 次刷新中主动攻防 1,505 步 / 3,014 次刷新，约 29.96 次更新/秒，积压峰值 12 拍。1,398 个飞行取样点的球像素正确。按最近五次球位检查光栅，3,021 次中 2,924 次完整匹配 |
-| 规则 | 单次 Start 可从发声音效进入比赛。单独设置 14 平的测试跑出 14 比 15、14 比 16 和新局。整场路线只发球不接球，电脑换发后连赢三局，再用 Start 重开 |
-
-以上为指定输入和演示节选。逻辑更新率不代表每帧显示时间相同。动作切换可能短暂闪烁，波表量化和时序也会造成音色差异。尚未测实体机与扬声器。
-
----
-
-## 原始 MSX1 分析与主机端验证
-
-以下为早期反编译和原版校验记录。复跑 reference.mjs 现在还会在忽略目录生成 `title.vram`、`court.vram`、`demo.vram`、`events.json` 和 `mono.f32`。
-
-## 复现
-
-在排球工作树根目录运行。卡带保存在 `games/Attack Four Volleyball (Japan).rom`，不纳入 Git。输入为 32 KiB 日版，SHA-1 为 `c5f1897c416f62cd58cd6257282e3428155cd698`。参见 [MAME 的 attack4 记录](https://github.com/mamedev/mame/blob/master/hash/msx1_cart.xml) 和 [MSX BIOS 调用表](https://map.grauw.nl/resources/msxbios.php)。
+The original Japanese cartridge is identified by the [MAME attack4 entry](https://github.com/mamedev/mame/blob/master/hash/msx1_cart.xml). The [MSX BIOS call table](https://map.grauw.nl/resources/msxbios.php) helps identify system calls. The tools below are optional for playing the port.
 
 ```powershell
-# 指向本机已有的工具和可信的 WebMSX 源码目录
 $env:GHIDRA_HOME = 'C:/tools/ghidra_12.1_PUBLIC'
 $env:WEBMSX_ROOT = 'C:/tools/WebMSX'
-python -I games/volleyball/analyze.py
-node games/volleyball/reference.mjs
-# 也可指定其他目录的卡带，路径含空格或括号时加引号
-node games/volleyball/reference.mjs $env:WEBMSX_ROOT 'C:/games/Attack Four Volleyball (Japan).rom'
+$cart = 'C:/games/Attack Four Volleyball (Japan).rom'
+python -I games/volleyball/analyze.py --rom $cart
+node games/volleyball/reference.mjs $env:WEBMSX_ROOT $cart
 node tests/volleyball-sprites.mjs
 ```
 
-两条分析路线独立运行。第一条使用 Ghidra 12.1 和兼容 JDK，本次为 Temurin 26。第二条使用 Node 24、WebMSX 6.0.8 源码及其内置的日版 MSX1 BIOS。测试用第二条生成的样本。输出均在本机 `build/volleyball/`。
+The Ghidra 12.1 analysis uses a compatible JDK, tested with Temurin 26. The independent WebMSX 6.0.8 capture runs under Node.js 24 with the Japanese MSX1 BIOS bundled in that source tree. Both tools write to `build/volleyball/`.
 
-| 文件 | 用途 |
+| Local output | Contents |
 | --- | --- |
-| `attack4.lst`、`attack4.c`、`functions.tsv` | 带地址的指令、C 伪代码、函数入口和分析状态 |
-| `trace.csv`、`score.csv` | Ghidra 直接执行原始指令得到的球路和计分记录 |
-| `webmsx/trace.json` | WebMSX 每帧的八名球员、SAT、球坐标、写入次数、图像指纹和更新量 |
-| `webmsx/audio.json` | WebMSX 冷启动后每帧的声音寄存器写入次数、采样变化标志和单声道指纹 |
-| `webmsx/sample.vram`、`webmsx/sample.gt-index` | 第 1799 帧的 16 KiB 显存和 160×120 调色板索引，供离线验证 |
+| `attack4.lst`, `attack4.c`, `functions.tsv` | Addressed instructions, pseudocode, entry points and analysis status |
+| `trace.csv`, `score.csv` | Ghidra probes of the original flight and scoring instructions |
+| `webmsx/trace.json` | Eight players, sprite attribute table (SAT), ball coordinates, writes, frame fingerprints and update counts |
+| `webmsx/audio.json` | Sound register writes, sample activity and mono fingerprints from cold boot |
+| `webmsx/sample.vram`, `webmsx/sample.gt-index` | Frame 1799 as 16 KiB VRAM and 160 × 120 palette indices |
+| `webmsx/title.vram`, `court.vram`, `demo.vram`, `events.json`, `mono.f32` | Capture inputs for artwork, animation and audio |
 
-## 从哪里读起
+### Cartridge routines
 
-卡带映射到 `4000–BFFF`，文件偏移等于 CPU 地址减 `4000`。以下地址和图块号用十六进制。以 AB 头中的 `4010` 为唯一初始入口，识别 8,668 条指令、473 个函数条目，含跳转桩。函数名是人工标注。反编译器会合并相邻字节、推断参数并删去部分分支，尤其要对照 `67B6` 附近的汇编。BIOS 只有命名入口。函数条目数不能证明所有间接分支均已识别。
+The cartridge maps to `4000–BFFF`. Subtract `4000` from a CPU address to obtain its file offset. Addresses and tile numbers below are hexadecimal. Starting from the AB header's entry at `4010`, analysis identified 8,668 instructions and 473 function entries including jump stubs. Function names are manual annotations. Indirect calls may remain unresolved. Check the assembly around `67B6` because the decompiler combines neighboring bytes and can omit branches.
 
-| 入口 | 已核对的行为 |
+| Address | Observed behavior |
 | --- | --- |
-| `4010 → 41A3 → B000 → 9BE0` | 设栈、复制主槽选择位、设置 VDP、装载开场数据。B083 起三张 18 项表给出来源、VRAM 地址和长度 |
-| `8CB2` | 循环调用 8EB4、8E68。EE4F 为 1 时执行演示，按触发键后转 8CE1 的两轮选择。为 2 时进入比赛路径 |
-| `8000 → 8032` | 回合调度。545F、8216、8219 等位置也调用球更新，不能把一次调用当成一帧 |
-| `4915`、`522E` | 按发球权和球员状态初始化发球。EE6A 到 4 时停止这一轮击球调整。5264 先读键盘方向再读手柄 1，52E5 处理另一侧 |
-| `5ED1`、`5F8B` | 球活动位 EE7A。EE7B/7C/7D 分别为横坐标、地面纵坐标、高度。EE89 取 1 向右、2 向左。EE8A–8D 为横移、初升量、重力步长和纵深增量。607D 使纵深每三次移动更新一次 |
-| `601A`、`608A` | 球的两层写入同一对坐标，SAT 的 Y 字节为地面 Y 减高度，影子的 Y 字节为地面 Y。实际显示再加 1，按 8 位回绕。EE5D 控制影子颜色 |
-| `8815`、`8882` | EEA1 为 2 且 EE8F 为 0 才结算。EE94 取 2/4 对应第一方胜、1/3 对应第二方胜。发球方胜才给 EEAE 或 EEAF 加分，否则只切换 EE50。至少 15 分并领先两分赢局，EE59/5A 累计三局获胜 |
+| `4010 → 41A3 → B000 → 9BE0` | Sets the stack, copies primary slot bits, configures the VDP and loads title data. Three 18-entry tables at B083 specify sources, VRAM destinations and sizes. |
+| `8CB2` | Calls 8EB4 and 8E68. EE4F selects demo (1) or match (2). A trigger leads to two selection rounds at 8CE1. |
+| `8000 → 8032` | Schedules rallies. Other updates at 545F, 8216 and 8219 mean several calls can fall in the same video frame. |
+| `4915`, `522E` | Initialize service. EE6A reaching 4 ends the adjustment. 5264 reads keyboard direction and joystick 1. 52E5 handles the other side. |
+| `5ED1`, `5F8B` | EE7A holds activity. EE7B–7D hold X, floor Y and height. EE89 selects right (1) or left (2). EE8A–8D control horizontal motion, initial rise, gravity and depth. 607D advances depth every third move. |
+| `601A`, `608A` | Both ball planes share coordinates. SAT Y equals floor Y minus height. The shadow uses floor Y. Display adds one with 8-bit wrap. EE5D controls shadow color. |
+| `8815`, `8882` | Scoring requires EEA1 = 2 and EE8F = 0. EE94 values 2/4 award the rally to team one and 1/3 to team two. The serving winner increments EEAE or EEAF. Otherwise EE50 switches service. EE59/5A count sets. |
 
-球路探针用合成初值 `(128,100,6)`，横移 4、初升 3、重力 1、纵深 2。两方向各调用 9 次，得到高度 `6,8,9,9,8,7,5,2,0`。EE85 控制升降，EE88 是阶段计数。升速首次借位时本步已经加上负增量，落地由下降减法借位触发，EE9B 置 1。探针只拦截 WRTVRM 和 LDIRVM 的显示副作用。另有 6 个计分用例覆盖换发、15 比 14、两分差和两方决胜局。
+With initial coordinates (128, 100, 6), horizontal step 4, rise 3, gravity 1 and depth step 2, nine calls in either direction produced heights `6, 8, 9, 9, 8, 7, 5, 2, 0`. EE85 controls ascent and descent and EE88 counts steps within the phase. The first borrow already applies a negative increment. A borrow on landing sets EE9B. The probe intercepts only the video effects of WRTVRM and LDIRVM. Six scoring cases cover service changes, 15–14, the required lead and either team winning the deciding set.
 
-## 精灵表与球员图块
+### Sprite and tile layout
 
-`7086` 从 ROM `76B0` 复制 32 字节到 VRAM `3800`，共四个 8×8 单色图案。SAT 从 `1B00` 开始。0 号图案全空，1 号是球的灰色细节，2 号是白色球体，3 号是影子。1 号优先于 2 号。清除球时 `5FC7` 写入 Y 值 BF，使其离开可见范围。对拍区间内无需为 0 号位置变化单独重画。
+At `7086` the cartridge copies 32 bytes from `76B0` to VRAM `3800`. The SAT starts at `1B00`. The four monochrome 8 × 8 patterns are an empty slot, gray ball detail, the white ball and its shadow. Slot 1 takes priority over slot 2. Routine `5FC7` hides the ball by setting Y to BF.
 
-球员主体来自 Screen 2 名称表 `1800`，八个小端偏移在 `EE21–EE30`，状态在 `EE11–EE18`。`6B27` 写初始站位，`67B6` 把格子序号换算到像素。`722B` 在偏移 0、1、32、33、64、65 依次写六格，`6B70` 清除同一区域。每个动作格为 16×24 像素。下表列的是两帧一组的首图块及对应的原始图案、颜色地址。
+The players occupy the Screen 2 name table at `1800`. EE21–EE30 hold eight little-endian offsets and EE11–EE18 hold player states. Routine 6B27 initializes the lineup, 67B6 converts cells to pixels, 722B writes six tiles at offsets 0, 1, 32, 33, 64 and 65, and 6B70 clears them. Each original pose is 16 × 24 pixels.
 
-| 两帧首号 | 图案来源 | 颜色来源 | 装载入口 |
+| First tiles of the pair | Pattern source | Color source | Loader |
 | --- | --- | --- | --- |
 | 00 / 06 | 7650 | 7D88 | 6E6F |
 | 14 / 1A | 73B0 | 7AE8 | 6E6F |
@@ -124,21 +227,19 @@ node tests/volleyball-sprites.mjs
 | 34 / 3A | 7350 | 7A88 | 6EB5 |
 | 40 / 46 | 7590 | 7CC8 | 6EFB |
 | 54 / 5A | 72F0 | 7A28 | 6EFB |
-| 60 / 66 | 指针 EE39 | 指针 EE3D | 6F87 |
-| 74 / 7A | 指针 EE3B | 指针 EE3F | 6FF0 |
+| 60 / 66 | Pointer EE39 | Pointer EE3D | 6F87 |
+| 74 / 7A | Pointer EE3B | Pointer EE3F | 6FF0 |
 
-后两组会在三个屏幕区换入新内容。45FD 还会按选项改色。缓存必须区分图案与颜色，不能只凭图块号。演示中 16 个首号共观察到 27 种连续六格组合，出现 11 次编号未变而图案或颜色变化的格子。组合数来自显存采样，包含可能处于写入中的组合，不代表完整动作数。
+The last two pairs change across the three screen regions. Routine 45FD can recolor them. The cache must account for both pattern and color data. In the excerpt, 16 first-tile IDs produced 27 six-tile combinations. Eleven cells changed pattern or color without changing tile ID. Some snapshots may represent writes in progress.
 
-## WebMSX 对拍和 GT 预算
+### Reference capture and rendering budget
 
-使用 WebMSX 的 Z80、VDP、PPI 和 PSG，从 BIOS 冷启动，固定无输入。外围使用简化槽位总线和离屏画布。帧号从 0 开始，采集自动演示第 1550–2399 帧。运行两次得到相同的画面记录摘要 `e440e3fff3546346838adf47e09590239dfa2117`。
+[reference.mjs](reference.mjs) runs the WebMSX Z80, VDP, PPI and PSG from a cold BIOS boot with no input, a simplified slot bus and an offscreen canvas. Frames are zero-based. Two runs over frames 1550–2399 produced the same video digest, `e440e3fff3546346838adf47e09590239dfa2117`.
 
-音频从第 0 帧覆盖到第 2399 帧。VDP 驱动 WebMSX 的 AudioSignal，按模拟器的 112,005 Hz 和每帧向下取整规则检查 1,866 个单声道样本。在音量缩放和浏览器重采样之前计算浮点采样指纹。共 288 次音频寄存器写入，248 帧内采样有变化。恒定电平不计入变化帧。指纹只验证原版回放的可重复性，GT 端对拍另见上方的模拟器结果。
+The sound trace covers frames 0–2399. At 112,005 Hz WebMSX processes 1,866 mono samples per frame after truncation. Float fingerprints precede volume scaling and browser resampling. The trace recorded 288 audio register writes and 248 frames with changing sample values. Constant levels count as inactive.
 
-- 依据 WebMSX 6.0.8 的行时序，在每行 228 个 CPU 时钟中的第 130 个时钟后读取 VRAM。独立解码的 850 帧共 163,200 条有效扫描线与 WebMSX 实际输出逐像素一致。若仅看帧末显存，299 帧存在差异，全部发生在有 VRAM 写入的帧。
-- 422 帧无数据口写入，其中球活动的 302 帧里，球的两层和影子坐标全部与 RAM 对应。原机的扫描中间态和 GT 在帧末合成的目标画面分开比较。
-- 参考魂斗罗标准 ROM 分支 `adef843` 的局部更新和功夫 `8b7768b` 的离屏合成、重叠恢复、预解码和避开扫描线的送显策略。按 5/8 把 256×192 映到 160×120，每格变成 5×5，球员为 10×15。先恢复变化图块和精灵前后覆盖区，再按影子、球体、细节的顺序合成。所有 850 个帧末快照的局部结果均与整屏采样一致。
-- 排除首帧后，849 次更新中 460 次无需刷新，平均变化 11.29 格，95 分位 48 格，峰值 69 格。按每像素一字节，峰值为 1,725 字节目标区域，未计地址、合成和送显开销。样本内 282 种图块预解码为 7,050 字节像素数据，尚未计索引。主机原型会扫全表，GT 应由写入方直接登记受影响的格子。
-- 单独测试覆盖 64 种球位置对齐、重叠、边缘裁剪和底图还原。完整球形在各对齐下保留 3–7 个灰色和 6–10 个白色采样点。后续可固定球体轮廓减少移动时的明暗跳动，并保留逐像素参考版作比较。
-
-上述主机验证仅覆盖无输入演示和局部探针。GT 端后续测试见本文开头。
+- Reading VRAM after clock 130 of each 228-clock line reproduced all 163,200 active lines across 850 frames. End-of-frame VRAM differed on 299 frames, each with VRAM writes.
+- Of 422 frames without data-port writes, 302 had an active ball. Both ball planes and the shadow agreed with RAM in every one.
+- Early work drew on the Contra renderer at `adef843` and Kung Fu at `8b7768b`. Scaling 256 × 192 to 160 × 120 gives 5 × 5 tiles and 10 × 15 players. Restoring changed tiles and the old and new sprite bounds before drawing the shadow, ball and detail reproduced all 850 full-frame reference snapshots.
+- Of 849 subsequent updates, 460 needed no changes. The mean was 11.29 tiles, the 95th percentile was 48 and the maximum was 69. That maximum covers 1,725 bytes before addressing, compositing and transfer overhead. The 282 decoded tiles used 7,050 bytes before indexing.
+- The sprite tests cover 64 alignments, overlap, edge clipping and background restoration. Sampling the original ball directly gives 3–7 gray and 6–10 white pixels depending on alignment. The port uses a fixed silhouette to stabilize brightness.

@@ -5,7 +5,9 @@ import {findSysExec,loadGt1} from '../emulator/runjs/resources/gt1.js';
 import {existsSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 const local='build/emulator/resources/gigatron.rom';
-const file='build/volleyball.gt1',dir='build/volleyball/',gt=read(file),rom=read(existsSync(local)?local:'../../../'+local);
+const dir='build/volleyball/';
+const file=new URL(import.meta.url).searchParams.has('reference')?dir+'reference.gt1':'build/volleyball.gt1';
+const gt=read(file),rom=read(existsSync(local)?local:'../../../'+local);
 assert.equal(createHash('sha256').update(rom).digest('hex'),
  '3b3be025f31b1e9158d61b37ef7393e4fcd536f43ce89e707823c307e43c1e59','128k7s8 required');
 assert.equal(createHash('sha256').update(gt).digest('hex'),JSON.parse(read(file+'.map.json')).sha256);

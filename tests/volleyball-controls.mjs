@@ -39,6 +39,7 @@ for(;f<23000;f++){
 assert(f<23000&&done&&lastSets===3&&sideOuts===1);
 }
 function rally(){
+let humanPasses=0,humanSpikes=0;
 let samples=0,oldStep=0,paused=false,resumed=false,delay=0;
 let sc=0,lastStamp=0,step=0,clock=0,peak=0,served=0,appears=0,flights=0,f=0,last=0,line=-1,col=0,mix=0;
 let screenOut=Buffer.alloc(19200),prev=null,changed=0;
@@ -78,6 +79,13 @@ for(f=0;f<4200;f++){
   if(fall&64){col=0;line++;}
   if(t%200===0 && v('scene')===4 && v('stamp')!==oldStep){
     oldStep=v('stamp');
+    if(v('age')===0 && v('hitter')<4){
+     if(v('flight')===18)humanPasses++;
+     if(v('flight')===12){
+      assert(humanPasses>humanSpikes,'a spike needs a previous pass');
+      humanSpikes++;
+     }
+    }
     if(v('age')>0&&v('age')<v('flight')){
      const pos=v('small',6)+256*v('small',7);
      if(pos){
@@ -106,19 +114,103 @@ for(f=0;f<4200;f++){
 }
 console.log({step,clock,fps:step*60/clock,changes:changed,peak,mix,flights,appears,samples,stats});
 assert(resumed&&samples>500);
+console.log({humanPasses,humanSpikes});
+assert(humanSpikes>0,'A followed by B must produce a spike');
 assert.equal(mix,0);
 assert(step*60/clock>29);
 assert(peak<13);
 }
+function refresh(keys=0){
+ cpu.inReg=255^keys;
+ for(let c=0;c<104200;c++)cpu.tick();
+}
+function exhibition(){
+ let title=-1,begin=-1,sc=0,previous=0,stamp=0,frames=0,steps=0,lag=0;
+ let strikes=0,blocks=0,ready=false,loop=false;
+ const hits=[0,0,0], players=new Set(), scores=[];
+ for(let f=0;f<3200;f++){
+  refresh();
+  const scene=v('scene'),round=v('exhibition');
+  if(title<0&&scene===1)title=f;
+  if(begin<0&&round){
+   begin=f;
+   assert(title>=0);
+   assert(Math.abs(begin-title-300)<=1,'5 seconds of idle time');
+  }
+  assert.notEqual(scene,2,'recorded replay interrupted live exhibition');
+  if(round===3)loop=true;
+  if(loop&&scene===3&&round===1){
+   assert.equal(round,1);
+   assert.equal(v('points')+v('points',1),0);
+   assert.deepEqual(hits,[17,7,12]);
+   assert.deepEqual(scores,[[1,0,0],[1,0,1],[1,1,1]]);
+   assert.equal(players.size,8);
+   assert.equal(strikes,12);
+   assert(blocks>=10);
+   assert(steps*60/frames>29.5&&lag<=12);
+   console.log({title,begin,hits,strikes,blocks,scores,steps,frames,fps:steps*60/frames,lag,loopAt:f});
+   return;
+  }
+  if(scene===4){
+   if(sc===4){
+    steps+=(v('stamp')-stamp+256)&255;
+    frames++;
+    lag=Math.max(lag,v('lag'));
+   }
+   if(sc!==4||v('age')<previous){
+    hits[round-1]++;
+    players.add(v('hitter'));
+    ready=v('flight')===12;
+    if(ready)strikes++;
+   }
+   const front=v('side')?4:0;
+   if(ready&&v('age')>=2&&v('age')<=7&&front!==v('receiver')&&
+       v('pose',front)===(front?27:22)){
+    blocks++;ready=false;
+   }
+  }
+  if(scene===5&&sc===4){
+   // scene changes at the start of scoring, before the board is updated.
+   for(let i=0;i<5;i++){refresh();f++;}
+   scores.push([v('points'),v('points',1),v('server')]);
+  }
+  sc=scene;previous=v('age');stamp=v('stamp');
+ }
+ throw Error('Exhibition did not loop');
+}
+function idle(){
+ let begin=-1,pressed=false;
+ for(let f=0;f<900;f++){
+  // Hold during title preparation, then cancel the countdown near its end.
+  let key=f>=43&&f<60?1:f>=269&&f<289?8:0;
+  if(!pressed&&v('scene')===4&&v('flight')===12&&v('age')>=2){
+   key=16;pressed=true;
+  }
+  refresh(key);
+  if(v('exhibition')&&begin<0){
+   begin=f;
+   assert(Math.abs(begin-289-300)<=2);
+  }
+  if(pressed&&v('scene')===3&&!v('exhibition')){
+   assert.equal(v('server'),0);
+   assert.equal(v('points')+v('points',1),0);
+   for(let i=0;i<20;i++)refresh();
+   assert.equal(v('scene'),3);
+   console.log('Idle after release',begin-289,'refreshes. Start during spike reset the match at',f);
+   return;
+  }
+ }
+ throw Error('Idle reset or live demo interrupt timed out');
+}
 function interrupt(){
  let seenDemo=false,pressed=false;
- for(let f=0;f<1100;f++){
-  if(v('scene')===2)seenDemo=true;
+ for(let f=0;f<3000;f++){
+  if(v('exhibition')===3)seenDemo=true;
   const start=seenDemo&&!pressed&&v('ticks',7)>4;
   if(start)pressed=true;
   cpu.inReg=start?239:255;
   for(let c=0;c<104200;c++)cpu.tick();
-  if(pressed&&v('scene')===3){
+  if(pressed&&v('scene')===3&&!v('exhibition')){
    assert.equal(v('server'),0);
    assert.equal(v('ticks',7),0);
    console.log('Single Start tap during active audio entered play at',f);
@@ -157,6 +249,8 @@ function deuce(){
  throw Error('Deuce test timed out');
 }
 if(process.argv.includes('--deuce')){deuce();}
+else if(process.argv.includes('--exhibition'))exhibition();
+else if(process.argv.includes('--idle'))idle();
 else if(process.argv.includes('--interrupt'))interrupt();
 else if(process.argv.includes('--whole'))wholeMatch();
 else rally();

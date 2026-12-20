@@ -177,8 +177,23 @@ for i,eye in enumerate(eyes):
     if eye:
         x,y = eye
         shapes[i][y][x] = 0
-    elif i in (12,13,14,15):
-        shapes[i][5][3] = shapes[i][5][6] = 0
+    elif 12 <= i <= 15:
+        # Keep a skin-coloured gap around the eyes and under the smile.
+        # The hair and hands move at the edges, leaving the face stable.
+        hair,shine = (11,31) if i < 14 else (0,16)
+        ink = {'.':GREEN,'h':hair,'H':shine,'s':27,'p':23,'e':0,'m':3}
+        up = i & 1
+        head = [
+            '...HHHH...',
+            'p.HhhhhH.p' if up else '..HhhhhH..',
+            's.hhsshh.s' if up else '..hhsshh..',
+            'shsssssshs' if up else '.hssssssh.',
+            'shsesseshs',
+            'shpsmmsphs',
+            'shhsssshhs' if up else 'hhhsssshhh',
+        ]
+        for y,row in enumerate(head):
+            shapes[i][y] = [ink[c] for c in row]
     if not 16<=i<20:
         # Leave negative space between the feet when the MSX one-pixel
         # separation disappeared. Preserve the two-colour team shoes.
@@ -194,23 +209,30 @@ shapes[16][1][3] = shapes[16][2][2] = shapes[16][3][1] = 42
 shapes[18][0] = [7,31,63,31,7]
 shapes[19][1] = [63,GREEN,GREEN,GREEN,63]
 
-# Keep the projected geometry of the original net and the court margins.
-# Resolve the fence diagonals separately from the rear touchline.
+# Both tapes follow the same slope. The mesh has a constant projected
+# height, with court markings visible through the open cells.
 for y in range(30,95):
-    for x in range(74,87):
-        field[y][x] = 63 if y in (59,90) else GREEN
-    if y<=82:
-        left=84-round((y-30)*8/52)
-        right=84-round(max(0,y-57)*8/25)
-        for x in range(left,right+1):
-            field[y][x] = 16 if (x+y)%3 else 42
-        field[y][left] = 63
-        if 33<=y<=58:
-            field[y][84] = 16
-    if y<=32:
-        field[y][84] = 7
-    if y>=81:
-        field[y][76:79] = bytes([16,0,7 if y<84 else 42])
+    field[y][74:87] = bytes([63 if y in (59,90) else GREEN])*13
+    if 59 < y < 90:
+        field[y][84-(y-59)*8//31] = 63
+
+for x in range(77,84):
+    top = 33 + 3*(84-x)
+    for j in range(19):
+        if j < 3:
+            field[top+j][x] = 63
+        elif j >= 16:
+            field[top+j][x] = 16
+        elif x%2 == 0 or j%4 == 0:
+            field[top+j][x] = 20
+
+# Uprights, red tips and shaded pads. The near post meets the mesh
+# at the front of the court, just above the rear boundary in projection.
+for x,top,base in ((84,33,59),(76,57,90)):
+    for y in range(top-3,base+1):
+        field[y][x] = 7 if y < top else 63 if y < top+3 else 16
+    for y in range(base-6,base+2):
+        field[y][x-1:x+1] = bytes([42 if y>base-6 else 7,16])
 # Give the stands a double tier and alternate team scarves. Keep the
 # referee's tile and the original foreground spectators' silhouettes.
 for y in range(20):
@@ -269,7 +291,7 @@ for y,line in enumerate(wordmark,1):
     intro[y][48:112]=bytes(63 if c=="#" else GREEN for c in line)
 
 # The original 16-line title includes the VolleyBall wordmark.
-# Reuse the large initials and lowercase strokes, opening the o on this grid.
+# Keep the V and lowercase strokes. Draw the remaining letters on the same grid.
 source=[]
 for y in range(16,32):
     source.append([pixel(title,title[6144+y//8*32+x//8],x%8,y%8)
@@ -280,24 +302,25 @@ def cut(left,width,columns):
                     else "." for i in range(columns)) for y in title_y]
 
 headline={
-    "4":["....##.","...###.","..####.",".##.##.","##..##.","#######","#######","....##.","....##.","...####"],
-    "v":[".....",".....",".....","##.##","##.##","##.##","##.##",".###.",".###.","..#.."],
-    "W":["####.###.####",".##...#...##.",".##...#...##.",".##..###..##.",".##..###..##.",
-         ".##..###..##.","..##.#.#.##..","..####.####..","..####.####..","...##...##..."],
+    "A":["...###...","...###...","..##.##..","..##.##..",".##...##.",".##...##.",".#######.","##.....##","##.....##","###...###"],
+    "t":[".....","..#..",".##..","#####",".##..",".##..",".##..",".##..",".##.#","..##."],
+    "a":cut(98,13,7),
+    "c":[".......",".......",".......","..####.",".##..##","##.....","##.....","##.....",".##..##","..####."],
+    "k":["###....",".##....",".##....",".##.###",".##.##.",".####..",".####..",".##.##.",".##..##","###..##"],
+    "4":[".....##..","....###..","...####..","..##.##..",".##..##..","##...##..","#########","#########",".....##..","....####."],
     "o":[".......",".......",".......","..####.",".######","##...##","##...##","##...##",".#####.","..###.."],
-    "m":["..........","..........","..........","###.###.##",".#########",".##..##.##",".##..##.##",".##..##.##",".##..##.##","###..##.##"],
-    "e":cut(49,13,7),
-    "n":[".......",".......",".......","###.##.",".######",".##..##",".##..##",".##..##",".##..##","###..##"],
-    "'":["##","##",".#","#.","..","..","..","..","..",".."],
-    "s":["......","......","......",".#####","##...#","####..","..###.","....##","#...##","#####."],
-    " ":["."]*10,
     "V":cut(0,16,9),
     "l":cut(33,7,4),
+    "e":cut(49,13,7),
     "y":cut(64,15,8),
-    "B":cut(81,14,8),
-    "a":cut(98,13,7)
+    "b":["###....",".##....",".##....",".#####.",".##..##",".##..##",".##..##",".##..##",".##..##","######."],
+    " ":["..."]*10,
 }
-words=[headline[c] for c in "4v4 Women's VolleyBall"]
+# Restore the bowl of the a and the opening of the e after downsampling.
+headline["a"][3:7]=[".####..","....##.",".#####.","##..##."]
+headline["e"][6]="##....."
+words=[headline[c] for c in "Attack 4 Volleyball"]
+assert all(len(part)==10 and len(set(map(len,part)))==1 for part in words)
 for y in range(10):
     row=".".join(part[y] for part in words)
     x=(160-len(row))//2
@@ -366,15 +389,15 @@ for k in range(0,850,2):
 
 # Precompose the demo's overlapping poses during the title. A frame sends
 # only rectangles that actually change. The live game still draws freely.
-# Store 150 patches in RAM bank 3 and up to 51 in hidden video columns.
+# Store 150 patches in bank 3. Leave the first 30 hidden columns of
+# pages 35..41 free for the celebration compositor. Pages 08..16 hold
+# live sprite backups, so they cannot retain any replay patches.
 def slot(i):
     if i < 150:
         return 0xa400 + i//25*15*256 + i%25*10
-    i -= 150
-    assert i < 51
-    if i < 45:
-        return 0x35a0 + i//9*15*256 + i%9*10
-    return 0x08c4 + (i-45)*10
+    i = i-150+3
+    assert i < 45
+    return 0x35a0 + i//9*15*256 + i%9*10
 
 def composite(team):
     result = bytearray(b"".join(field))
@@ -460,19 +483,68 @@ def emit(handle, name, values):
         print(",".join(map(str,values[i:i+32]))+",",file=handle)
     print("};",file=handle)
 
-with (WORK / "assets.h").open("w") as h:
-    emit(h,"replay",stream)
-    emit(h,"plans",plans+[0,0])
+def effect(start, stop):
+    return sound[start-1550:stop-1550]
+
+def impact_bank(h):
+    """Bake pitch and level changes into the sampled hits, never into the IRQ."""
+    bank = []
+    def index(row):
+        if row not in bank:
+            bank.append(row)
+        return bank.index(row) + 1
+
+    for name,start,stop in [("pointFX",1925,1937),("cheerFX",1960,2039)]:
+        emit(h,name,[index(waves[i-1]) if i else 0 for i in effect(start,stop)]+[255])
+
+    # Keep the original transients. A pass uses a softer, slower dig.
+    # Normalize each resampled peak to fit the six-bit output without clipping.
+    clips = []
+    for start,count,rate,peaks in [(1615,2,0.94,(18,26,35)),
+                                    (2084,3,0.82,(12,16,20,24)),
+                                    (2084,3,0.98,(26,31,36,41)),
+                                    (1862,6,1.00,(40,47,54,62))]:
+        src = [x for i in effect(start,start+count) for x in waves[i-1]]
+        for level,peak in enumerate(peaks):
+            speed = rate + level*0.055
+            row = []
+            for k in range(len(src)):
+                pos = k*speed
+                j = int(pos)
+                val = src[j] + (src[j+1]-src[j])*(pos-j) if j+1<len(src) else 3
+                # Return to the original quiet level at the end of the tail.
+                row.append((val-3)*min(1,(len(src)-1-k)/16))
+            gain = (peak-3)/max(row)
+            pcm = [round(3+x*gain) if x>=0 else round(3+x*min(1,gain)) for x in row]
+            assert min(pcm)>=0 and max(pcm)==peak
+            clips.append([index(pcm[j:j+64]) for j in range(0,len(pcm),64)]+[255])
+        if len(peaks)==3:
+            clips.append(clips[-1])
+    for i,clip in enumerate(clips):
+        emit(h,"hit%d"%i,clip)
+    print("const byte * const hitFX[]={"+",".join("hit%d"%i for i in range(len(clips)))+"};",file=h)
+    (OUT/"impacts.json").write_text(json.dumps([bank,clips]))
+    return bank
+
+def assets(h, reference):
+    if reference:
+        print("#define REFERENCE_REPLAY 1",file=h)
+        emit(h,"replay",stream)
+        emit(h,"plans",plans+[0,0])
+        emit(h,"demoFX",sound+[255])
+        for name,start,stop in [("serveFX",1615,1617),("digFX",2084,2089),
+                                ("smashFX",1862,1873),("pointFX",1925,1937),
+                                ("cheerFX",1960,2039)]:
+            emit(h,name,effect(start,stop)+[255])
+        bank = waves
+    else:
+        bank = impact_bank(h)
     emit(h,"elevation",[i*5//8 for i in range(128)])
     # Each page holds four consecutive 60 Hz waveforms, selected by wavX.
-    padded = waves + [[3]*64]*(-len(waves)%4)
+    padded = bank + [[3]*64]*(-len(bank)%4)
+    assert len(padded)<=112
     emit(h,"waves",[padded[k+i][j] for k in range(0,len(padded),4)
                     for j in range(64) for i in range(4)])
-    emit(h,"demoFX",sound+[255])
-    for name,start,stop in [("serveFX",1615,1617),("digFX",2084,2089),
-                            ("smashFX",1862,1873),("pointFX",1925,1937),
-                            ("cheerFX",1960,2039)]:
-        emit(h,name,sound[start-1550:stop-1550]+[255])
 print("Demo bytes",len(stream),"poses",len(shapes),"audio waves",len(waves))
 
 shutil.copyfile(ROOT / "games/block-shooter/game.ovl", WORK / "game.ovl")
@@ -487,9 +559,6 @@ shutil.copyfile(HERE / "game.c", WORK / "game.c")
 cc = Path(os.environ.get("GLCC_ROOT", MAIN / "toolchain/glcc-20251127-2.6.37")) / "lib/gigatron-lcc/glcc"
 compile_gt1 = runpy.run_path(str(ROOT / "scripts/build.py"))["compile_gt1"]
 compile_gt1.__globals__["BUILD"] = OUT
-compile_gt1(cc, WORK, "volleyball", "game.ovl", ["game.c", "draw.s", "audio.s"])
-binary = OUT / "volleyball.gt1"
-raw = binary.read_bytes()
 # Hide the streamed court until the title has been assembled. Pack its
 # top/bottom strips in columns 160..239, freeing these for scratch afterwards.
 strip = intro[:25] + intro[95:]
@@ -499,18 +568,25 @@ payload = bytearray(blank)
 for y, row in enumerate(field):
     data = row + (hidden[y] if y < 100 else b"")
     payload.extend(bytes([8+y,0,len(data)]) + data)
-game = raw[:-3] + payload + raw[-3:]
-layout = json.loads((OUT / "volleyball.gt1.map.json").read_text())
-for fragment in layout["fragments"]:
-    if fragment["name"] in ("waves","demoFX"):
-        assert 0x8800 <= fragment["start"] < fragment["end"] <= 0xa400
-    if fragment["name"] in ("silence","sound_irq","fx_stop"):
-        assert fragment["end"] <= 0x700
-layout["sha256"] = sha256(game).hexdigest()
-for suffix, data in [(".map.json", json.dumps(layout, indent=2).encode()), ("", game)]:
-    dest = OUT.parent / ("volleyball.gt1" + suffix)
-    if not dest.exists() or dest.read_bytes() != data:
-        tmp = WORK / dest.name
-        tmp.write_bytes(data)
-        tmp.replace(dest)
-print("Playable GT1:", dest, len(game), layout["sha256"])
+# Keep the fixed replay available to comparison tests only. The normal
+# browser program has no replay data and never leaves the live court.
+for reference, target in [(True, OUT / "reference.gt1"), (False, OUT.parent / "volleyball.gt1")]:
+    with (WORK / "assets.h").open("w") as h:
+        assets(h,reference)
+    compile_gt1(cc, WORK, "volleyball", "game.ovl", ["game.c", "draw.s", "audio.s"])
+    raw = (OUT / "volleyball.gt1").read_bytes()
+    game = raw[:-3] + payload + raw[-3:]
+    layout = json.loads((OUT / "volleyball.gt1.map.json").read_text())
+    for fragment in layout["fragments"]:
+        if fragment["name"] in ("waves","demoFX"):
+            assert 0x8800 <= fragment["start"] < fragment["end"] <= 0xa400
+        if fragment["name"] in ("silence","sound_irq","fx_stop"):
+            assert fragment["end"] <= 0x700
+    layout["sha256"] = sha256(game).hexdigest()
+    for suffix, data in [(".map.json", json.dumps(layout, indent=2).encode()), ("", game)]:
+        dest = target.with_name(target.name + suffix)
+        if not dest.exists() or dest.read_bytes() != data:
+            tmp = WORK / dest.name
+            tmp.write_bytes(data)
+            tmp.replace(dest)
+    print("Reference GT1:" if reference else "Playable GT1:", dest, len(game), layout["sha256"])

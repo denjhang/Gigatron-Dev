@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFileSync as read,writeFileSync as write} from 'node:fs';
-import {cpu,r,v,word,dir,screen} from './volleyball-boot.mjs';
+import {cpu,r,v,word,dir,screen} from './volleyball-boot.mjs?reference';
 
 const demo=JSON.parse(read(dir+'demo.json')), shapes=JSON.parse(read(dir+'shapes.json'));
 const [waves,ids]=JSON.parse(read(dir+'sound.json'));
@@ -36,7 +36,8 @@ function check(c) {
  if(k%75===0||k===124)write(dir+'pic'+k+'.raw',a);
  pk=k;n++;
 }
-for(let t=0;t<1450*104200;t++){
+// The test-only image goes straight from the title to the WebMSX capture.
+for(let t=0;t<3300*104200;t++){
  cpu.tick();
  if(t===50*104200){
   assert.equal(v("scene"),1);
