@@ -1,417 +1,203 @@
-# GT 功夫
+# GT Kung Fu · Build and test guide
 
-默认运行于 GT 128K7 Mode 2，移动动画目标 30 FPS，音乐、手柄和战斗逻辑按约 60 Hz 推进。保留 Mode 1 和单独的 WebNES 对照构建。以 Yie Ar Kung-Fu (Japan) (En) (Rev 1.4).zip 为参考，使用主仓库 WebNES 核对画面、动作、判定、敌人 AI、计分及音频时序。
+[Download both builds and the source](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.20-preview.2/GT-Kung-Fu-128K7-2026.12.20-preview.2.zip) · [Controls](../../README.md#controls) · [All eight screenshots](../../README.md#mode-1-screenshots) · [Frame rates](#performance)
 
-[打开本机 128K 网页模拟器](http://127.0.0.1:8767/?gt1=kungfu.gt1&watch=1&sd=0)。服务关闭后可在本工作树根目录运行 `python -I games/kungfu/serve.py`。模拟器会监视新构建并重载程序。按 PageUp 或点手柄 START 开始。Delete 出拳，Insert 出腿。如果网页提示声音暂停，请点击“启用声音”。
-
-## 当前发布版与截图
-
-[双版本 GT1 和游戏源码包](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.20-preview.1/GT-Kung-Fu-128K7-2026.12.20-preview.1.zip) · [查看全部 8 张 Mode 1 截图](../../README.md#mode-1-游戏截图) · [游戏逻辑](game.c) · [绘制](draw.s) · [音频](audio.s)
-
-| 第一关 · 飞踢 | 第三关 · 迎击锁链 |
+| Stage 1 · Wang | Stage 3 · Chen |
 | :---: | :---: |
-| ![Mode 1 飞踢](screenshots/wang.png) | ![Mode 1 锁链](screenshots/chen.png) |
+| ![Lee attacks Wang with a flying kick in Mode 1](screenshots/wang.png) | ![Lee counters Chen's chain in Mode 1](screenshots/chen.png) |
 
-## 视频模式与实测帧率
+**Mode 2 is the main optimization target.** Start with `kungfu.gt1` for regular play. The experimental `kungfu-mode1.gt1` lights three of every four scanlines, giving the brighter image above. Both files run on 128K7. Neither requires the original NES game at runtime.
 
-**推荐用 Mode 2 游玩。** 本分支以 Mode 2 的 30 fps 动作更新为主要优化目标。Mode 1 另做了绘制优化，画面更亮，但武器密集时更新更慢。两种模式各有一份 GT1，载入时选择，游戏菜单内无法切换。
+## Setup
 
-| 同一套五关自动演示，含奖励关 | Mode 2 · 默认 | Mode 1 · 实验版 |
-| :--- | ---: | ---: |
-| 每 4 条扫描线中的亮线数 | 2 | 3 |
-| VGA 输出刷新率 | 59.98 Hz | 59.98 Hz |
-| 动作更新预算（实际逻辑步数折半） | 29.93 次/秒 | 29.70 次/秒 |
-| **排除命中定格后的画面变化率** | **29.68 fps** | **23.43 fps** |
-| 全部活动段，含命中定格 | 21.79 fps | 20.01 fps |
-| 仅五场对战，含命中定格 | 21.30 fps | 20.90 fps |
-| 仅奖励关 | 24.70 fps | 14.71 fps |
-| 最大逻辑积压 | 13 拍 | 46 拍 |
+Run all commands from the top of the worktree or the extracted release, two directories above this file. The scripts find shared dependencies by walking **three levels up from that directory**. Use the layout below. The final directory name can vary.
 
-**怎样看这些数字？** 两版的显示器都以约 60 Hz 刷新。手柄和战斗逻辑按约 60 拍/秒推进，通常每两拍更新一次人物动作。表中 fps 直接比较相邻两次 VGA 输出的擂台区域，人物、兵器、浮字或火花有任何像素变化就计一帧。站立和命中定格会拉低读数，独立移动的武器又可能把读数推到 30 以上。两版都无法保证每秒有 30 张不同的画面。
+```text
+Gigatron-Dev/
+  games/
+    Yie Ar Kung-Fu (Japan) (En) (Rev 1.4).zip
+  toolchain/
+    glcc-20251127-2.6.37/
+  build/
+    WebNES/project/index_app.html
+    emulator/resources/gigatron.rom
+    worktrees/kungfu-release/
+      README.md
+      games/kungfu/
+      games/block-shooter/game.ovl
+      scripts/build.py
+      emulator/runjs/
+      tests/
+```
 
-**为什么 Mode 1 更亮却更慢？** 两版的游戏像素网格相同。Mode 1 每组多显示一条亮线，留给 CPU 合成人物和搬运画面的时间更少。打扇子时最容易看出差别。Mode 3 只在启动黑屏搬运图集时使用，没有可玩的帧率数据。WebNES 对照构建也使用 Mode 2。
+Use Python 3 with Pillow and Node.js 24. Keep the complete WebNES project next to its HTML entry point. The original game ZIP, GLCC, WebNES and the 128K7 emulator ROM are external dependencies. The release includes the web frontend and the game's build and test scripts.
 
-**两版分别做了哪些优化？**
-
-- Mode 2 把同一像素列内的半步移动合并绘制。锁链静止时复用背景，火球和飞镖移动时只更新受影响的区域。奖励关每两拍绘制一次。
-- Mode 1 在绘制跟不上时仍逐拍读取手柄，合并部分腾空动作和 Mu 俯冲的连续画面，保留起跳和命中的关键动作。奖励关也会减少重绘次数。队列最多可保留 64 拍输入，Mode 2 为 32 拍。积压时操作反馈会变慢。
-
-以上为 128K7 模拟器实测，统计范围排除了标题、开场、结算和转场。两版各采集 9,799 次刷新，均未检测到跨刷新传输、音乐中断漏拍或音效漏拍。尚未在实机上验证。
-
-### 如何复测
-
-先按下文准备构建依赖。在工作树根目录分别构建两个版本，再跑同一套无输入演示。最后一条命令会重新生成本页和分支首页的 8 张 PNG。
+### Build and run
 
 ```sh
 python games/kungfu/build.py
 python games/kungfu/build.py --mode 1
+python -I games/kungfu/serve.py
+```
+
+The first build uses WebNES to capture source frames, audio events and character poses. Allow extra time and disk space for this pass. Later builds reuse captures under `build/kungfu/`. Keep the server running and open [Mode 2](http://127.0.0.1:8767/?gt1=kungfu.gt1&watch=1&sd=0) or [Mode 1](http://127.0.0.1:8767/?gt1=kungfu-m1.gt1&watch=1&sd=0). The emulator watches the selected GT1 for changes.
+
+| Build option | Output under `build/` | Purpose |
+| --- | --- | --- |
+| Default | `kungfu-m2.gt1` and `kungfu.gt1` | Identical files for testing and the default web link |
+| `--mode 1` | `kungfu-m1.gt1` | The archive calls this file `kungfu-mode1.gt1` |
+| `--trial` | `kungfu-m2.gt1` | Test changes without replacing the watched `kungfu.gt1` |
+| `--reference` | `kungfu-ref.gt1` | Mode 2 comparison build with the original 40 demo instructions and audio lead-in |
+
+### Source map
+
+| File | Responsibility |
+| --- | --- |
+| [game.c](game.c) | Combat, controller input, enemy behavior, scoring, stage transitions and demo choreography |
+| [draw.s](draw.s) | Sprite drawing, background restoration and timed screen transfers |
+| [audio.s](audio.s) and [music.py](music.py) | Music data conversion, playback and effects |
+| [sample.py](sample.py) and [menu.py](menu.py) | Sampling NES artwork, glyphs and menu graphics |
+| [reference.mjs](reference.mjs) | WebNES input playback, frame capture and APU register traces |
+| [build.py](build.py) | Asset conversion, compiler invocation, memory layout and GT1 packaging |
+| [screenshots.mjs](screenshots.mjs) | Capture of the web emulator's VGA output |
+
+## Performance
+
+The target is one fighter animation update every two game ticks, or about 30 updates per second. A VGA refresh takes 104,200 cycles at 6.25 MHz, giving 59.98 Hz. Each demo run covers 9,799 refreshes. The table includes only active gameplay and excludes introductions, knockouts, results and scene changes.
+
+| Measurement | Mode 2 demo | Mode 1 demo | Mode 2 controller, 10 min |
+| --- | ---: | ---: | ---: |
+| Active refreshes | 5,052 | 5,069 | 20,705 |
+| Logic ticks per second divided by two | 29.93 | 29.70 | 29.97 |
+| Arena changes outside hit pauses | 29.68 fps | 23.43 fps | 39.05 fps |
+| Arena changes including hit pauses | 21.79 fps | 20.01 fps | 31.25 fps |
+| Fights only, including hit pauses | 21.30 fps | 20.90 fps | 31.49 fps |
+| Bonus round only | 24.70 fps | 14.71 fps | 23.86 fps |
+| Peak backlog in ticks | 13 | 46 | 15 |
+| Monitored transfers | 3,543 | 2,672 | 21,451 |
+| Continuous music intervals checked | 7,583 | 7,659 | 25,123 |
+| Sound effect updates checked | 1,997 | 2,113 | 6,940 |
+
+The [pressure test](../../tests/kungfu-pressure.mjs) compares rows 48 through 95 of the 160 × 120 arena with the previous VGA refresh. A changed pixel counts that refresh once. Dividing by the time spent in each group gives its visible change rate. A moving chain can register changes while Lee holds a pose. Hit pauses reduce the average. Compare the two demo columns to isolate the effect of video mode. The controller run follows a different route.
+
+The backlog is the difference between the interrupt tick count and the last processed combat tick. It excludes browser and display latency. Mode 2 buffers 32 input samples and Mode 1 buffers 64. A larger queue protects pending inputs, though the player can still feel a delay while the game catches up.
+
+- **Mode 2** combines half steps within a pixel column, reuses the background under a stationary chain and redraws only the affected area when a fireball or throwing star moves. It draws the bonus round every two ticks.
+- **Mode 1** keeps sampling input each tick. Under load it combines some consecutive airborne, walking and diving frames while preserving takeoff and impact. It also draws fewer bonus frames. The extra lit scanline leaves less time for the CPU to compose and transfer graphics.
+- **Mode 3** is used only to load graphics while the screen is blank at startup. The playable modes share the same pixel grid.
+
+None of these three runs detected a monitored transfer split across refreshes, inconsistent lit scanlines, a missed music interrupt or a missed effect update. Music checks exclude intentional silence between tracks. These are emulator checks and cannot rule out every possible overlap or measure physical speaker latency.
+
+### Reproduce the measurements
+
+Build both versions first. Run the commands in a second terminal if the web server is still running.
+
+```sh
 node tests/kungfu-pressure.mjs --demo
 node tests/kungfu-pressure.mjs --mode1 --demo
+node tests/kungfu-pressure.mjs
+```
+
+The reports are `pressure-demo.json`, `m1-pressure-demo.json` and `pressure-pad.json` under `build/kungfu/`. The ZIP includes copies in `reports/`. Each records the GT1 hash. In `groups`, compare `play` with `normal` to see the effect of hit pauses. The `fight` and `bonus` groups split the same active period by scene. These two ways of grouping the data overlap.
+
+The controller run starts at stage 99 through Options, wraps to 00 and clears stages 01 through 07. It tests the wrap directly. A complete uninterrupted run from stage 01 through 99 remains unverified.
+
+### Capture the screenshots
+
+```sh
 node games/kungfu/screenshots.mjs
 ```
 
-[压力测试](../../tests/kungfu-pressure.mjs)记录每次刷新之间经过的战斗逻辑步数，并对比擂台第 48 至 95 行。时长按 6,250,000 Hz 时钟和 104,200 周期一次刷新计算。每个区段的变化率等于该区段发生变化的刷新数除以区段总秒数。最大积压是时钟计数与已处理战斗拍数的最大差值，无法直接换算为按键到画面的延迟。
-
-在 `build/kungfu/` 查看 Mode 2 的 `pressure-demo.json` 和 Mode 1 的 `m1-pressure-demo.json`。其中 `groups.play` 为全部活动段，`normal` 排除命中定格，`fight` 和 `bonus` 分别统计对战和奖励关。两组划分存在重叠，不能相加。下文按开发阶段保留历史记录，旧版本数据仅供比较。
-
-[截图脚本](screenshots.mjs)在模拟器中载入 Mode 1，保持手柄无输入，从 VGA 的帧回调保存原始 640 × 480 像素。脚本检查每四行的亮线分布，保留扫描线，不裁切、不补画。截图与帧号的对应关系见脚本中的 `frames` 表。
-
-## 已验证的参考版本
-
-主仓库 games 下的 NES-Games-Disassembly-df2c8e55.zip 来自 https://github.com/cyneprepou4uk/NES-Games-Disassembly/tree/df2c8e55e7f13e5792482527db9e7c9e4a84c6e1/Yie%20Ar%20Kung-Fu 。bank_FF.asm 清单还原的 16384 字节 PRG 和 CHR_ROM.chr 的 8192 字节均与本地 ROM 完全一致。去头 CRC32 为 86CEFC12。工程 iNES 头对应整文件 0D526208，本地 NES 2.0 头对应 41088D5E。对拍保留本地原始文件头。
-
-## 离线原版回放
-
-在工作树根目录使用 Node 24 和 Python 3，执行以下命令。
-
-    node games/kungfu/reference.mjs 360
-    node games/kungfu/reference.mjs 420 wang build/kungfu/match
-
-第二条命令从第 0 帧开始计数，第 30 至 33 帧按 Start，第 285 帧起按右。也可把 wang 换为逐帧手柄字节的 JSON 数组文件，低位到高位为 A、B、Select、Start、上、下、左、右。指定输出目录时每帧保存 256×240 RGBA 和 2048 字节 RAM，trace.json 保存摘要、输入和 APU 寄存器写入。输出目录可省略以节省磁盘。
-
-无输入 360 帧摘要为 1816ca84d5ef4d02050d16989be3a0476aa04c1736f08fda83a9ca85ad8cf8fe。Wang 420 帧摘要为 345ad40a38c9e58db152dc5cf4538b6218155a2085a6bcee76d878e008a2f226。两者只验证原版采集。
-
-## 构建和运行
-
-本工作树位于主仓库 build/worktrees/kung-fu。需要主仓库中的游戏 ZIP、build/WebNES、build/emulator/resources/gigatron.rom 和 toolchain/glcc-20251127-2.6.37，以及 Python 的 Pillow。构建和测试从本工作树根目录执行。
-
-    python games/kungfu/build.py
-    node tests/kungfu-vga.mjs m2 hit --save --raster
-    node tests/kungfu-vga.mjs m2 match --save --raster
-    node tests/kungfu-vga.mjs m2 demo --raster --save
-    python tests/kungfu-sprites.py
-    node tests/kungfu-controls.mjs
-    node tests/kungfu-controls.mjs --interrupt
-    node tests/kungfu-controls.mjs --cycle
-    node tests/kungfu-loops.mjs m2 50
-    node tests/kungfu-audio.mjs
-    node --test tests/gamepad.test.mjs tests/audio-queue.test.mjs
-
-原有逐帧回归读取单独的 kungfu-ref.gt1，保留原版 40 条演示指令和音效前导静音。构建对照版或用 `--mode 1` 构建亮度较高的版本均不覆盖网页发布版。
-
-    python games/kungfu/build.py --reference
-    node tests/kungfu-vga.mjs ref demo
-    node tests/kungfu-replay.mjs
-    node tests/kungfu-replay.mjs --noise
-    node tests/kungfu-replay.mjs --round
-    node tests/kungfu-replay.mjs --win
-    node tests/kungfu-replay.mjs --tao
-    node tests/kungfu-replay.mjs --parry
-    node tests/kungfu-replay.mjs --dodge
-    node tests/kungfu-replay.mjs --chen
-    node tests/kungfu-replay.mjs --demo
-    node tests/kungfu-replay.mjs --pictures
-    python tests/kungfu-pictures.py
-
-网页的 build/kungfu.gt1 与 build/kungfu-m2.gt1 相同。开机黑屏搬运图集时使用 Mode 3，标题、演示、对战均使用 Mode 2。按 Start 开始，左右移动，下蹲，上跳，斜上方向跳过对手。A 出拳，B 出腿，跳起后 B 飞踢。参考画面、波表和测试文件保存在忽略目录 build/kungfu。首次采集需额外时间和磁盘空间。
-
-## 2026-12-20 投射物残影、完美奖励音效和无伤演示
-
-### 演示动作
-
-标题无操作约 5 秒，游戏按五位对手各自的手柄指令表自动打完整轮。第一关先近身引招，退步下蹲后反击。第二至第四关先拉开距离，等对方出手，分别用中拳、高踢或扫腿抵消三个高度的武器。第五关先下蹲，跃起反击 Mu 的俯冲。演示覆盖六种攻击动画和斜向、垂直、下落时出脚的三种飞踢时机。按键随时可以中止演示。
-
-为了使同一组输入在不同视频模式下都能重放，演示按战斗逻辑拍数生成固定的出招节奏。手动模式仍使用 GT 的随机字节和计时器。双方共用正常的碰撞、攻击窗口、硬直、扣血和计分逻辑。演示路线每轮重复，玩家手动游玩不受这组指令控制。
-
-Mode 2 连续两轮均以 79,000 分结束。五场战斗各扣血 0 格，打掉对手最后一格体力时也检查了主角血量。胜利后用剩余体力换分另计。第二、三、四关各完成 3 次抵消，奖励关 10/10。45 次命中中，飞踢 14 次、高踢 6 次、扫腿 8 次、其他拳脚 17 次。首版第五关连续跳跃造成积压，改为退步、下蹲和起跳反击后，Mode 2 五关演示峰值从 34 拍降至 13 拍，Mode 1 从 133 拍降至 46 拍。
-
-| 五关演示 | 每秒逻辑步数 ÷ 2 | 每秒擂台变化 | 排除定格后的每秒擂台变化 | 跨刷新传输 | 音乐或音效漏拍 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Mode 2 | 29.93 | 21.79 | 29.68 | 0 | 0 |
-| Mode 1 | 29.70 | 20.01 | 23.43 | 0 | 0 |
-
-### 残影与声音
-
-原来的站立和半步移动优化会跳过旧投射物的擦除，导致火球和飞镖的底图包含上一帧的像素。现在先处理投射物，再判断能否跳过人物绘制。回归从菜单选关，后退 26 拍后站定，共跑 600 拍。从 VGA 输出检查两人身体以外的投射物颜色，单发宽度最多四列。旧版第二关有 20 次超宽，第四关有 50 次。新版 Mode 1 和 Mode 2 两项均为零。此检测不覆盖与人物重叠的像素。
-
-同帧对比还发现主角向左退步时会留下一排肤色小点。奇数位置的拳尖占到人物图块第 14 列，后退时还需擦除第 15 列。将普通步行的 14 列复制区右移一列，并补足近身时两个手部像素段。第二、四关分别检测到 35 和 43 帧适于检查退步的画面，修复后均未发现残点。
-
-奖励关结算时已停止背景音乐，PERFECT 音效原本还会把旋律推进一拍，第一路方波重新发声后无法衰减。现在只启动第 10 号音效，普通胜利音乐仍由中断推进。旧版出现 90 次方波误响。新版本两种视频模式下方波误响均为零，保留奖励提示音后测到 65 次四声道静音。另在尾段连续 35 次刷新逐时钟检查 OUTX 高四位，最大值与最小值之差从 1 降为 0。
-
-    node tests/kungfu-pressure.mjs --tao
-    node tests/kungfu-pressure.mjs --lang
-    node tests/kungfu-pressure.mjs --demo
-    node tests/kungfu-vga.mjs m2 demo --raster
-    node tests/kungfu-controls.mjs --cycle
-
-Mode 1 压力测试另加 `--mode1`。本轮发布的 Mode 2 GT1 为 64,231 字节，SHA-256 为 `fc6d8c8f18174a6e546335c53122ba3dc7ca4d299a225de5f678dc4c6b8b6f9d`。
-
-## 2026-12-20 每五关踢锣与扫描测试
-
-用本地 WebNES 记录日版 Rev 1.4 第五关、第十关击败 Mu 后的行为。主角庆祝、结算后走到 X=64，跳出 25 步，第 14 步在 (120,147) 触锣，落地位置为 X=164。GT 使用同一跳跃表、飞踢精灵和锣面图案。声音在触锣步启动，两路脉冲各持续 92 拍，噪声持续 93 拍。为避免锣面拷贝覆盖空中精灵，GT 落地后才开始移动锣面，比原版晚约 24 拍，振幅为一个 GT 像素。音色受 GT 波形和噪声表限制。
-
-第五、十关手柄过关测试均检测到 57 次锣边变化，随后分别进入第六、十一关。第五关另测飞踢收尾。十分钟手柄从第 99 关进入 00，再打完 01 至 13。50 局加一次演示共 92,253 帧。连续两次演示得分 43,100 和 50,100，奖励关中断后可回到第一关。两路战斗音乐各核对 1,792 拍，手柄命中和受击的火花各连续显示 39 帧。
-
-| Mode 2 测试 | 每秒逻辑步数 ÷ 2 | 每秒擂台变化 | 最大积压（拍） |
-| --- | ---: | ---: | ---: |
-| 第三关固定输入 | 29.97 | 38.99 | 9 |
-| 第三关到奖励关 | 29.92 | 35.56 | 8 |
-| 五关演示 | 29.97 | 21.19 | 12 |
-| 十分钟手柄 | 29.96 | 27.47 | 15 |
-
-统计仅含活动战斗和奖励关。擂台变化按 VGA 输出中第 48 至 95 行与上一刷新有差异计数，包含锁链、火花和武器。十分钟手柄去掉命中定格后每秒变化 35.36 次。19,420 次被监测的传输没有检测到跨帧或亮行差异。音乐启用时 30,960 个时钟间隔均为 104,200 周期，9,031 次音效更新没有检测到漏拍。曲间停顿和切场静音另计。这些是模拟器结果，尚未做实机验证。
-
-复现踢锣、第三关和回环压力测试可运行以下命令。
-
-    node tests/kungfu-vga.mjs m2 options 5 win --raster --save
-    node tests/kungfu-vga.mjs m2 options 5 fly --raster
-    node tests/kungfu-vga.mjs m2 options 10 win --raster --save
-    node tests/kungfu-pressure.mjs --chen
-    node tests/kungfu-pressure.mjs --bonus
-    node tests/kungfu-pressure.mjs --demo
-    node tests/kungfu-pressure.mjs
-
-Mode 2 发布 GT1 的 SHA-256 为 `e1fc13020bab936a26c847785cfa0504b0373d305f45e718888251be33851b5b`。
-
-### Mode 1 实验版
-
-用 `python games/kungfu/build.py --mode 1` 构建，压力测试命令另加 `--mode1`。单独生成带 `m1-` 前缀的报告。手柄按原频率采样，画面有积压时合并部分相邻的跳跃、走位和武器绘制。扩大高矩形的扫描保护时间，奖励关结束时将全宽复制拆为两块。
-
-| Mode 1 测试 | 优化前每秒逻辑步数 ÷ 2 | 本次每秒逻辑步数 ÷ 2 | 本次每秒擂台变化 | 最大积压（拍） |
-| --- | ---: | ---: | ---: | ---: |
-| 第三关固定输入 | 25.93 | 29.78 | 28.87 | 19 |
-| 第三关到奖励关 | 21.64 | 29.74 | 27.87 | 16 |
-| 五关演示 | 27.66 | 29.68 | 18.72 | 42 |
-
-五关演示、命中和受击通过，两个火花各 39 帧。三条压力路线的亮行差异、跨帧传输、音乐时钟异常和漏音效计数均为零。演示在第四关积压 42 拍，约 0.70 秒。单独把 Mode 1 缓冲扩为 64 拍后，这段输入可完整保留。扩容没有降低响应延迟。五关演示的实际画面变化从每秒 24.65 次降到 18.72 次，牺牲了一部分动作中间帧，不能称为稳定 30 FPS。
-
-以下两项仍未达到原有验收标准，保留测试断言。
-
-- 固定输入能击败陈并完整显示 8 次飞踢得分，但峰值 19 拍，要求低于 16 拍。
-- 实时手柄击败陈后进入奖励关并到达第四关。8 种武器方向均可见，奖励关只采到 257 次活动刷新，要求超过 300 次。
-
-## 2026-12-20 陈的锁链与空中得分
-
-默认 128K7 Mode 2。手柄和模拟时钟约 60 Hz，表中把逻辑步数折半，便于和 30 FPS 目标比较。擂台变化按连续两次 VGA 输出的第 48 至 95 行是否不同计数，锁链、武器和特效也会造成变化。积压是扫描到最后一行时中断计数与已处理输入的差，不能直接当作按键到画面的延迟。
-
-    python games/kungfu/build.py --trial
-    node tests/kungfu-pressure.mjs --chen
-    node tests/kungfu-pressure.mjs --bonus
-    node tests/kungfu-pressure.mjs --demo
-    node tests/kungfu-pressure.mjs
-    node tests/kungfu-audio.mjs --trial
-
-| 路线 | 活动刷新数 | 逻辑步数折半 / 秒 | 擂台变化 / 秒 | 最大积压（拍） |
-| --- | ---: | ---: | ---: | ---: |
-| 第三关固定输入 | 1652 | 29.97 | 38.81 | 9 |
-| 第三关实时手柄 | 1479 | 29.97 | 37.64 | 8 |
-| 第三关之后的奖励关 | 304 | 29.79 | 26.83 | 3 |
-| 五关无人演示 | 5444 | 29.97 | 20.43 | 12 |
-| 十分钟手柄实战 | 25451 | 29.97 | 27.78 | 17 |
-| 实战扣除命中定格 | 18926 | 29.66 | 34.86 | 17 |
-
-固定回放取自 8b7768b 的 1,650 次手柄采样。锁链绘制和还原由 2,399 次降至 1,774 次，最大积压由 18 拍降至 9 拍。空中背景保存由 431 次 22×15 变为 454 次 20×14，保存总量由 142,230 字节降至 127,120 字节。同一录制在旧版打赢第三关，新版在录制结束时还没打赢。按场上位置实时出招的手柄能打赢并通过奖励关。固定回放验证负载，实时路线验证过关。
-
-陈的架势和锁链没变时保留两行画面。跳到高处时只更新人物，生成资源时校验原版跳跃轨迹和全部 16 个空中图案的边界。旋转中的背景链在人物前裁短，攻击链的长度、判定和回收时机保持原样。一个中间版本在第 77 行出现两次亮线不一致。飞踢的 300 改为按原图案的 24 个亮点写入，避开第 73 至 77 行的扫描。固定回放核对了 7 次完整浮字。
-
-十分钟手柄由 99 关回到 00 关，打赢到第 12 关，共 14 胜。峰值在第 8 关第 23012 次刷新，积压 17 拍，缓冲容量 32 拍。旧版全活动段的擂台变化为 24.79 次/秒，本版为 27.78 次/秒，含定格仍低于 30。最低人物图案匹配率为 56.1%，包含重叠和命中特效。检查了 19,859 次可见传输，未发现跨帧传输或亮线不一致。图案匹配和扫描检查无法证明所有姿态均无遮挡。十分钟路线只测试了从第 99 关跨过回环的过程，未从第一关连续打到第 99 关。
-
-音乐启用期间的 31,558 个间隔均为 104,200 个时钟周期，音效更新 8,966 次，未检测到漏拍。WebNES 双脉冲各核对 1,792 拍。转场静音段另计，未测实体扬声器。另跑 50 局手柄和一局演示共 91834 帧，五关演示 49100 分。附加 Mode 1 构建通过，旧版与本版的 Mode 1 hit 检查都在第 243 帧遇到静态擂台断言，人物从第 242 帧已开始移动。该亮度模式未作为本次发布版本。
-
-GT1 SHA-256 为 4bec7cfd0fb9b8daf41502028d00af0f59c15d65a783950b4c639b2d7bca1500。以下为历史测量。
-
-## 2026-12-20 奖励关的武器绘制和输入积压
-
-运行以下测试前先构建 Mode 2。带 `--trial` 的音频检查直接读取候选版本，方便在更新网页前检查音量、音高和占空比。
-
-    python games/kungfu/build.py --trial
-    node tests/kungfu-pressure.mjs --bonus
-    node tests/kungfu-pressure.mjs --demo
-    node tests/kungfu-pressure.mjs
-    node tests/kungfu-controls.mjs --cancel-bonus
-    node tests/kungfu-audio.mjs --trial
-
-`--bonus` 通过 OPTIONS 选择第三关，用同一套手柄策略打到第四关。手柄根据对手和武器位置作出反应。两版的实际按键序列和回合时长会不同，表中只比较奖励关部分。另两条路线为无人演示和从 99 关开始的十分钟手柄实战。
-
-| 区段 | 逻辑步 | 刷新次数 | 最大积压（拍） | 逻辑步数折半 / 秒 | 擂台变化 / 秒 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| b2e3c71 奖励关 | 306 | 333 | 27 | 27.56 | 25.22 |
-| 本版奖励关 | 302 | 304 | 3 | 29.79 | 26.83 |
-| 本版演示活动段 | 5,431 | 5,435 | 12 | 29.97 | 20.28 |
-| 本版手柄活动段 | 25,329 | 25,352 | 18 | 29.96 | 24.79 |
-| 手柄活动段去掉命中定格 | 17,987 | 18,341 | 18 | 29.41 | 31.20 |
-
-在每次有效扫描末尾，用垂直中断时钟减去战斗已处理的输入时钟，记录最大的差值。每拍约 16.67 毫秒，上版 GT1 的手柄环形缓冲只有 16 格。长测曾出现 17 拍积压，所以本版扩为 32 格并按链接后的实际容量检查溢出。十分钟测试的峰值发生在第 3 关（全局刷新序号 11,641）。扩大缓冲可以防止覆盖旧输入，积压期间仍会延迟响应。在单独从第三关开始的测试中，奖励关之前的陈战积压峰值从 9 拍升至 18 拍。逐帧复核显示，跃过陈后落地、转向时达到峰值，之后逐渐追上。还需要减少空中人物和链条的重复绘制。这个差值不含显示设备和网页输入延迟。擂台变化包括武器和特效，原版的停顿和命中定格会使画面变化率低于逻辑更新率。
-
-中路武器的图案占原始单元第 2 至 12 行（从 0 计），此前远距离送显只有 8 行。现按原卡掩码缓存 4 个 12×11 和 4 个 7×7 的旋转姿势，复用奖励关期间闲置的前进和防御动作存储区。离李至少 30 个 GT 像素时，从实际 VGA 输出匹配武器前景，旧版只匹配到 4 个旋转姿势，新版匹配到全部 8 个。中途退出并手动重开时逐字节验证缓存恢复。距离大于 32 个 NES 像素时省去身体框精测，构建时检查原版碰撞框范围。奖励关命中时先触发声音，再写分数。
-
-开局第 126 帧，换场等待曾让两个脉冲声道的音量包络晚一拍。现先处理已到期的音频。两路分别与 WebNES 的 97 和 121 个音符对齐。十分钟手柄实战击倒 14 名对手，最后击败第 12 关。检查了 22,737 次有像素变化的战斗区拷贝、31,375 个连续音乐更新间隔和 8,865 次音效流更新，未发现跨刷新拷贝、亮线不一致或播放中断漏更。全程平均每秒 30 张不同的画面仍未达到。最低匹配的第 13,434 帧仍可见飞踢和得分、链条局部重叠。测试不能排除全部遮挡，未测实体机和扬声器。
-
-下文是前一版的测试口径和历史数据。
-
-## 2026-12-20 Mode 2 音视频压力测试
-
-默认版将高踢、空中穿越、浮字到期时重叠的人物、奖励关结果和选项文字先画在屏外。换场用 videoTable 隐藏正在解包的画面，人物和背景就绪后再映射到屏幕。扣血时避开血条所在的扫描线。出招先直接启动音效，随后由垂直中断更新旋律和音效流。中断遇到前台正在安装新音效时只更新旋律，防止同时改写两路音效指针。
-
-在工作树根目录运行以下命令。
-
-    python games/kungfu/build.py --trial
-    node tests/kungfu-pressure.mjs --demo
-    node tests/kungfu-pressure.mjs
-    node tests/kungfu-vga.mjs m2 options 5 win --raster
-    node tests/kungfu-vga.mjs m2 options 5 fly --raster
-
-两条压力测试都从冷启动开始，按 6.25 MHz 和每次 VGA 刷新 104,200 个时钟计时。演示不输入按键。手柄由 OPTIONS 选择 99 关，然后连续输入 35,989 拍，约 600.009 秒。两者都不修改运行中的游戏内存。结果保存在 build/kungfu/pressure-{demo,pad}.json，人物匹配度最低的画面保存在同目录的 worst-{demo,pad}.scan。
-
-| 测试 | 活动段逻辑步数折半 / 秒 | 擂台画面变化 / 秒 | 扣除命中定格后变化 / 秒 | 监测的有效拷贝 | 等间隔旋律更新 | 音效流更新 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 无人演示 | 29.91 | 20.16 | 26.15 | 3,462 | 7,580 | 1,862 |
-| 十分钟手柄 | 29.80 | 23.77 | 29.68 | 20,605 | 31,035 | 9,503 |
-
-画面变化按 VGA 输出第 48 至 95 行与前一次刷新逐像素比较，包含双方动作、兵器和特效。只统计活动段，剔除标题、开场、倒地结算和换场。命中定格、等待出招和保持一个姿势会降低变化率。两拍一帧的逻辑预算约为 29.99 FPS，实测包含定格的画面变化率仍低于 30。表中各项均按对应区段的总时长计算。
-
-演示在第 327 次刷新自动开始，五关都能看到胜利笑脸，奖励关十件全中。手柄从 99 关经 00 关打到第 14 关，共击倒 16 名对手。手柄战斗段不含奖励关时，每秒逻辑步数折半为 29.97，奖励关为 27.83。音效启动过程中有 3 次中断避开前台写指针。双机对照测得挥击、命中、受击到数字端口 OUTX 的首次差异分别为 2,727、3,085、4,712 时钟，折合 0.44、0.49、0.75 毫秒。
-
-扫描检查从第三次刷新起对比全屏 160×120 的两条亮线，并按写入时刻判断战斗区域的拷贝是否跨刷新。额外用角色掩码寻找大面积缺失，要求至少一张主角姿势匹配过半，允许火花和数字覆盖部分像素。不同亮线、监测到的跨刷新拷贝及播放期间的中断漏拍均为零。该方法不能排除所有遮盖。第 19,396 次刷新时，李向左飞踢与 100 分得分字样和陈的锁链重叠。用所有候选坐标复核，111 个前景像素中 91 个与飞踢模板一致，其余 17 个是黄色、3 个是白色，仍可见局部覆盖。停乐、换场及前台启动音效单独计数。网页队列在 44.1 和 48 kHz 下分别模拟十分钟，每 31 次回调有一次间隔 28 毫秒，其余为 8 毫秒，未发现欠载、丢样或调度断点。没有测量实体机或扬声器。
-
-以下为此前版本的实验记录，帧号与耗时只适用于当时的构建。
-
-## 2026-12-20 Mode 2 招式轮换、奖励关和操作响应
-
-标题空闲 300 拍后，普通难度自动开局。演示只发手柄指令，走正常的判定、受击、计分、扣命、音乐和胜利流程。对陶、陈、郎先保持距离，等火球、链锤或飞镖接近再用拳脚拦截。演示失去全部备用命后在当前关续打，击败第五关 Mu 后回标题，自动得分不改最高分。按方向、A、B、SELECT 或 START 中止，在标题按 START 可开新局。OPTIONS 的 DEMO MODE 可关闭待机自动开局。
-
-按 Rev 1.4 的攻击精灵编号轮换。每组六招各用一次 $02 直拳、$03 中踢、$05 飞踢、$06 扫腿、$07 高踢和 $08 蹲拳。方向加 A 仍显示 $02。空中 $04 是收腿姿势，$05 是伸腿攻击。演示覆盖斜跳上升出腿、原地跳延长出腿和下落时出腿。按 B 出飞踢后可按住 A 延长伸腿。轮换按发招计数，允许落空，格挡飞行物单独处理。
-
-击败陈后进入 BONUS STAGE。使用原卡 $FD07 的投掷序列和 $FD47 的物件图块，上中下三路可同时飞来。每件 200 分，全中再加 5,000 分。第一轮演示先向左挪步，分开处理第七、第八件。手动不操作会被击倒，显示命中数后进入第四关，保留备用命。GT 实测从进入奖励关到切换第四关，站桩 548 拍，演示全中 1,131 拍。投掷和结果动画时长与 NES 仍有差别。
-
-飞踢得分按 $E141 计算伸出的脚在屏幕上的位置。左向先减去攻击框宽度，按半分辨率换算，再从击中位置左侧四个 GT 像素开始画首位。300 使用透明字模，浮字消失时重合成空中人物和地面，避免擦掉裤腿。胜利笑脸仍从原卡 $E2 的两个位平面采样，保留双眼和嘴角。
-
-运行带 `--save` 的演示和 `python tests/kungfu-sprites.py`，查看 `build/kungfu/fighters-atlas.png` 和 `build/kungfu/win/victories.png`。前者列出 71 格人物动作，包括同一动作在奇偶坐标的采样，核对 26 对镜像，第二至五关逐格并排显示 WebNES 和 GT。后者取五次击倒后第 270 拍的 VGA 输出，与 WebNES 胜利表情对照。扫描测试在两条亮线上分别核对笑脸的 25 个像素和擂台上方的空中背景。
-
-Mode 2 每行检测第 0、2 两条亮扫描线。步行时同一像素列的两次移动合并送显，受击抖动每两拍换姿势，判定和特效仍逐拍执行。换关的整行拷贝、浮字清除和第一帧飞镖也避开扫描线。陈的链击会占用首次抖动更新，缓存延后一次再复用。
-
-实测直走接敌 F285–324 的 40 次 VGA 刷新内，李所在区域变化 20 次。近身动作、兵器和特效可能连续刷新，站立和命中定格会保持多帧。两次打击火花分别在 F302–340 和 F332–370 可见，得分在 F341–369 可见。执行上面的两次 --save 和逐帧对拍后运行 kungfu-pictures.py，可查看 build/kungfu/match/mode2-vga.png。
-
-本次冷启动第 26 帧标题完整，第 327 帧检测到自动开局，第 534 帧双方可见。五次击倒分别在 F1403、2759、4203、6835、8492。完整演示中，3,448 次有像素变化的拷贝未跨刷新，亮线无差异。连续播放的 7,263 个音乐更新间隔均为 104,200 时钟，没有漏拍。倒地停乐和切换场景的间隔另计。八个按键各按一帧都能退出，松键到演示标志清除为 1 至 33 拍，另需重画标题。
-
-第一关采样 869 帧，粉裤至少 19 像素，蓝裤至少 29 像素。完整演示中有 4 次飞踢命中、10 次高踢命中、7 次扫腿命中，其他招式命中 24 次。测试检查六张攻击精灵持续至少五拍、三种飞踢、三关成功拦截、奖励关 10 件全中和五次胜利笑脸。用 `node tests/kungfu-vga.mjs m2 demo --save --raster` 后运行 `python tests/kungfu-sprites.py`，可查看 `build/kungfu/demo/attacks.png` 中的 VGA 实拍裁切。
-
-挥击跳过原有 7 拍静音。出招、命中、被击中和打掉飞行物时直接启动音效。kungfu-controls.mjs 让两台模拟器接收同样的输入，其中对照机在触发后将第 3、4 声道静音一帧。按 6.25 MHz 从音效请求或扣血到 OUTX 首次不同，挥击 2665、命中 12265、受击 9112 时钟，约 0.43、1.96、1.46 毫秒。该指标不含手柄轮询、浏览器、声卡和扬声器延迟。
-
-网页载入功夫时使用 10 毫秒音频块，启动时预排 40 毫秒。短按至少保留一个串口采样周期。音频队列在 44.1 和 48 kHz 模拟时钟下通过测试，内置浏览器试玩时音频设备一直显示 suspended，未验证实际扬声器延迟。以下 Mode 1 数据为先前构建记录。
-
-## 2026-12-20 早期 Mode 1 音视频同步
-
-参考 codex/contra-research 的屏外合成和按扫描位置送显。128K7 的 BLIT 从底行开始写，Mode 1 按区域宽高和 videoY 给拷贝留出时间。行走、锁链和浮字用较短的等待窗口，宽动作等扫描线离开擂台。受击时复用两张合成画面，只刷新抖动区域。倒地和胜利动作只复制两人所在的区域，避免整片地面搬运超过一帧。输入已排队且步行姿势和像素列相同时，省去一次半步重绘。
-
-第二至五关的正反动作改放在扩展存储区 3 的三行三列。首次切换对手时镜像 $C800–$DFFF 的脉冲程序和音序数据，使中断在搬运动作时也能访问相同内容。构建检查链接地址，选关测试核对镜像和动作。五关对战和胜利曲用帧中断推进两路脉冲，音效仍由主循环触发。演示按原规则关闭背景音乐。
-
-    node tests/kungfu-vga.mjs m1 demo --raster
-    node tests/kungfu-vga.mjs m1 hit --raster
-    node tests/kungfu-vga.mjs m1 match --raster
-    node tests/kungfu-vga.mjs m1 options 3 --raster
-    node tests/kungfu-vga.mjs m1 options 4 special --raster
-    node tests/kungfu-vga.mjs m1 options 5 win --raster
-    node tests/kungfu-vga.mjs m1 options 4 retry --raster
-
-普通选关可填 1–5，special 和 win 分别测第四、五关。探针按本库 128K7 ROM 的指令地址记录 pulse0 入口、BLIT 写入和 VGA OUT。以 VSYNC 和每行 200 时钟计算擂台第 56–95 行各变化像素首次可见的刷新。一次拷贝有像素分属不同刷新时计一次 splits，另比对同一行的三条亮扫描线。下表分母是有可见变化的受测拷贝数，未覆盖所有直接写像素的路径和多个拷贝间的组合。
-
-| 回放 | cf61bb1 跨刷新拷贝 | 本版跨刷新拷贝 |
-| --- | ---: | ---: |
-| 40 条演示指令 | 203/482 | 0/502 |
-| 直走受击 match | 27/116 | 0/113 |
-| 踢中对手 hit | 10/73 | 0/68 |
-
-演示战斗段从 1105 帧增至 1174 帧，约多 1.15 秒。场地画面变化 459 次，粉裤、蓝裤最少分别为 23、21 像素。两组打击火花分别在 F332–370、F301–339 连续可见 39 帧，得分在 F340–368 可见 29 帧。
-
-五关各采集 480 帧，均有 480 次音序更新，479 个间隔均为 104200 时钟（约 16.67 毫秒）。旧版第三关有 94 个间隔超过 156300 时钟，最长 284420 时钟（约 45.5 毫秒）。第四、五关特殊攻击、胜利和换关回放中，中断连续播放期间无漏拍或不等间隔。irqMiss 和 uneven 只统计中断接管音乐的时段，原始 late 和 max 也含倒地后停曲与转场。仿真测量不包含浏览器和声卡的缓冲延迟。
-
-## 早期 Mode 1 实测
-
-参考魂斗罗分支 185b1f5 的屏外合成和 VGA 采集方式。功夫没有卷轴，生成器合并擂台重复静态行，通过 videoTable 释放 $2400 到 $37FF 共 20 页。跳跃时先在屏外恢复旧位置，再叠入新姿势。越身、落地、转向和受击都先合成人物和兵器。王击中李时会缓存两张交替抖动的画面，火花和人物一同送显。手柄中断保留最近 16 拍。早期仅第一关对战由中断推进旋律，切换占空比时保存 ROM 的 sysArgs7，避免破坏进行中的 BLIT。
-
-按 128K7 ROM 的 OUT 引脚采集，每帧检查 104200 个时钟，Mode 1 每行检查三条亮扫描线。以可见裤色作为整个人物消失的检测指标，任一亮扫描线组在整个场地找不到对应颜色即计一次，排除上方固定灯笼。不同模式在当时均运行全部 40 条演示指令，耗时有差异。
-
-| 自动演示 | 采样帧 | 无粉裤帧 | 无蓝裤帧 | 粉裤不足 16 像素 |
-| --- | ---: | ---: | ---: | ---: |
-| Mode 2 对照 | 1023 | 33 | 0 | 56 |
-| 旧绘制仅切 Mode 1，开发时留样 | 1007 | 206 | 27 | 228 |
-| 早期 Mode 1 | 1051 | 0 | 0 | 2 |
-
-这个指标不能排除局部撕裂。早期演示中粉裤最少还有 10 个像素，蓝裤最少 21 个。1051 帧内场地画面变化 518 次，包含原版停顿和定格。单帧出腿和直走挨打分别检查 142 和 182 帧，均未检出裤色消失。两组可见火花各连续 39 帧，分别为 F301–339、F332–370，比 WebNES 晚 1 和 2 帧。得分 200 在 F340–368 连续出现 29 帧。用原卡 $D2–$D5 的独立笔画采样为三枚 3×5 数字，保留两枚零的中空。王侧脸的单扫描线尖端按眼窝方向裁掉一个多余格。对照图为 build/kungfu/match/mode1-vga.png。
-
-两路脉冲音序 1792 拍和 64 种噪声起点通过。Mode 1 尚未复现 Mode 2 的整条胜利输入路线。相同脚本前四次命中一致，第五次交手起分歧，Mode 1 在 F1301 失去一命，F1609 重开。下方早期的过关、对手和逐帧显存数据均来自 Mode 2。
-
-## 画面对照
-
---pictures 还会导出两次命中前后各 41 帧的 GT 显存。运行 tests/kungfu-pictures.py 后查看 build/kungfu/match/impact-comparison.png。左组为李踢中王，右组为王踢中李，每组左侧 WebNES、右侧 GT。按命中前一帧、首帧、命中后第 4 帧、末帧和消失后第一帧排列。帧号放在截图外，图中没有补画特效。
-
-原版 OAM 第 6 号精灵在第 300 至 338 帧使用 $F1，第 330 至 368 帧使用 $EF。两条轨迹分别运行，每条检查 39 帧。对照上一帧写入的 OAM 坐标和图块选择，检查 GT 上实际显示的火花起点、颜色、中心与四角。逐像素检查覆盖这两次命中的特效，整幅对战图另计误差。
-
-原版 256×240 画面按 2∶1 转成 128×120，在 160×120 的 GT 画面中左右各留 16 像素。--pictures 读取 WebNES 的 match 手柄轨迹，在 128K7 仿真器运行 GT1 并导出实际显存。最后一条命令在 build/kungfu/match 生成 compare-25.png、compare-140.png、compare-240.png、compare-290.png、compare-330.png 和 fighters.png。左边是 WebNES 原像素，右边是同帧 GT 显存，分别整数放大 2 倍和 4 倍。前三帧另与转换后的整屏逐像素比较。
-
-原先统一对 2×2 色块取多数色，会吞掉笔画空隙和人物内部的暗线。sample.py 沿用本库魂斗罗按笔画选择原图采样点的做法。英文和数字取自 WebNES 画面的 8×8 字符及原版 CHR 数字，字宽仍为 4 像素，3 列显示笔画，1 列留空，字高 5 像素。“功夫”两格由原图各 16×16 采样到各 8×8，保留牌匾原有位置和尺寸。窗格、瓦片和砖缝按图案周期选取采样点，标题图案按覆盖率取色。
-
-人物和动作直接用原版帧与 OAM，按四邻域区分轮廓和内部明暗，不增加精灵面积。GT 每个 RGB 分量只有四档，原版李和王的肤色 (255,210,176) 直接量化会偏粉。现在用浅暖色 (255,255,170) 和金棕色 (255,170,85) 表现亮部与边缘，实际偏黄。--pictures 检查李在站姿和移动时的双眼间隔、王侧脸的暗点，以及三张实战截图内是否还出现原先的粉色。没有更改模拟器、系统 ROM 或碰撞框。
-
-## 标题和自动演示
-
-标题沿用本库 GT 魂斗罗的 64×9 Gigatron 标识和菜单字体，保留原作标题图案及 © 1985 KONAMI，底行署名 DENJHANG & CODEX 2026。上下或 SELECT 移动手形光标，A 或 START 确认。LEVEL 2 目前提高近身出招概率并使用更快的步频。进入 OPTIONS 后，左右切换音效、音乐、演示开关或起始关卡，音频行按 A 试听，关卡行按 A 前进五关，B 返回。设置只在本次运行中保留。
-
-运行 `node tests/kungfu-vga.mjs m1 options 3` 从冷启动操作菜单，核对标题完整画面、音效和音乐寄存器、关闭自动演示后等待 320 帧、选择第三关并进入对战。该测试不改模拟器内存。
-
-标题完整显示后，连续空闲 300 个视频帧（约 5 秒）自动进入游戏。按住方向键会暂停计时，松开后重新计满 5 秒。在标题按 PageUp 或 START 直接开局。实战中左右加 B 可高踢。
-
-仅 --reference 构建使用本地 Rev 1.4 的 $D70A 至 $D732 指令表。李在动作和硬直结束后读取下一条指令，王由当前 AI 控制。对照版按原版演示规则播放动作音效，关闭背景音乐，不扣血、不加分。标题等待时间按本项目要求改为 300 帧，WebNES 原版从第 3 帧标题到第 259 帧进入演示。
-
-早期对照构建的 --demo 从冷启动测得第 20 帧标题完整，第 320 帧触发，第 331 帧开始第一条指令。第 1384 帧执行完 40 条指令并退出。测试还检查演示字样和上下画面、血量、分数、音效、返回标题、按住方向键后松开及 A 退出后手动开局。对齐 WebNES 第 262 帧首条指令，首跳 55 帧内，李的横坐标或王的姿势在原版第 285、291、299、307 帧有差异，李横坐标最大差 4 个 NES 像素。原版第 1270 帧结束演示，双方整段时长仍有差异。
-
-## 声音对拍
-
-沿用魂斗罗在 GT 上的 16 档噪声步进、ROM 二值噪声表、逐帧轮换 wavX、三角波 16 级幅度、脉冲 DAC 曲线及 82% 音乐余量设置。功夫自己的音高、包络和音效序列从本地 Rev 1.4 提取。每帧中断更新时钟和噪声读序，两个可玩版本在对战和胜利时还推进旋律。音效使用第 3、4 声道。
-
-音乐用交替斜跳的手柄输入让原版第一关持续到第 1850 帧。以 WebNES 实际 APU 写入为准，比较 GT ROM 中的音量、发声音高和占空比波表。第 30 帧 Start，第 32 帧起音，第 112 帧保持一帧，第 1825 帧重启。全轮 1792 个音序时钟，两路分别 97、121 次音符写入。另查噪声波表保持不变及全部 64 种 wavX 读序。
-
---noise 在 GT ROM 内将前三声道静音，按 HSYNC 采集 OUTX 高四位。WebNES 独立重放同一组 $400C 至 $400F 写入，每帧 29781 个 CPU 时钟。生成 hit-gt.wav、hit-webnes.wav、hurt-gt.wav 和 hurt-webnes.wav。试听文件各自去直流并归一化，仅适于比较音色和起止，音量由寄存器测试单独核对。两台机器的采样时钟和噪声源不同。
-
-noise-ab.wav 将上述片段依次拼接，先播放两遍命中，再播放两遍受伤，每遍按 WebNES、GT 顺序排列。功夫的挥空声由三角波产生，单独的噪声试听中不含这一声部。常规回放还逐帧检查三角波和噪声通道的有效频率字、衰减、静音及打断时机。
-
-## 当前范围
-
-第一关 Wang 可交手。以每帧 104200 个 GT 时钟运行，标题 Start 闪烁对拍覆盖第 32 至 111 帧。介绍画面在 GT 第 121 帧完成，原版第 117 帧完成。第 237 帧完成擂台画面。直跳和飞踢在完整 160×40 对战区域比较，保留逐帧像素差异统计。测试另覆盖行走、出招、蹲攻、复位、转身、命中、血条、得分及浮字。固定 Wang 姿势的回放仅供提取素材。
-
-命中闪光来自 OAM 的 $EF、$F1 图块，李受击抖动 22 帧。王在连续四次进攻后前进一步。近身提前出招使用 GT 熵字节代替 NES 空闲循环计数，时点会有偏差。--round 在按 Start 后不操作，实测九次受击、倒地、扣除一条备用命并重新进入擂台。
-
---win 使用固定按键，无内存干预。GT 第 1415 帧击败 Wang，最后一拳后得 1600 分，余一格体力加 800 分，第 1829 帧切到第二关。与 WebNES 各自获胜的回放按最后一击对齐，随后 304 帧的两路脉冲音量、发声音高和两路音效控制值一致。第二关介绍整屏、开打前除分数之外的画面通过对拍。相同输入下双方第 299 帧均命中王，GT 第 366 帧再次命中王，原版第 371 帧由李受击。两段获胜回放的前置按键不同。
-
-第二关从各自获胜的回放进入。--win 不移动时，陶的位置和姿势从第 1956 帧到第 2178 帧一致，第 2179 帧首次分歧。下列三组测试从第 1952 帧起使用相同的手柄输入，逐帧检查火球高度、横坐标、图块、双方伤害和音效寄存器。
-
-- --tao 持续按左。第 2053 帧发出中段火球，第 2090 帧李受伤。
-- --parry 在按左时于第 2068 帧按 A。第 2078 帧出拳消掉火球，加 100 分，陶不掉血。第 2115 帧发出上段火球，第 2155 帧命中李。第 2079 至 2152 帧之间抽取 45 帧，比较 160×22 区域的全部像素，包括火花、浮字以及第二枚火球离手后的轨迹。
-- --dodge 第 2084 帧改按上，下一帧继续按左。检查到第 2111 帧，李跳过火球，没有受伤。
-
---chen 使用固定手柄输入连续打过王和陶。第 2645 帧无伤击败陶，第 3147 帧转入陈，结算后共 15600 分。WebNES 用 spar2 独立打过前两关，第三关从第 3603 帧开始对齐，两边不按键。原版第 3731 至 3912 帧逐帧检查陈的位置、姿势、链节数、链头横坐标、受伤和音效，前两次命中在原版第 3789、3863 帧。介绍与首轮链击共取 38 帧画面，除双方获胜路线导致的计分和最高分区域外，量化像素差为 0。
-
-### 第四、五关和下一轮
-
-手动游戏依次对战 Wang、Tao、Chen，进入奖励关，再对战 Lang、Mu。打赢 Mu 后保留分数和命数，从第 06 关继续循环。每五关切换屋顶、门柱和地砖的调色表，四轮后颜色循环。用原卡 $E892 步频表调整移动，随轮次提升近身出招概率，郎在奇数轮交换中低路飞镖。OPTIONS 可选 01 至 99 和 00，00 代表第 100 关。后续对手的决策、跳跃判定、最终失败流程与原版仍有差异。郎同屏最多一枚飞镖，穆飞扑的高度和决策仍有简化。
-
-用 `node tests/kungfu-vga.mjs m2 options 3 bonus --raster` 从选关打倒陈，验证不操作时的奖励关结算和进入第四关。用 `node tests/kungfu-vga.mjs m2 options 16` 检查第四套配色，也检查了 6、11、21、100。WebNES 采集支持 `--stage=3 --bonus` 及 `--stage=6` 等选关参数。这些采集会写入 NES 选关状态，和正常手柄输入的回放分开。
-
-为腾出代码空间，低频的精灵遮罩以连续像素段存入扩展内存第三个 bank，装载时通过 120 行各 96 个不可见字节搬运。高频动作仍走快速绘制。舞台颜色只在装载背景时替换，保留铜锣、窗户和人物的配色。
-
-在原版进入介绍画面时，WebNES 的素材采集脚本可用 `--stage=4` 或 `--stage=5` 选定对手，用 `--late-atlas` 固定动作。独立采集只为提取图像，原版连续通关对拍仍使用原始输入。GT 按原姿势的有效范围裁切，用两个 4 位调色板索引存一字节，关卡介绍期间在第 3 个扩展存储区展开正反方向。测试从 GT 内存读取 35 个动作的两个朝向，与压缩前的采样像素逐行核对。Mu 飞扑保留原动作的宽度。Lang 飞镖来自原版 CHR 的 $D0、$D1 两帧，Mode 1 在人物姿势不变时以一次 5×5 复制更新飞行位置。
-
-以下命令从 GT 冷启动操作设置和手柄，验证特殊攻击、命中、过关与循环。选关测试未修改 GT 的游戏内存。第四、五关的通关测试是 GT 控制器回归，尚未完成这两关整局的 WebNES 同输入对拍。
-
-    node tests/kungfu-vga.mjs m1 options 4 special
-    node tests/kungfu-vga.mjs m1 options 5 special
-    node tests/kungfu-vga.mjs m1 options 4 win
-    node tests/kungfu-vga.mjs m1 options 5 win
-    node tests/kungfu-vga.mjs m1 options 4 retry
-
-选关开场另取 WebNES 第 240 帧，保留双方人物，不固定动作。GT 第四关开场 19,200 个像素全部一致。第五关有 9 个像素不同，位于 Mu 手臂暗线和白裤上缘。retry 回放在第四关耗尽三条命，核对剩余命数和返回标题的完整画面。正常构建会更新网页模拟器，开发时用 `python games/kungfu/build.py --trial` 可单独构建供测试的 GT1。
-
-早期 64,493 字节构建按 Start 后不动，王的位置和姿势从第 238 帧至第 624 帧一致，第 625 帧首次分歧。按可见帧计算，GT 九次受击在 756、830、906、982、1060、1134、1206、1282、1362 帧，WebNES 为 746、818、892、966、1046、1122、1194、1268、1348 帧。GT 倒地后完成六次抬脚，两种姿势分别与原版量化图比较，稳定期 160×20 区域的较小差值为 0。重开后含剩余命数的整屏与原版一致。此处比较姿势和重开画面，双方倒地时刻仍差 14 帧。
-
-直跳 57 帧中 27 帧全区一致，单帧最多差 11 像素。越身飞踢 101 帧中 35 帧全区一致，单帧最多差 99 像素。普通攻击、高踢和蹲攻各 83 帧李的局部画面完全一致。命中王和被王击中各取连续 45 帧，160×20 区域逐帧平均分别差 9.69 和 6.73 像素，血条、得分及声音检查通过。
-
-## 批量回归
-
-默认 Mode 2 的 GT1 为 61,735 字节，SHA-256 为 `4878696aa432425da496323035f24b4c17d67ef59efaedcb9e32f6247c0df6ab`。50 局第一关手柄测试 3 胜 47 负，另加一次无人输入五关通关，共 91,511 帧。倒地采样 5,398 帧，站桩 121 帧与参考姿势匹配，抬腿六次。未检出人物裤色消失、奖励残字、同步周期或图集异常。另跑 `--cycle`，第一轮在第 8,962 拍结束，重绘与待机共 314 拍后重新开始，第二轮在第 18,068 拍结束。两轮分别得 50,100 和 49,200 分，均完成三关拦截和十件全中。第四关 retry 共 5,736 拍，1,167 次有效拷贝未检出跨刷新。
-
-早期 Mode 1 的 GT1 为 63,934 字节，SHA-256 为 `3563e5b40bc4ba170667f27d3730800d972562f8447952a61e54f537dd9aabbd`。50 次第一关开局加完整演示共 82,465 帧，3 胜 47 负。倒地采样 5,263 帧，站桩样本 110 帧与参考姿势匹配，抬腿六次。整批未检出人物裤色消失、得分残字、同步周期或图集异常。第四关另跑三次倒地，5,288 拍后回到标题，1,126 次受测拷贝未跨刷新。
-
-运行 `node tests/kungfu-loops.mjs m2 50`。每局从正常开机开始，只注入控制器输入，不修改游戏内存。四个工作线程分别执行模拟器。每局运行到一次胜负结算和过场，另跑完整自动演示。相同策略在画面时序改变时可产生不同输入，逐局实际按键和异常帧保存在 build/kungfu/loops/ 下以 GT1 哈希命名的目录中。按键值是已按下的 GT 按钮位，编号 -1 为演示，0 为无操作倒地。
-
-倒地后缓存两张腿姿，只换 20×8 区域，保留原作六次抬腿。站桩回放将每次扫描的亮线逐一与 WebNES 两张 160×20 倒地参考画面对照。跳跃时清理屏外背景中分数占用的三行，防止数字随旧位置恢复。测试检查非跳跃且浮字结束后空白带、裤色、同步周期和图形数据完整性。胜利表演同样在屏外绘制。
+The script loads the Mode 1 build, leaves the controller idle and saves eight 640 × 480 PNGs to `games/kungfu/screenshots/`. The `frames` table maps VGA frame numbers to filenames. The capture checks the scanline pattern and writes the emulator's original pixels without cropping or retouching.
+
+## Gameplay and regression tests
+
+### Five-stage demo
+
+After 300 idle refreshes at the title, the demo starts with music. Holding a direction delays the countdown. The demo uses scripted inputs and repeatable opponent timing. Manual play uses the GT's random byte and timer. Both paths use the same hit detection, recovery, damage and scoring rules.
+
+Lee retreats and ducks against Wang, counters three weapons each from Tao, Chen and Lang and jumps to answer Mu's dive. The routine uses six attack animations and three timings for flying kicks. In two consecutive Mode 2 runs Lee finished with 79,000 points each time. The checks distinguish combat damage from remaining health converted to bonus points after victory.
+
+```sh
+node tests/kungfu-controls.mjs
+node tests/kungfu-controls.mjs --interrupt
+node tests/kungfu-controls.mjs --cancel-bonus
+node tests/kungfu-controls.mjs --cycle
+node tests/kungfu-vga.mjs m2 demo --raster --save
+node tests/kungfu-vga.mjs m1 demo --raster
+```
+
+### Projectiles, chains and bonus weapons
+
+```sh
+node tests/kungfu-pressure.mjs --tao
+node tests/kungfu-pressure.mjs --lang
+node tests/kungfu-pressure.mjs --chen
+node tests/kungfu-pressure.mjs --bonus
+node tests/kungfu-vga.mjs m2 options 3 bonus --raster
+```
+
+- Tao's fireballs and Lang's throwing stars used to leave pixels behind when both fighters stood still. The renderer now restores the old background before deciding whether to skip the fighters. The 600-tick tests retreat for 26 ticks, then stand still. They detect projectiles wider than four columns away from the fighters. The former 20 and 50 failures fell to zero in both builds. The checks exclude pixels hidden by fighters.
+- The fixed Chen recording measures chain drawing, input backlog and the complete 300-point flying-kick popup. The adaptive controller test plays through Chen and the bonus round. The tests check all eight weapon orientations.
+- The PERFECT jingle used to advance a stopped melody by one tick, leaving a pulse channel active. Starting effect 10 alone eliminated the 90 unwanted pulse observations. Both builds showed 65 silent four-channel samples after the jingle and no change in the upper four OUTX bits over the last 35 monitored refreshes.
+
+### Later stages and the gong
+
+```sh
+node tests/kungfu-vga.mjs m2 options 4 special --raster
+node tests/kungfu-vga.mjs m2 options 4 retry --raster
+node tests/kungfu-vga.mjs m2 options 5 win --raster --save
+node tests/kungfu-vga.mjs m2 options 5 fly --raster
+node tests/kungfu-vga.mjs m2 options 10 win --raster --save
+node tests/kungfu-vga.mjs m2 options 16
+```
+
+Every five stages, the background palette changes and Lee keeps his score and lives. The four palettes repeat after twenty stages. Stage 00 represents stage 100. Opponents move faster in later rounds. Lang throws one star at a time, and Mu's dive height and decisions are simplified. Full identical-input WebNES comparisons for Lang and Mu remain open.
+
+After defeating Mu, Lee walks to X = 64 and jumps for 25 steps. He strikes the gong on step 14 at NES coordinates (120, 147) and lands at X = 164. Both pulse channels play for 92 ticks and noise for 93. To avoid overwriting the airborne sprite, the GT starts moving the gong after landing, about 24 ticks later than the NES. Tests at stages 05 and 10 detected 57 changes at the gong's edge and verified entry into stages 06 and 11.
+
+### Sprite and controller checks
+
+```sh
+python tests/kungfu-sprites.py
+node tests/kungfu-vga.mjs m2 hit --save --raster
+node tests/kungfu-vga.mjs m2 match --save --raster
+node tests/kungfu-loops.mjs m2 50
+node --test tests/gamepad.test.mjs tests/audio-queue.test.mjs
+```
+
+The sprite test covers 71 cells and 26 mirrored pairs. The batch test cold-boots each round, drives only the controller and runs one unattended demo. Four workers save actual inputs and any suspect frames under `build/kungfu/loops/` by GT1 hash. The checks cover knockdown poses, six leg lifts, stale score pixels, missing fighter colors, sync timing and sprite data integrity.
+
+## NES reference and audio
+
+The reference is the Japanese **Rev 1.4** release. The 16,384-byte PRG and 8,192-byte CHR match the [disassembly at df2c8e55](https://github.com/cyneprepou4uk/NES-Games-Disassembly/tree/df2c8e55e7f13e5792482527db9e7c9e4a84c6e1/Yie%20Ar%20Kung-Fu). The headerless CRC32 is `86CEFC12`. The local NES 2.0 file has CRC32 `41088D5E`, while the disassembly's iNES header gives `0D526208`.
+
+```sh
+node games/kungfu/reference.mjs 360
+node games/kungfu/reference.mjs 420 wang build/kungfu/match
+```
+
+The second command presses Start on frames 30 through 33 and holds Right from frame 285. Replace `wang` with a JSON array of controller bytes for a custom replay. From least to most significant bit the buttons are A, B, Select, Start, Up, Down, Left and Right. An output directory enables 256 × 240 RGBA captures, 2,048 bytes of RAM per frame and a trace of inputs and audio writes.
+
+The converter samples original glyph strokes, tile patterns and sprite outlines. It preserves a blank column in each four-pixel letter and digit. Each character on the arena sign uses an 8 × 8 grid sampled from a 16 × 16 source. Warm yellow highlights and gold edges approximate skin tones within the GT palette. The screenshot and collision tests use the same emulator ROM as regular play.
+
+```sh
+node tests/kungfu-audio.mjs
+python games/kungfu/build.py --reference
+node tests/kungfu-vga.mjs ref demo
+node tests/kungfu-replay.mjs
+node tests/kungfu-replay.mjs --noise
+node tests/kungfu-replay.mjs --round
+node tests/kungfu-replay.mjs --win
+node tests/kungfu-replay.mjs --tao
+node tests/kungfu-replay.mjs --parry
+node tests/kungfu-replay.mjs --dodge
+node tests/kungfu-replay.mjs --chen
+node tests/kungfu-replay.mjs --demo
+node tests/kungfu-replay.mjs --pictures
+python tests/kungfu-pictures.py
+```
+
+Only the reference build uses the NES demo instruction table at `$D70A–$D732`. The release builds use the five-fight musical demo. Reference tests compare attack timing, health, scores, projectiles, chain links, selected pixel regions and audio registers. Different enemy decisions can cause the same inputs to diverge. Comparisons after a win align the final hit of each successful replay.
+
+The music test checks 1,792 ticks on each pulse channel, covering 97 and 121 note writes. The noise test compares all 64 starting positions. The generated `noise-ab.wav` alternates WebNES and GT recordings of hits and damage. The clips are normalized separately for timing and timbre comparison. The GT waveform and noise generator still sound different from the NES. Physical audio output remains untested.

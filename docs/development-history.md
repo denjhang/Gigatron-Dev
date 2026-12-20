@@ -629,3 +629,9 @@ Mode 1 合并积压的动作绘制，优化飞镖和奖励武器的描画，修�
 两版重新跑完五关演示，各采集 9,799 次刷新。Mode 2 是主要优化目标，排除命中定格后每秒擂台画面变化 29.68 次，含定格 21.79 次，奖励关 24.70 次。Mode 1 对应为 23.43、20.01 和 14.71 次。两版测试均未检出跨刷新传输或中断、音效漏拍。数据来自模拟器，尚未验证实机。
 
 预览包 `kungfu-2026.12.20-preview.1` 包含默认版和 Mode 1 的 GT1、功夫源码、构建脚本、测试及三份压力测试统计。用包内源码和主仓库的本地依赖在独立目录从零构建，两个 GT1 均与网页服务返回的版本逐字节一致。Mode 2 为 64,231 字节，Mode 1 为 65,061 字节。仓库 verify.py、18 项输入和音频测试、71 个精灵单元和 26 组镜像均通过。
+
+## 2026-12-20 - GT Kung Fu Preview 2 in English
+
+The [branch README](../README.md) and [build and test guide](../games/kungfu/README.md) now cover both builds in English. The guide separates current measurements from earlier experiments. The [historical engineering log at 990c23e](https://github.com/denjhang/Gigatron-Dev/blob/990c23ec3ec8a5fbf9f90f252082939937200cec/games/kungfu/README.md) preserves the original run-by-run records. Preview 2 has its own tag so the source snapshot and release ZIP both include the English guides.
+
+Compared all 56 files in the two release ZIPs. Only the two Markdown files differ. Both GT1 binaries, all eight Mode 1 images and the three JSON reports match Preview 1 byte for byte. Checked 32 local links and anchors and compared the published frame rates with the reports. The repository verification suite, 18 input and audio tests, 71 sprite cells and 26 mirror pairs passed. No gameplay or hardware changes were made. Hardware measurements remain outstanding.
