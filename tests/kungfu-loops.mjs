@@ -31,9 +31,11 @@ function play(seed){
  function random(n){rnd=(Math.imul(1664525,rnd)+1013904223)>>>0;return (rnd>>>8)%n;}
  function input(){
   if(demo||ko)return 255;
-  if(f<238)return f>=30&&f<34?239:255;
+  // Release builds unpack the menu before accepting the first edge.
+  const start=vars.autoPlay===undefined?30:42;
+  if(f<start+208)return f>=start&&f<start+4?239:255;
   const d=v('enemy')-v('leeX'),towards=d>=0?1:2;
-  const t=f-238,style=seed%10;
+  const t=f-start-208,style=seed%10;
   if(style===0)return t<Math.floor(seed/10)*7?254:255;
   if(style===1)return 255^towards;
   if(style===2||style===3)return 255^(Math.abs(d)>27+Math.floor(seed/10)?towards:
@@ -103,7 +105,11 @@ function play(seed){
    last=out;col++;
   }
   if(!seen&&v('enemy')===152&&v('leeX')&&f>180)seen=f;
-  if(demo&&seen&&!v(auto?'autoPlay':'demo')){ended=f;break;}
+  if(auto&&v('stageNumber')===6&&v('autoPlay')){ended=f;break;}
+  if(demo&&seen&&!v(auto?'autoPlay':'demo')){
+   if(auto)issue('returnedToTitle');
+   ended=f;break;
+  }
   if(ended&&f>ended+135)break;
  }
  if(!seen||!ended)issue('unfinished');
@@ -122,7 +128,7 @@ if(!isMainThread){
  const seeds=[-1,...Array.from({length:count},(_,i)=>i)];
  const all=[],n=Math.min(4,seeds.length);
  await Promise.all(Array.from({length:n},(_,i)=>new Promise((done,fail)=>{
-  const w=new Worker(new URL(import.meta.url),{workerData:seeds.filter((_,k)=>k%n===i)});
+  const w=new Worker(new URL(import.meta.url),{argv:process.argv.slice(2),workerData:seeds.filter((_,k)=>k%n===i)});
   w.on('message',result=>{
    all.push(result);
    console.log(result.seed,result.f,result.blows.at(-1),result.down,result.legs,result.pink,result.blue,result.stale,result.issues);

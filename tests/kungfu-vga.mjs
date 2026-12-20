@@ -411,6 +411,12 @@ function measure(f){
  if(process.argv.includes('--save'))write(dir+scene+'/'+f+'.scan',pic);
  frames++;
 }
+// Align the NES input recording after the extra title unpack on GT.
+// The idle demo and reference build always start at cold boot.
+if(!demo&&vars.autoPlay!==undefined){
+ cpu.inReg=255;
+ for(let t=0;t<12*104200;t++)cpu.tick();
+}
 for(let f=0;f<(auto?26000:demo?1850:trace.length);f++){
  const b=demo?0:trace[f].buttons;
  cpu.inReg=255^((b&8?16:0)|(b&128?1:0)|(b&64?2:0)|(b&2?64:0)|(b&1?128:0)|(b&16?8:0)|(b&32?4:0));
@@ -429,6 +435,8 @@ for(let f=0;f<(auto?26000:demo?1850:trace.length);f++){
   if(line===514&&col===196)measure(f);
   last=val;col++;
  }
+ // The musical demo now enters stage 06 instead of exiting at the gong.
+ if(auto&&wins.length===5&&v('stageNumber')===6)break;
  if(demo&&start>=0&&!running())break;
 }
 report();
@@ -459,7 +467,8 @@ if(vars.autoPlay!==undefined){
    }
    assert.deepEqual([...audible],wins,'audible music in each fight');
    assert.equal(v('level'),1);
-   assert.equal(v('autoPlay'),0);
+   assert.equal(v('stageNumber'),6);
+   assert(v('autoPlay'));
   }else{
    assert.equal(commands,40);
    assert.equal(v('demo'),0);

@@ -1,6 +1,6 @@
 # GT Kung Fu · Yie Ar Kung-Fu for Gigatron 128K7
 
-**[Download both GT1 files and the source code](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.20-preview.3/GT-Kung-Fu-128K7-2026.12.20-preview.3.zip)** · [Browse the source](games/kungfu/) · [Compare frame rates](#video-modes-and-frame-rates) · [Controls](#controls)
+**[Download both GT1 files and the source code](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.20-preview.4/GT-Kung-Fu-128K7-2026.12.20-preview.4.zip)** · [Browse the source](games/kungfu/) · [Compare frame rates](#video-modes-and-frame-rates) · [Controls](#controls)
 
 Take on Wang's staff, punch through Tao's fireballs and dodge Mu's diving attack. After the third fight, try to knock down all ten weapons in the bonus round. Beat all five opponents and Lee leaps up to kick the gong before the next round begins.
 
@@ -28,12 +28,14 @@ Load one GT1 file on a Gigatron or emulator with 128K7 support. The video mode i
 
 | Build | Best for | Local web emulator |
 | --- | --- | --- |
-| [kungfu.gt1](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.20-preview.3/kungfu.gt1) · Mode 2 | Smoother movement and faster responses | [Play Mode 2](http://127.0.0.1:8767/?gt1=kungfu.gt1&watch=1&sd=0) |
-| [kungfu-mode1.gt1](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.20-preview.3/kungfu-mode1.gt1) · Mode 1 | The brighter picture shown above | [Play Mode 1](http://127.0.0.1:8767/?gt1=kungfu-m1.gt1&watch=1&sd=0) |
+| [kungfu.gt1](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.20-preview.4/kungfu.gt1) · Mode 2 | Smoother movement and faster responses | [Play Mode 2](http://127.0.0.1:8767/?gt1=kungfu.gt1&watch=1&sd=0) |
+| [kungfu-mode1.gt1](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.20-preview.4/kungfu-mode1.gt1) · Mode 1 | The brighter picture shown above | [Play Mode 1](http://127.0.0.1:8767/?gt1=kungfu-m1.gt1&watch=1&sd=0) |
 
 The local links require the [web server](#run-the-local-web-emulator) on your computer. If the browser pauses audio, click the audio button in the emulator.
 
-**Leave the title screen idle for five seconds** to watch a full run with music. Lee backs away, ducks, jumps and rotates through punches and kicks. He counters three attacks each from Tao, Chen and Lang, hits all ten bonus targets and clears all five fights without taking damage. Press a controller button to exit the demo. The demo repeats a choreographed sequence. In manual play, opponents vary their timing.
+**Leave the title screen idle for five seconds** to start a continuous demo with music. Lee fights through stage 99, beats Mu on stage 00 and enters 01 again. He kicks the gong every five stages and keeps playing until you press a controller button. The demo keeps its own score and leaves your high score alone.
+
+The opponents change pace as the rounds advance. Watch Lee duck under Wang's staff, intercept incoming weapons and switch between diagonal, vertical and descending kicks. He shifts position in the bonus round to counter all ten throws. Manual play uses variable opponent timing.
 
 ## Controls
 
@@ -50,26 +52,26 @@ Hold left or right and press B for a high kick. Use **OPTIONS** to try music and
 
 ## Video modes and frame rates
 
-Both builds ran the same five-stage demo, including the bonus round. The emulator recorded 9,799 VGA refreshes per build. The gameplay measurements exclude the title, introductions, results and transitions.
+The opening samples cover 9,799 VGA refreshes each. Both include the first five opponents, the bonus round and part of stage 06. The demo keeps playing after this sample. The gameplay measurements exclude the title, introductions, results and transitions.
 
 | Measurement | Mode 2 · Default | Mode 1 · Experimental |
 | :--- | ---: | ---: |
 | Lit scanlines per group of four | 2 | 3 |
 | VGA refresh rate | 59.98 Hz | 59.98 Hz |
-| Game logic, two ticks per update | 29.93 updates/s | 29.70 updates/s |
-| **Arena changes outside hit pauses** | **29.68 fps** | **20.86 fps** |
-| All active play, including hit pauses | 21.79 fps | 18.03 fps |
-| Five fights only, including hit pauses | 21.30 fps | 18.58 fps |
-| Bonus round only | 24.70 fps | 14.79 fps |
-| Largest backlog of unprocessed ticks | 13 ticks | 27 ticks |
+| Game logic, two ticks per update | 29.93 updates/s | 29.64 updates/s |
+| **Arena changes outside hit pauses** | **29.22 fps** | **20.28 fps** |
+| All active play, including hit pauses | 21.28 fps | 17.54 fps |
+| Fights only, including hit pauses | 20.72 fps | 17.97 fps |
+| Bonus round only | 24.79 fps | 14.85 fps |
+| Largest backlog of unprocessed ticks | 13 ticks | 28 ticks |
 
 **What counts as a frame?** The game samples controls and advances combat at about 60 ticks per second. Fighters normally move every two ticks. The fps rows count refreshes where at least one arena pixel changed since the previous refresh. A pause on impact or a held stance lowers this number. A chain, spark or score moving independently can push it above 30. Neither build delivers 30 distinct pictures every second.
 
 **Why does Mode 1 slow down?** Both builds use the same pixel grid. Lighting a third scanline leaves less CPU time to draw fighters and copy pixels. Mode 1 combines some consecutive frames during jumps and dives to keep up. The difference is easiest to see in the bonus round. Mode 3 only runs while the screen is blank at startup to load graphics.
 
-A ten-minute Mode 1 demo test covered four full runs, all 20 fights without damage and four perfect bonus rounds. All 25 title label restores and 2,060 sampled grounded scores were complete.
+**Continuous play** ? Both builds passed a full run from 01 through 99, 00 and back to 01 in the emulator. Each run covered 101 wins without damage and 20 perfect bonus rounds. Pressing Start after the wrap returned to the title.
 
-A separate ten-minute Mode 2 controller test cleared stages 99, 00 and 01 through 12. It averaged 29.96 logic updates per second and 28.53 arena changes per second. The two demo runs and the controller test detected no monitored transfers split across refreshes or missed music or effect ticks. These are emulator results. Physical hardware remains untested.
+In ten minutes of Mode 1 video capture, the emulator checked 1,870 grounded score samples. A separate wall test monitored Mu's dives and retreats in both video modes. All 3,746 samples preserved the right pillar. Physical hardware remains untested.
 
 ## Run the local web emulator
 
@@ -81,6 +83,6 @@ python games/kungfu/build.py --mode 1
 python -I games/kungfu/serve.py
 ```
 
-The [release ZIP](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.20-preview.3/GT-Kung-Fu-128K7-2026.12.20-preview.3.zip) includes both GT1 files at the top level, [game logic](games/kungfu/game.c), [graphics](games/kungfu/draw.s), [audio](games/kungfu/audio.s), build scripts, the emulator frontend, tests and five JSON reports in `reports/`. Rebuilding requires a local copy of the NES game, WebNES, GLCC and the other dependencies listed in the guide. The archive excludes the original game, emulator ROM and external tools.
+The [release ZIP](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.20-preview.4/GT-Kung-Fu-128K7-2026.12.20-preview.4.zip) includes both GT1 files at the top level, [game logic](games/kungfu/game.c), [graphics](games/kungfu/draw.s), [audio](games/kungfu/audio.s), build scripts, the emulator frontend, tests and five JSON reports in `reports/`. Rebuilding requires a local copy of the NES game, WebNES, GLCC and the other dependencies listed in the guide. The archive excludes the original game, emulator ROM and external tools.
 
-[Build and test guide](games/kungfu/README.md) · [SHA-256 checksums](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.20-preview.3/SHA256SUMS.txt) · [PT3 player documentation](https://github.com/denjhang/Gigatron-Dev/blob/codex/kung-fu/README-PT3.md)
+[Build and test guide](games/kungfu/README.md) · [SHA-256 checksums](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.20-preview.4/SHA256SUMS.txt) · [PT3 player documentation](https://github.com/denjhang/Gigatron-Dev/blob/codex/kung-fu/README-PT3.md)

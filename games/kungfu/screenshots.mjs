@@ -22,16 +22,16 @@ const gt=read('build/kungfu-m1.gt1');
 loadGt1(cpu,new DataView(gt.buffer,gt.byteOffset,gt.byteLength));
 const dir='games/kungfu/screenshots/';
 const frames=new Map([
- [120,'title'],
- [640,'wang'],
- [842,'score-200'],
- [1066,'score-300'],
- [1935,'tao'],
- [3420,'chen'],
- [5150,'bonus'],
- [5945,'lang'],
- [7465,'mu'],
- [8725,'gong'],
+ [132,'title'],
+ [652,'wang'],
+ [854,'score-200'],
+ [1078,'score-300'],
+ [1946,'tao'],
+ [3430,'chen'],
+ [5161,'bonus'],
+ [5957,'lang'],
+ [7479,'mu'],
+ [8739,'gong'],
 ]);
 mkdirSync(dir,{recursive:true});
 const canvas={getContext:()=>({

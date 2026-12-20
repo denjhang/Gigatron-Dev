@@ -719,8 +719,10 @@ if opts.reference:
     packed_atlas=atlas
     copies=inline=[]
 else:
+    import choreography
     packed_atlas,copies,inline=stage_masks()
     with (OUT/'screens.h').open('a') as h:
+        encode(h,'groups',[bytes(5*g for g in choreography.GROUPS)])
         print('#define AUX_MASK',len(masks)+len(mirrors)+len(sparks),file=h)
         print('static const unsigned uploads[][3]={'+','.join('{%d,%d,%d}'%s for s in copies)+'};',file=h)
 if not opts.reference:
@@ -783,10 +785,22 @@ tao=[r[x:x+80] for x in (0,80) for r in extra]
 chen=[r[x:x+40] for base in (0,18) for x in (0,40) for r in chen_rows[base:base+18]]
 rows=[bytes(160)]*112
 for row,i in unique.items():rows[i]=row
-strips=[r[40:120]+tao[i] for i,r in enumerate(rows[:40])]
+if opts.reference:
+    strips=[r[40:120]+tao[i] for i,r in enumerate(rows[:40])]
+else:
+    # The narrow rows use seven colours. Pair two indices per byte
+    # to carry a 40-byte recording alongside each row during boot.
+    palette=bytes(sorted(set(b''.join(r[40:120] for r in rows[:40]))))
+    assert len(palette)<=16
+    strips=[]
+    for i,pad in enumerate(choreography.recordings()):
+        pixels=[palette.index(c) for c in rows[i][40:120]]
+        packed=bytes(a+16*b for a,b in zip(pixels[::2],pixels[1::2]))
+        strips.append(packed+pad+tao[i])
 strips.extend(r[16:144]+actor[:30] for r,actor in zip(rows[40:],chen))
 # 72 short tails, transposed in six rows of twelve 10-pixel strips.
 strips.extend(b''.join(actor[30:] for actor in chen[i::6]) for i in range(6))
+if not opts.reference: strips[112]+=palette
 bank=b''.join(bytes([8+i,0,len(r)])+r for i,r in enumerate(strips))
 target.write_bytes(gt[:-3]+blank+bank+payload+gt[-3:])
 print('With atlas:',target.stat().st_size)

@@ -8,7 +8,21 @@ def leave():
 
 def load_rows():
     nohop();label('load_rows');enter()
-    MOVIW(0x0800,T3);MOVIW(0x8828,T2);LDWI(0x2850);BLIT()
+    if REFERENCE:
+        MOVIW(0x0800,T3);MOVIW(0x8828,T2);LDWI(0x2850);BLIT()
+    else:
+        # Expand only the narrow 80-pixel rows into the picture bank.
+        # $0828..$2f4f still holds the demo commands for init_masks.
+        MOVIW('SYS_LSRW4_50','sysFn')
+        MOVIW(0x0800,R8);MOVIW(0x8828,R9);LDI(40);ST(R11)
+        label('.titlerow');MOVW(R8,R12);MOVW(R9,T2);LDI(40);ST(R13)
+        label('.titlepair');PEEKV(R12);ST(R14);ANDI(15)
+        for j in range(2):
+            if j:LD(R14);SYS(50)
+            ADDWI(0x7878);PEEK();POKE(T2);INC(T2)
+        INC(R12);DBNE(R13,'.titlepair')
+        INC(R8+1);INC(R9+1);DBNE(R11,'.titlerow')
+        MOVIW('SYS_ExpanderControl_v4_40','sysFn')
     MOVIW(0x0850,T3);MOVIW(0x88b0,T2);LDWI(0x2850);BLIT()
     MOVIW(0x3000,T3);MOVIW(0xb010,T2);LDWI(0x4880);BLIT()
     MOVIW(0x3080,T3);MOVIW(0xb0c0,T2);LDWI(0x481e);BLIT()
@@ -97,9 +111,17 @@ def fan_copy():
     label('.wait');LD('videoY');SUBW(R11);ANDI(255);SUBI(60);BLT('.wait')
     LDW(R10);BLIT();RET()
 
+def clip_right(inside):
+    # Mu can retreat to X=216. The last two blank columns of his
+    # 30-column cell would then overwrite the wall at columns 140-141.
+    LD(R8);ADDW(R10);ANDI(255);SUBI(140);BLE(inside)
+    STW(R11);LD(R10);SUBW(R11);ST(R10)
+    label(inside)
+
 def chain_copy():
     # Two rows of chain links or a five-row digit need a shorter window.
     nohop();label('chain_copy')
+    clip_right('.shortspan')
     MOVW(R8,T2);MOVW(R9,T3)
     LD(R8+1);LSLW();SUBI(32);STW(R11)
     label('.links');LD('videoY');SUBW(R11);ANDI(255);SUBI(26);BLT('.links')
@@ -127,6 +149,7 @@ def present():
     # v7 BLIT visits the bottom row first. Allow for the full transfer,
     # not just the first row, before the beam reaches the destination.
     nohop();label('present')
+    clip_right('.fullspan')
     MOVW(R8,T2);MOVW(R9,T3)
     LD(R8+1);SUBI(8);LSLW();STW(R11)
     # Odd videoY values start at 195 during vertical blank. They

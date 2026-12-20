@@ -741,6 +741,7 @@ static void init_masks(void) {
     unsigned src=0xc800;
     for (i=0;i<sizeof uploads/sizeof uploads[0];i++)
         actor_copy(uploads[i][0],uploads[i][1],uploads[i][2]);
+    actor_copy(0x80c0,0x0828,0x2828);
     black(0x08a0,0x7860);
     for (i=0;i<14;i++) paint((unsigned)poses[i],i);
     bank_mask((unsigned)wang,AUX_MASK);
@@ -907,54 +908,11 @@ static void won(byte x,byte t) {
 /* A controller recording, one sequence per opponent. Directions carry
    a duration. Attacks consume one command, then the normal input lock
    or jump finishes before the next command. No position or health edits. */
-#define WAIT(n) 0,n
-#define RIGHT(n) buttonRight,n
-#define LEFT(n) buttonLeft,n
-#define DUCK(n) buttonDown,n
-#define PUNCH buttonA
-#define LOW (buttonDown|buttonA)
-#define KICK buttonB
-#define HIGH (buttonRight|buttonB)
-#define SWEEP (buttonDown|buttonB)
 #define VERTICAL buttonUp
-#define FLY_R (buttonRight|buttonUp)
-#define FLY_L (buttonLeft|buttonUp)
-#define LATE_R (FLY_R|buttonA)
-#define LATE_L (FLY_L|buttonA)
-/* Bait the staff and duck. The next three routines meet each
-   projectile height with a matching limb before closing in.
-   The final routine ducks and jumps to counter Mu's dive. */
-static const byte routine1[]={
-    RIGHT(45),LEFT(11),RIGHT(6),DUCK(12),LEFT(6),FLY_R,LEFT(8),
-    LOW,LEFT(12),HIGH,LEFT(8),VERTICAL,LEFT(5),KICK,
-    LEFT(13),SWEEP,LEFT(13),PUNCH,LEFT(13),HIGH,LEFT(10),
-    SWEEP,0,0
-};
-static const byte routine2[]={
-    LEFT(23),WAIT(72),PUNCH,WAIT(43),HIGH,WAIT(30),RIGHT(6),
-    SWEEP,DUCK(3),LATE_R,SWEEP,LEFT(13),PUNCH,LEFT(12),
-    KICK,LEFT(9),FLY_L,RIGHT(2),LOW,RIGHT(13),HIGH,
-    RIGHT(12),SWEEP,RIGHT(21),VERTICAL,0,0
-};
-static const byte routine3[]={
-    LEFT(10),WAIT(38),PUNCH,WAIT(22),SWEEP,WAIT(39),HIGH,
-    RIGHT(25),LATE_R,DUCK(6),LEFT(11),SWEEP,LEFT(12),HIGH,
-    LEFT(8),VERTICAL,LEFT(2),PUNCH,LEFT(12),LOW,LEFT(13),
-    KICK,LEFT(10),FLY_L,RIGHT(12),SWEEP,0,0
-};
-static const byte routine4[]={
-    LEFT(23),WAIT(51),HIGH,WAIT(39),PUNCH,RIGHT(40),SWEEP,
-    RIGHT(25),FLY_R,LEFT(5),LATE_L,RIGHT(11),LOW,DUCK(6),
-    RIGHT(7),HIGH,RIGHT(10),KICK,RIGHT(8),VERTICAL,RIGHT(4),
-    PUNCH,RIGHT(12),LOW,RIGHT(15),SWEEP,0,0
-};
-static const byte routine5[]={
-    LEFT(25),WAIT(10),DUCK(12),WAIT(16),LEFT(4),RIGHT(4),VERTICAL,
-    LEFT(12),LOW,RIGHT(11),PUNCH,RIGHT(13),HIGH,RIGHT(21),
-    VERTICAL,RIGHT(6),KICK,RIGHT(10),SWEEP,RIGHT(8),FLY_R,
-    LEFT(5),KICK,0,0
-};
-static const byte *const routines[]={routine1,routine2,routine3,routine4,routine5};
+/* Bank 3 has 64 spare columns after each pair of reflected actors.
+   Load the current input sequence into the unused end of a scratch
+   row. A zero-duration wait ends a shorter sequence. */
+#define PAD_SCRIPT ((byte*)0x24c0)
 static const byte *routine;
 static byte held,moveKey,demoBeat,parries;
 static byte auto_keys(void) {
@@ -1031,9 +989,10 @@ static byte fan_keys(byte x) {
             cmd|=i==1?buttonA:i==2?buttonDown|buttonB:buttonB;
         }
     }
-    /* At centre the seventh and eighth throws arrive six ticks apart.
-       Step left to make room for two separate counters. */
-    if (!cmd && !roundNo && x>88) return buttonLeft;
+    /* Separate overlapping throws by walking between counters. The
+       incoming order reverses in the middle of the stage cycle. */
+    if (!cmd && roundNo<7 && x>88) return buttonLeft;
+    if (!cmd && roundNo>=7 && roundNo<11 && x<140) return buttonRight;
     return cmd;
 }
 static void fan_step(byte x,byte pose) {
@@ -1217,7 +1176,11 @@ static void fight(void) {
     }
     jump=saved=reverse=0;
 #if !REFERENCE
-    if (autoPlay) {routine=routines[level-1];held=demoBeat=0;}
+    if (autoPlay) {
+        actor_copy((unsigned)PAD_SCRIPT,0x7fc0+((unsigned)(groups[roundNo]+level)<<8),0x0128);
+        routine=PAD_SCRIPT;
+        held=demoBeat=0;
+    }
     technique=parries=0;
     if (bonus) {
         x=128;enemy=255;
@@ -1977,9 +1940,10 @@ restore_chain:
             if (life) floating();
         }
 #if !REFERENCE
-        /* Walkers closer than a cell also need a single composite.
-           Separate left/right copies could expose half of each pose. */
-        else if (pose<7 && enemy-next<(VIDEO_MODE==1 && pose<2 && oldpose<2?40:60) &&
+        /* The two bottom rows of a score can still overlap an enemy
+           after the fighters separate. Keep those rows in the same
+           composite until the score expires, even between walk poses. */
+        else if (pose<7 && enemy-next<(VIDEO_MODE==1 && !life && pose<2 && oldpose<2?40:60) &&
                 (dirty || ((oldpose!=pose || x!=next) &&
                     (pose>=2 || oldpose>=2 || enemy-next<(state<3?28:40))))) {
             other=state==0?wang:state==1?advance:state==2?guard:staff;
@@ -2337,13 +2301,14 @@ title_loop:
         }
         fight();
 #if !REFERENCE
-        if (cancelled || (autoPlay && level==5 && loss==9)) goto end_game;
-#endif
-#if !REFERENCE
+        if (cancelled) goto end_game;
         if (!bonus && level==3 && loss==9) bonus=1;
         else if (bonus || loss==9) {
             bonus=0;
-            if (level==5) roundNo++;
+            if (level==5) {
+                if (autoPlay && !stageNumber) roundNo=0;
+                else roundNo++;
+            }
 #else
         if (loss==9) {
 #endif

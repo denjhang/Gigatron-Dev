@@ -649,3 +649,13 @@ Mode 1 now combines more intermediate poses during heavy motion. Against Preview
 The Mode 1 controller test also started at 99. It cleared 99, 00 and stages 01 through 07. The test controller uses high kicks against Chen and moves left between throws in the bonus round. Its first bonus scored 10/10. Controller tests use the normal game rules and are separate from the unattended title demo. Mode 2 cleared 99, 00 and 01 through 12. No monitored transfer split or music or effect tick was missed in either controller test. A continuous 01 to 99 playthrough and physical hardware tests remain open.
 
 The repository verifier, 18 input and audio tests, sprite checks and text regressions passed. Clean builds in an isolated directory reproduced both web binaries byte for byte. Preview 3 packages both GT1 files, the source, ten VGA captures and five reports.
+
+## 2026-12-21 - GT Kung Fu Preview 4
+
+The idle demo now goes from 05 to 06 after the gong. It beats Mu on 00 and starts the next cycle at 01 with the same score. Only a controller press returns it to the title. Forty controller recordings cover eight groups of opponent timings. Packing two menu pixels per byte frees enough space to load the recordings into bank 3 without changing the artwork. Lee steps between throws in bonus rounds so he can counter closely spaced weapons. Manual fights retain their variable timing.
+
+Mu's 30-column cell started at screen column 112 when he retreated to X = 216. Two empty columns overwrote the right pillar. Both transfer paths now stop before column 140. The wall test compared 3,746 samples to the background across both modes, including 472 during dives and 291 at the right edge. All matched.
+
+An early Mode 1 run accumulated 95 ticks of delay and a later run exposed a split transfer in stage 13. The revised movement timings reduced the peak to 36 ticks in the ten-minute test. The renderer also keeps the lower rows of an active score in the fighter composite. All 1,870 sampled popups were complete. Across 35,988 refreshes the test found no split transfers or missed audio updates. The short demo averaged 29.22 visible changes per second in Mode 2 and 20.28 in Mode 1 outside hit pauses.
+
+Both emulator builds completed the 101-fight wrap test without damage, scored 10/10 in all 20 bonus rounds per mode and returned to the title on Start after 99, 00 and 01. The batch test now passes the selected mode to its workers. The repository verification suite passed. Physical 128K7 hardware remains untested. See the [measurements and reproduction steps](../games/kungfu/README.md#performance).

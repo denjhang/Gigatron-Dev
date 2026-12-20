@@ -1,6 +1,6 @@
 # GT Kung Fu · Build and test guide
 
-[Download both builds and the source](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.20-preview.3/GT-Kung-Fu-128K7-2026.12.20-preview.3.zip) · [Controls](../../README.md#controls) · [Main screenshot gallery](../../README.md#mode-1-screenshots) · [Frame rates](#performance)
+[Download both builds and the source](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.20-preview.4/GT-Kung-Fu-128K7-2026.12.20-preview.4.zip) · [Controls](../../README.md#controls) · [Main screenshot gallery](../../README.md#mode-1-screenshots) · [Frame rates](#performance)
 
 | Stage 1 · Wang | Stage 3 · Chen |
 | :---: | :---: |
@@ -54,6 +54,7 @@ The first build uses WebNES to capture source frames, audio events and character
 | File | Responsibility |
 | --- | --- |
 | [game.c](game.c) | Combat, controller input, enemy behavior, scoring, stage transitions and demo choreography |
+| [choreography.py](choreography.py) | Demo controller sequences grouped by opponent speed and throwing pattern |
 | [draw.s](draw.s) | Sprite drawing, background restoration and timed screen transfers |
 | [audio.s](audio.s) and [music.py](music.py) | Music data conversion, playback and effects |
 | [sample.py](sample.py) and [menu.py](menu.py) | Sampling NES artwork, glyphs and menu graphics |
@@ -63,22 +64,22 @@ The first build uses WebNES to capture source frames, audio events and character
 
 ## Performance
 
-The target is one fighter animation update every two game ticks, or about 30 updates per second. A VGA refresh takes 104,200 cycles at 6.25 MHz, giving 59.98 Hz. Each demo run covers 9,799 refreshes. The table includes only active gameplay and excludes introductions, knockouts, results and scene changes.
+The target is one fighter animation update every two game ticks, or about 30 updates per second. A VGA refresh takes 104,200 cycles at 6.25 MHz, giving 59.98 Hz. The two short captures cover the first 9,799 refreshes. The long capture follows the same demo for ten minutes. The table includes only active gameplay and excludes introductions, knockouts, results and scene changes.
 
-| Measurement | Mode 2 demo | Mode 1 demo | Mode 2 controller, 10 min | Mode 1 controller, 10 min |
-| --- | ---: | ---: | ---: | ---: |
-| Active refreshes | 5,052 | 5,069 | 24,737 | 20,538 |
-| Logic ticks per second divided by two | 29.93 | 29.70 | 29.96 | 29.80 |
-| Arena changes outside hit pauses | 29.68 fps | 20.86 fps | 36.06 fps | 19.19 fps |
-| Arena changes including hit pauses | 21.79 fps | 18.03 fps | 28.53 fps | 17.42 fps |
-| Fights only, including hit pauses | 21.30 fps | 18.58 fps | 28.76 fps | 17.39 fps |
-| Bonus round only | 24.70 fps | 14.79 fps | 24.21 fps | 18.12 fps |
-| Peak backlog in ticks | 13 | 27 | 15 | 54 |
-| Monitored transfers | 3,553 | 2,103 | 21,955 | 10,961 |
-| Continuous music intervals checked | 7,583 | 7,659 | 31,433 | 24,742 |
-| Sound effect updates checked | 1,997 | 2,118 | 9,206 | 7,395 |
+| Measurement | Mode 2 opening | Mode 1 opening | Mode 1, 10 min |
+| --- | ---: | ---: | ---: |
+| Active refreshes | 5,285 | 5,340 | 18,769 |
+| Logic ticks per second divided by two | 29.93 | 29.64 | 29.76 |
+| Arena changes outside hit pauses | 29.22 fps | 20.28 fps | 19.87 fps |
+| Arena changes including hit pauses | 21.28 fps | 17.54 fps | 16.87 fps |
+| Fights only, including hit pauses | 20.72 fps | 17.97 fps | 17.36 fps |
+| Bonus round only | 24.79 fps | 14.85 fps | 14.28 fps |
+| Peak backlog in ticks | 13 | 28 | 36 |
+| Monitored transfers | 3,687 | 2,124 | 7,219 |
+| Continuous music intervals checked | 7,845 | 7,932 | 29,034 |
+| Sound effect updates checked | 2,089 | 2,191 | 8,053 |
 
-The [pressure test](../../tests/kungfu-pressure.mjs) compares rows 48 through 95 of the 160 × 120 arena with the previous VGA refresh. A changed pixel counts that refresh once. Dividing by the time spent in each group gives its visible change rate. A moving chain can register changes while Lee holds a pose. Hit pauses reduce the average. Compare the two demo columns to isolate the effect of video mode. The controller tests use adaptive inputs and can reach different stages.
+The [pressure test](../../tests/kungfu-pressure.mjs) compares rows 48 through 95 of the 160 × 120 arena with the previous VGA refresh. A changed pixel counts that refresh once. Dividing by the time spent in each group gives its visible change rate. A moving chain can register changes while Lee holds a pose. Hit pauses reduce the average. Compare the opening columns to isolate the effect of video mode. The longer capture includes faster opponents and different bonus patterns.
 
 The backlog is the difference between the interrupt tick count and the last processed combat tick. It excludes browser and display latency. Mode 2 buffers 32 input samples and Mode 1 buffers 64. A larger queue protects pending inputs, though the player can still feel a delay while the game catches up.
 
@@ -86,9 +87,9 @@ The backlog is the difference between the interrupt tick count and the last proc
 - **Mode 1** keeps sampling input each tick. Under load it combines some consecutive airborne, walking and diving frames while preserving takeoff and impact. It also draws fewer bonus frames. The extra lit scanline leaves less time for the CPU to compose and transfer graphics.
 - **Mode 3** is used only to load graphics while the screen is blank at startup. The playable modes share the same pixel grid.
 
-Compared with Preview 2 on the same demo, Mode 1 reduced its peak backlog from 46 to 27 ticks. The trade-off is visible during jumps and dives. The arena changed 20.86 times per second outside hit pauses, down from 23.43. Mode 2 remains the smoother build.
+Mode 2 remains the smoother build. The ten-minute Mode 1 capture averaged 19.87 visible changes per second outside hit pauses. The peak backlog reached 36 ticks.
 
-None of these four runs detected a monitored transfer split across refreshes, inconsistent lit scanlines, a missed music interrupt or a missed effect update. Music checks exclude intentional silence between tracks. These are emulator checks and cannot rule out every possible overlap or measure physical speaker latency.
+None of these three runs detected a monitored transfer split across refreshes, inconsistent lit scanlines, a missed music interrupt or a missed effect update. Music checks exclude intentional silence between tracks. These are emulator checks and cannot rule out every possible overlap or measure physical speaker latency.
 
 ### Reproduce the measurements
 
@@ -97,19 +98,16 @@ Build both versions first. Run the commands in a second terminal if the web serv
 ```sh
 node tests/kungfu-pressure.mjs --demo
 node tests/kungfu-pressure.mjs --mode1 --demo
-node tests/kungfu-pressure.mjs
-node tests/kungfu-pressure.mjs --mode1
+node tests/kungfu-pressure.mjs --mode1 --soak
 ```
 
-The reports are `pressure-demo.json`, `m1-pressure-demo.json`, `pressure-pad.json` and `m1-pressure-pad.json` under `build/kungfu/`. The ZIP includes copies in `reports/`. Each records the GT1 hash. In `groups`, compare `play` with `normal` to see the effect of hit pauses. The `fight` and `bonus` groups split the same active period by scene. These two ways of grouping the data overlap.
+The reports are `pressure-demo.json`, `m1-pressure-demo.json`, and `m1-pressure-soak.json` under `build/kungfu/`. The ZIP includes copies in `reports/`. Each records the GT1 hash. In `groups`, compare `play` with `normal` to see the effect of hit pauses. The `fight` and `bonus` groups split the same active period by scene. These two ways of grouping the data overlap.
 
-The Mode 2 controller run starts at stage 99 through Options, wraps to 00 and clears stages 01 through 12. It tests the wrap directly. A complete uninterrupted run from stage 01 through 99 remains unverified.
-
-The Mode 1 controller test also started at 99. It cleared 99, 00 and stages 01 through 07. The test controller uses high kicks against Chen and moves left between throws in the bonus round. Its first bonus scored 10/10. Controller tests use the normal game rules and are separate from the unattended title demo.
+Run `node tests/kungfu-pressure.mjs` or add `--mode1` for the separate controller stress route. It selects stage 99 through Options and sends real button inputs. The full demo wrap test below starts from a cold boot at stage 01.
 
 ### Title and score regressions
 
-| 200 points on frame 842 | 300 points on frame 1066 |
+| 200 points on frame 854 | 300 points on frame 1078 |
 | :---: | :---: |
 | ![A complete 200 above Wang](screenshots/score-200.png) | ![A complete 300 above Wang](screenshots/score-300.png) |
 
@@ -122,9 +120,19 @@ node tests/kungfu-text.mjs
 node tests/kungfu-pressure.mjs --mode1 --soak
 ```
 
-The second command runs for ten emulated minutes from a cold boot without controller input. The test recorded 35,988 VGA refreshes, 25 complete title label restores and four full circuits. Lee took no damage in 20 fights and hit all ten targets in each of the four bonus rounds. The test requires a full clear and a perfect bonus each time. It records damage at the knockout before the game converts health to points. It checked 1,136 samples of 100 points, 608 of 200 and 316 of 300 during the middle of each grounded popup's lifetime. No sampled score lost a stroke. No margin residue, mismatched lit scanlines, split transfers, music interrupt gaps or missed effect ticks were detected. The test excludes airborne score overlap and the first and last ticks of each popup. The report is `m1-pressure-soak.json`. It includes the targets hit in each bonus round under `bonusHits` and health lost before each victory under `damageAtKO`.
+The second command runs for ten emulated minutes with no controller input. It recorded 35,988 VGA refreshes, 20 consecutive wins and 4 perfect bonus rounds. All five title label restores were complete. The probe checked 842 samples of 100 points, 701 of 200 and 327 of 300. It samples the middle of a grounded popup's lifetime and excludes airborne overlaps. See `m1-pressure-soak.json` for `bonusHits`, `damageAtKO` and `missingDigits`.
 
-In that ten-minute run, the probe checked 7,954 transfers, 29,100 continuous music intervals and 8,196 effect updates. The audio check follows the melody interrupt only while enabled. The raw `late` counter also counts long pauses between tracks, including transitions. The four 35-refresh samples after PERFECT had no variation in the four audio bits at OUTX.
+The audio check follows the melody interrupt only while enabled. The raw `late` counter also counts long pauses between tracks. All 140 post-jingle refreshes had a constant output on the four audio bits of OUTX.
+
+### Mu and the right wall
+
+When Mu retreats to X = 216, his 30-column cell starts at column 112. The two blank columns at the end used to erase the pillar at columns 140 and 141. The renderer now clips full and partial transfers at column 140. [The wall test](../../tests/kungfu-wall.mjs) selects stage 05 from Options. It walks Lee toward Mu, then repeats the encounter with jumping inputs. It compares all four pillar columns on rows 52 through 95 against the arena and checks the lit passes separately.
+
+```sh
+node tests/kungfu-wall.mjs
+```
+
+The two modes produced 3,746 complete samples, including 472 while Mu was diving and 291 with Mu at the edge. These counts can overlap.
 
 ### Capture the screenshots
 
@@ -136,17 +144,25 @@ The script loads the Mode 1 build, leaves the controller idle and saves ten 640 
 
 ## Gameplay and regression tests
 
-### Five-stage demo
+### Continuous demo
 
 After 300 idle refreshes at the title, the demo starts with music. Holding a direction delays the countdown. The demo uses scripted inputs and repeatable opponent timing. Manual play uses the GT's random byte and timer. Both paths use the same hit detection, recovery, damage and scoring rules.
 
-Lee retreats and ducks against Wang, counters three weapons each from Tao, Chen and Lang and jumps to answer Mu's dive. The routine uses six attack animations and three timings for flying kicks. Lee finished the Mode 1 demo with 79,000 points. The VGA test also checks the current no-damage choreography. The checks distinguish combat damage from remaining health converted to bonus points after victory.
+Lee retreats and ducks against Wang, counters three weapons each from Tao, Chen and Lang in the first five fights and jumps to answer Mu's dive. He uses six attack animations and three timings for flying kicks. Both modes reached 79,000 points on the first five stages. The next stage is 06. The six-digit score wraps at one million, and demo scores never update the player's high score.
+
+The 20 rounds use eight groups of controller recordings. Opponent speed and the order of Lang's throws determine the group. Each group contains one sequence per opponent. The bonus controller reacts to the closest incoming weapon. It steps left during rounds 1 through 7 and right during rounds 8 through 11 to separate close pairs. After stage 00 the demo resets the difficulty cycle and continues at 01. The score and lives carry over. Only a button press returns to the title.
+
+On startup, the loader expands 40 narrow picture rows from paired palette indices. The saved space carries 40 controller sequences of up to 40 bytes each. Bank 3 stores them to the right of the mirrored opponent cells. The game loads only the current sequence when the fight begins.
+
+The short `--cycle` test checks the first six victories. The longer `--wrap` test starts at the title, watches 101 knockouts and 20 bonus results, then presses Start to check that the demo exits. The emulator completed both modes without damage, with 10/10 every time. The release includes the per-stage results in `reports/pressure-wrap.json` and `reports/m1-pressure-wrap.json`. Those runs check game state. The shorter pressure and VGA tests inspect actual scanout.
 
 ```sh
 node tests/kungfu-controls.mjs
 node tests/kungfu-controls.mjs --interrupt
 node tests/kungfu-controls.mjs --cancel-bonus
 node tests/kungfu-controls.mjs --cycle
+node tests/kungfu-controls.mjs --wrap
+node tests/kungfu-controls.mjs --mode1 --wrap
 node tests/kungfu-vga.mjs m2 demo --raster --save
 node tests/kungfu-vga.mjs m1 demo --raster
 ```
@@ -222,6 +238,6 @@ node tests/kungfu-replay.mjs --pictures
 python tests/kungfu-pictures.py
 ```
 
-Only the reference build uses the NES demo instruction table at `$D70A–$D732`. The release builds use the five-fight musical demo. Reference tests compare attack timing, health, scores, projectiles, chain links, selected pixel regions and audio registers. Different enemy decisions can cause the same inputs to diverge. Comparisons after a win align the final hit of each successful replay.
+Only the reference build uses the NES demo instruction table at `$D70A–$D732`. The release builds use the continuous musical demo. Reference tests compare attack timing, health, scores, projectiles, chain links, selected pixel regions and audio registers. Different enemy decisions can cause the same inputs to diverge. Comparisons after a win align the final hit of each successful replay.
 
 The music test checks 1,792 ticks on each pulse channel, covering 97 and 121 note writes. The noise test compares all 64 starting positions. The generated `noise-ab.wav` alternates WebNES and GT recordings of hits and damage. The clips are normalized separately for timing and timbre comparison. The GT waveform and noise generator still sound different from the NES. Physical audio output remains untested.

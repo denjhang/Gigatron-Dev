@@ -364,15 +364,16 @@ assert.equal(pulseLeak,0,'bonus screen restarted a pulse channel');
 if(demo){
  assert(perfect>=20&&quiet>=50,'missing PERFECT jingle or silent tail');
  assert.equal(partialLabels,0,'partial LEVEL label during title blink');
- assert(blinks>=(soak?15:5),'insufficient title blink coverage');
+ assert.equal(blinks,5,'expected one title sequence');
  assert(completePopups[2]>0,'no 200-point score observed');
  assert.deepEqual(missingDigits,[0,0,0,0],'incomplete grounded score');
- // A second run may have started by the final refresh. Require every
- // completed bonus round, including the first, to be perfect.
- const runs=soak?4:1;
- assert.deepEqual(bonusHits,Array(runs).fill(10),'each bonus must be PERFECT');
- assert.equal(tailFrames,35*runs,'incomplete PERFECT tail');
- assert.deepEqual(wins,Array.from({length:runs*5},(_,i)=>1+i%5));
+ // Long runs must progress through the later levels without resetting.
+ assert(v('autoPlay'),'demo stopped before a button press');
+ assert(wins.length>=(soak?20:5),'not enough completed fights');
+ assert.deepEqual(wins,Array.from({length:wins.length},(_,i)=>(i+1)%100));
+ assert(bonusHits.length>=(soak?4:1));
+ assert(bonusHits.every(n=>n===10),'each bonus must be PERFECT');
+ assert.equal(tailFrames,35*bonusHits.length,'incomplete PERFECT tail');
  assert.equal(tailMax,tailMin,'oscillation after PERFECT');
 }
 if(demo||shotStage){

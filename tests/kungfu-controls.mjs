@@ -3,7 +3,7 @@ import {readFileSync as read} from 'node:fs';
 import {Gigatron} from '../emulator/runjs/resources/gigatron.js';
 import {findSysExec,loadGt1} from '../emulator/runjs/resources/gt1.js';
 
-const file='build/kungfu-m2.gt1',gt=read(file),rom=read('../../../build/emulator/resources/gigatron.rom');
+const file=process.argv.includes('--mode1')?'build/kungfu-m1.gt1':'build/kungfu-m2.gt1',gt=read(file),rom=read('../../../build/emulator/resources/gigatron.rom');
 const vars=Object.fromEntries(JSON.parse(read(file+'.map.json')).fragments.map(f=>[f.name,f.start]));
 const frame=104200;
 function boot(){
@@ -30,6 +30,9 @@ function fight(route){
  // after each trigger to isolate the first audible change on OUTX.
  const control=boot(),muted=control.ram,output={};
  let event='',until=0;
+ // The NES trace presses Start at frame 30. Both CPUs must finish
+ // unpacking the narrow title rows before the recording begins.
+ input(cpu,12);input(control,12);
  const trace=JSON.parse(read('build/kungfu/'+route+'/trace.json'));
  const delays={},requests={},walk=[];
  let last='',keyFrame=0;
@@ -148,48 +151,54 @@ function cancelBonus(){
  console.log('Bonus cancelled and Wang restored at',f);
 }
 function cycle(){
- const cpu=boot(),v=name=>cpu.ram[vars[name]];
- input(cpu,350);
- assert(v('autoPlay'));
- let f=350;
- // Replay through a second title timeout. Ambient GT entropy changes
- // across games, but the recorded controls must still clear every fight.
- for(let game=1;game<=2;game++){
-  const wins=[];
-  let last=0,total=0;
-  const sprites=new Set(),parries=new Set();
-  let fans=0;
-  while(v('autoPlay')&&f<26000*game){
-   if(v('bonus'))fans=Math.max(fans,v('hits'));
-   else if(v('technique'))sprites.add(v('technique'));
-   if(v('parries')>=3&&v('loss')===0&&v('enemy')!==255)parries.add(v('level'));
-   const loss=v('loss');
-   if(last===8&&loss===9){
-    assert.equal(v('damage'),0,'demo took damage');
-    wins.push(v('level'));
-   }
-   if(wins.length===5&&v('damage')===9)
-    total=Number(cpu.ram.slice(vars.score,vars.score+4).join(''))*100;
-   last=loss;
-   input(cpu,1);f++;
+ const cpu=boot(),r=cpu.ram,v=name=>r[vars[name]];
+ const target=process.argv.includes('--wrap')?101:6;
+ let last=0,started=false,bonus=false,previous=-1,seen=0;
+ const wins=[],hits=[],damage=[],parries=[],attacks=new Set();
+ const digits=()=>[...r.slice(vars.score,vars.score+4)].join('');
+ for(let f=0;f<target*2300+2000;f++){
+  input(cpu,1);
+  if(!started){
+   assert(f<500,'no demo after title timeout');
+   if(!v('autoPlay'))continue;
+   started=true;
   }
-  assert.deepEqual(wins,[1,2,3,4,5]);
-  assert.deepEqual(sprites,new Set([2,3,5,6,7,8]));
-  assert.deepEqual(parries,new Set([2,3,4]));
-  assert.equal(fans,10);
-  assert(!v('autoPlay')&&total>0);
-  console.log('game',game,'ended at',f,'score',total);
-  if(game===2)break;
-  let idle=0;
-  while(!v('autoPlay')&&idle<340){input(cpu,1);idle++;f++;}
-  assert(idle>=300&&v('autoPlay'));
-  console.log('automatic restart after',idle,'ticks');
-  input(cpu,270);f+=270;
-  assert.equal(v('level'),1);
-  assert(v('leeX')>64&&v('loss')<9);
+  assert(v('autoPlay'),'unexpected title at '+f);
+  assert(!r.slice(vars.best,vars.best+4).some(Boolean),'demo changed HI');
+  const stage=v('stageNumber'),loss=v('loss');
+  if(v('bonus')&&v('enemy')===255){
+   if(!bonus){bonus=true;seen=0;}
+   seen=Math.max(seen,v('hits'));
+  }else if(!v('bonus')&&bonus){
+   hits.push(seen);
+   assert.equal(seen,10,'bonus after '+stage+' at '+f);
+   bonus=false;
+  }
+  if(!v('bonus')&&v('technique'))attacks.add(v('technique'));
+  if(loss===9&&last===8){
+   const n=wins.length+1;
+   assert.equal(stage,n%100,'wrong stage at '+f);
+   assert.equal(v('level'),(n-1)%5+1);
+   assert.equal(v('roundNo'),Math.floor((n-1)%100/5));
+   wins.push(stage);
+   parries.push(v('parries'));
+   damage.push(v('damage'));
+   console.log('KO',stage,'frame',f,'damage',v('damage'),'parries',v('parries'),'bonus',hits.at(-1),'score',digits());
+   if(n===target)break;
+  }
+  if(f-previous>3600)assert.fail('stalled at '+stage+' '+f+' '+[v('enemy'),v('leeX'),v('damage'),loss]);
+  if(last!==loss)previous=f;
+  last=loss;
  }
+ assert.equal(wins.length,target);
+ assert.equal(hits.length,(target-1)/5);
+ assert.deepEqual(attacks,new Set([2,3,5,6,7,8]));
+ assert.deepEqual(parries.slice(1,4),[3,3,3]);
+ input(cpu,1,16);input(cpu,110);
+ assert.equal(v('autoPlay'),0);
+ console.log('Continuous demo',file,wins.length,'wins',hits.length,'perfect bonuses, damage',damage.reduce((a,b)=>a+b,0),'exit OK');
 }
-if(process.argv.includes('--cycle'))cycle();
+if(process.argv.includes('--cycle')||process.argv.includes('--wrap'))cycle();
 else if(process.argv.includes('--cancel-bonus'))cancelBonus();
 else if(process.argv.includes('--interrupt'))interrupt();
 else {fight('hit');fight('match');}

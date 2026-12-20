@@ -18,6 +18,8 @@ const file=process.argv.includes('--trial')?'build/kungfu-m2.gt1':'build/kungfu.
 const gt=read(file);
 loadGt1(cpu,new DataView(gt.buffer,gt.byteOffset,gt.byteLength));
 // Alternate diagonal jumps so Wang doesn't end the round during the first loop.
+// Finish the extra title unpack before replaying the NES Start edge.
+for(let c=0;c<12*104200;c++)cpu.tick();
 const inputs=Array.from({length:1850},(_,f)=>f>=30&&f<34?8:f%55===0?(f/55%2?144:80):0);
 const dir='build/kungfu/bgm';
 if(!existsSync(dir+'/trace.json')||!existsSync(dir+'.json')||read(dir+'.json','utf8')!==JSON.stringify(inputs)){
