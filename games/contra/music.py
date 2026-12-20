@@ -128,7 +128,12 @@ def compile_music(rom,array,songs=None,overlay_song=None):
         split=heads[-4]
         extra=bytearray()
     for pc,cmd in commands.items():
-        if cmd[0]>>4!=13 or len(cmd)!=4 or cmd[2]>=128:continue
+        if cmd[0]>>4!=13 or len(cmd)!=4:continue
+        # Only pulse instruments have three operands. The vCPU owns
+        # length timing, so reserve the NES length-halt bit for the
+        # mixer's invalid duty cache. Preserve duty and envelope flags.
+        cmd=commands[pc]=bytes((cmd[0],cmd[1]&~0x20))+cmd[2:]
+        if cmd[2]>=128:continue
         addr=word(0x8001+2*cmd[2])
         run=b[addr:b.index(255,addr)+1]
         assert max(run[:-1])<16

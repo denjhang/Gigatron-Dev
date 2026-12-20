@@ -89,41 +89,56 @@ def terrain(parts,bank,extra=False,*,layouts=None,colors=rgb,encounters=False):
         yield rooms
 
 
+def jump_deltas():
+    # Bank 7 starts outdoor jumps at $fbf0. On the GT collision grid
+    # rows 41 and 36 have a 40-pixel gap with no static step in between.
+    # Keep launch speed, but grant enough airtime to cross that gap.
+    y=0
+    v=-1040
+    for _ in range(108):
+        old=y
+        v=min(1280,v+24)
+        y+=v
+        yield (y>>9)-(old>>9)
+
+
+def capsule_motion():
+    # Bank 0 flying_capsule_routine_00 and bank 7 set_flying_capsule_path.
+    # Start 32 NES pixels right of the anchor. Sample two NTSC updates
+    # per action, closing the subpixel drift at the 36-step cycle seam.
+    x,v=32<<8,0
+    for i in range(36):
+        previous=x>>9
+        for _ in range(2):
+            v-=2*(x>>8)
+            x+=v
+        yield (16 if i==35 else x>>9)-previous
+
 def route(masks):
-    """Find takeoff and landing positions using the same discrete jump as the vCPU."""
-    def solid(x,y):
-        return masks[y//8]&(1<<(x//8))
-    from functools import lru_cache
-    @lru_cache(None)
-    def land(x,y,target):
-        for t in range(23):
-            old=y
-            x+=4*((target>x)-(target<x))
-            y+=min(7,t-10)
-            edge=(old+7)&~7
-            if y>=edge and edge>=old and solid(x,edge):return x,edge
-        return x,y
-    @lru_cache(None)
-    def solve(x,y):
-        if y<=96:return []
-        steps=[]
-        for d in [0,2,-2]:
-            a=x
-            while 6<=a<=122 and solid(a,y):
-                for target in range(a-80,a+81,4):
-                    if not 6<=target<=122:continue
-                    b,h=land(a,y,target)
-                    if h<y:steps.append((h,abs(x-a),abs(b-64),a,b))
-                if not d:break
-                a+=d
-        for h,_,_,a,b in sorted(set(steps)):
-            tail=solve(b,h)
-            if tail is not None:return [(y//8,a,b)]+tail
-        return None
-    plan=solve(32,1120)
-    assert plan
-    print('Waterfall jumps',len(plan))
-    return [v for step in plan for v in step]+[0,64,64]
+    """Attract input cues on stable ledges, never player coordinates.
+
+    Ledge row, walk to, jump towards, signed firing time before takeoff.
+    Positive holds aim up, negative fires horizontally. The last field
+    selects whether to aim up during travel and after lining up. Every input
+    runs through collision, ammunition, pickup and enemy routines.
+    """
+    plan=[
+        (140,86,76,-35,0),(136,76,18,2,3),(132,18,30,0,0),(128,26,54,-7,1),
+        (123,52,96,-2,3),(119,100,46,-1,1),(114,46,110,8,0),(110,98,70,-22,3),
+        (108,80,8,-18,0),(105,8,60,36,0),(100,68,64,-15,3),(96,64,18,16,2),
+        (91,18,6,5,0),(88,14,80,-22,0),(84,102,84,-8,0),(82,102,108,-47,0),
+        (77,112,90,-11,3),(74,116,46,28,0),(72,14,80,37,0),(68,80,74,8,3),
+        (65,90,96,-13,3),(62,108,36,-16,3),(60,36,88,-16,0),(55,88,100,-9,0),
+        (50,100,86,6,3),(45,94,42,11,2),(41,46,96,35,3),(36,108,58,0,1),
+        (32,58,30,0,1),(28,30,80,0,2),(23,80,64,0,1),(19,64,64,4,2),
+        (16,64,64,0,2),
+    ]
+    for row,x,target,hold,mode in plan:
+        assert masks[row]&(1<<(x//8)) and 6<=target<=122 and abs(hold)<128
+        assert not target&1 and 0<=mode<4
+    # Even X targets leave bits 7 and 0 free for diagonal and vertical aim.
+    return [v for y,x,t,h,m in plan for v in
+            (y,x,t|(129,0,1,128)[m],abs(h)+(128 if h<0 else 0))]+[0,64,65,0]
 
 
 def data(project,out,preview=False,extended=False,bonus=False,shots=None):
@@ -152,8 +167,9 @@ def data(project,out,preview=False,extended=False,bonus=False,shots=None):
     emit('font',gfx['intro'](parts,bank)[1])
     emit('hudTiles',gfx['hud_tiles'](parts,bank))
     emit('floors',masks,'unsigned')
-    emit('rowRing',[v for a in range(16,128) for v in (a,0)]*2)
     emit('route',route(masks))
+    emit('jumpY',list(jump_deltas()),'signed char')
+    emit('capsuleDX',list(capsule_motion()),'signed char')
     rooms=[]
     wall_mask=[]
     for ordinal in range(15 if extended else 6):
@@ -195,13 +211,18 @@ def data(project,out,preview=False,extended=False,bonus=False,shots=None):
             kind=next(it)
             for _ in range(1+(kind>>6)):
                 p=next(it)
-                events.append((i*128+pos//2,(p>>4)*8,kind&63,p&7))
+                rise=i*128+pos//2
+                if kind&63==5 and rise<=52:rise=32  # opening ledge
+                events.append((rise,(p>>4)*8,kind&63,p&7))
     emit('waveY',[a for a,*_ in events]+[65535],'unsigned')
     emit('waveInfo',[n for _,*v in events for n in v])
     # Art pages are reused after the eye fight. The row table is 32 bytes
     # wide and contains the actual upper-window addresses for BLIT.
     common=[0x08,0x09,0x1f,0x20,0x22,0x23,0x27,0x28,0x35,0x36,0x37,0x43,0x4a,0x64]
-    sets=[common+list(range(0x50,0x59))+list(range(0x5d,0x63)),
+    # Indoor runner $93..95 and bullet type 3 ($1e) are distinct from
+    # the outdoor soldier and the eye's mirrored $64 projectile.
+    sets=[[i for i in common if i not in (0x27,0x28)]+[0x1e,0x93,0x94,0x95]+
+          list(range(0x50,0x59))+list(range(0x5d,0x63))+list(range(0x6d,0x73)),
           common+[2,3,4,5,6,0xc,0xd,0xe,0xf,0x10,0x11,0x12,0x16,0x17,0x48,0x49,0x4c,0x4d,0x79,0x7a,0x7b]+list(range(0x2f,0x35))]
     banks=[]
     layers=[sum(base+eye,[]),climb]
@@ -266,13 +287,16 @@ def data(project,out,preview=False,extended=False,bonus=False,shots=None):
             im=picture(i)
             add(i,im,badge='SLFBRM'[i-47] if 47<=i<=52 else None)
             if phase and i in (1,2,3,4,5,6,13,14,15,16,17,18):add(i+128,im,True)
+        if not phase:
+            for i,(x,y) in enumerate(((True,False),(True,True),(False,True)),0x65):
+                store_pose(i,*game['mask'](picture(0x64),x,y))
         for i in ([0x50,0x51,0x52] if not phase else [13,14,15]):add(150+i-(13 if phase else 80),picture(i,'_p2'))
         if extended and not phase:add(146,picture(0x91,'_p2'))
         if not phase:
             ppu=bytearray(0x4000)
             gfx['decode'](parts['graphic_data_11'][2],ppu)
             for n in range(11):
-                if bonus and n not in (2,3,7,9,10):continue
+                if bonus and n not in (2,3,4,7,9,10):continue
                 raw=block(bank(3),'level_2_4_tile_animation')[5*n+1:5*n+5]
                 pic=[bytearray(16) for _ in range(16)]
                 for k,t in enumerate(raw):
@@ -285,7 +309,7 @@ def data(project,out,preview=False,extended=False,bonus=False,shots=None):
         # for actors straddling the wrap, and for the native renderer.
         compile_pose=runpy.run_path(str(HERE/'artcode.py'))['compile_pose']
         leaves=[0]*160
-        hot=([84,0x27,0x28,0x20,0x64,0x1f,0x5d,0x5e,0x5f,0x60,150,151] if not phase else
+        hot=([84,0x93,0x94,0x95,0x20,0x64,0x1f,0x5d,0x5e,0x5f,0x60,150,151] if not phase else
              [8,9,22,0x20,0x79,0x1f,0x27,0x28,0x7a,0x7b,0x4d,0x48,150,151])
         for i in ([] if extended else hot):
             code,literals,_=compile_pose(buf[poses[i]-32766:])
@@ -301,7 +325,7 @@ def data(project,out,preview=False,extended=False,bonus=False,shots=None):
         if bonus:
             # On stock ROM the card builds short routines in unused art pages.
             # The last 111 bytes of the sprite stream describe the inputs.
-            ids=([100,39,40,84,150,151,93,94,95,96,8] if not phase else
+            ids=([84,147,148,149,150,151,100,93,94,95,96,8] if not phase else
                  [121,150,151,8,9,22,13,14,15,16,17,18,39,40,72,73,74,76,77,
                   122,123,124,125,126,67,53,54,55,2,3,4,5,6,34,35])
             limit=(len(buf)+111+255)&~255
@@ -326,6 +350,24 @@ def data(project,out,preview=False,extended=False,bonus=False,shots=None):
     text.append(runpy.run_path(str(HERE/'music.py'))['compile_music'](rom,array,tracks,0x32 if bonus else None))
     return '\n'.join(text),banks
 
+
+def pack_map(src, atlas):
+    # Tile pointers are 8-byte aligned with 32 cells per 2 KiB band.
+    # The encoded suffix can be expanded in place from left to right.
+    data=bytearray()
+    for off in range(0,atlas,2):
+        addr=int.from_bytes(src[off:off+2],'little')
+        if not addr:
+            data.append(254)
+            continue
+        delta=addr-32768-atlas
+        assert delta>=0 and not delta&0x707
+        idx=(delta>>11)*32+((delta&255)>>3)
+        if idx>=254:data.extend((255,idx-254))
+        else:data.append(idx)
+    pad=atlas-len(data)
+    assert pad>=2
+    return (0x803+pad).to_bytes(2,'little')+bytes(pad-2)+data
 
 def indexed_art(src,start,end):
     """Keep the live 8x8 BLIT layout. Only the on-disk atlas uses 4x4 cells."""
@@ -432,13 +474,37 @@ def segment(a,s):
     return data
 
 
+def title_end(art):
+    """Find the first free byte, including the LZ terminator in the title."""
+    pos=256
+    size=0
+    while pos<3324:
+        token=art[pos]
+        pos+=1
+        if token==0:
+            if size!=96*120:
+                raise ValueError(f'Title expands to {size} pixels, expected 11520')
+            return pos
+        if token<64:
+            size+=token
+            pos+=token
+        elif token<128:
+            size+=token-60
+            pos+=2
+        else:
+            size+=(token>>3)-13
+            pos+=1
+    raise ValueError('Missing title terminator before the right-hand columns')
+
+
 def build(project,out,preview,extended=False,recycle=False):
     assert not recycle or extended
     name='contra-plus' if recycle else 'contra-base2' if extended else 'contra-campaign'
     prefix=project/'build'/('contra-prefix4.gt1' if extended else 'contra-prefix.gt1')
     first=ram(prefix.read_bytes())
+    tail_start=title_end(first[0x800:0x800+3324])
     layout=json.loads(prefix.with_suffix('.gt1.map.json').read_text())
-    seed_pages=[(0xcf00,9),(0xe800,1),(0xf300,8),(0x8000,1)]
+    seed_pages=[(0xcf00,6),(0xf300,8)]
     dictionary=bytearray()
     holes=set()
     if extended:
@@ -447,7 +513,7 @@ def build(project,out,preview,extended=False,recycle=False):
                 if f['kind']=='BSS':
                     holes.update(len(dictionary)+p-addr for p in range(max(addr,f['start']),min(addr+count*256,f['end'])))
             dictionary.extend(first[addr:addr+256*count])
-        assert len(dictionary)==19*256
+        assert len(dictionary)==14*256
     out.mkdir(parents=True,exist_ok=True)
     shots={}
     header,art=data(project,out,preview,extended,recycle,shots if recycle else None)
@@ -458,10 +524,12 @@ def build(project,out,preview,extended=False,recycle=False):
         work=Path(tmp)
         (work/'campaign.h').write_text(header,'ascii')
         for f in ['campaign.c','hud.h','rect.s']:shutil.copyfile(HERE/f,work/f)
-        (work/'campaign.s').write_text(f'EXTENDED={extended}\nSEED_PAGES={seed_pages!r}\nRECYCLE={recycle}\nSPRITE_PAGES={sprite_pages}\nSHOTS={shots!r}\n'+(HERE/'campaign.s').read_text('utf8'),'utf8')
+        leave=next(f['end'] for f in layout['fragments'] if f['name']=='show_art')-5
+        assert first[leave]==0x21 and first[leave+2]==0xb4 and first[leave+4]==255,first[leave:leave+5]
+        (work/'campaign.s').write_text(f'TITLE_END={tail_start}\nSHOW_LEAVE={leave}\nEXTENDED={extended}\nSEED_PAGES={seed_pages!r}\nRECYCLE={recycle}\nSPRITE_PAGES={sprite_pages}\nSHOTS={shots!r}\n'+(HERE/'campaign.s').read_text('utf8'),'utf8')
         (work/'score.s').write_text('CAMPAIGN=True\nSUSTAIN=True\nTONES=True\n'+(HERE/'score.s').read_text('utf8'),'utf8')
         overlay=(ROOT/'games/block-shooter/game.ovl').read_text('utf8')
-        overlay=overlay.replace('(0x7800, 0x0800, None,   None,   7)','(0x7600,0x0800,None,None,7),(95,0x7e00,None,None,0),(417,0x7e5f,None,None,7)')
+        overlay=overlay.replace('(0x7800, 0x0800, None,   None,   7)','(0x7600,0x0800,None,None,7),(95,0x7e00,None,None,0),(59,0x7e5f,None,None,7),(57,0x7e9a,None,None,0),(301,0x7ed3,None,None,7)')
         if recycle:overlay=overlay.replace('(0x7600,0x0800,None,None,7)','(0x7500,0x0800,None,None,7),(144,0x7d00,None,None,0),(112,0x7d90,None,None,7)')
         (work/'game.ovl').write_text(overlay,'utf8')
         compile_gt1.__globals__['BUILD']=work
@@ -479,7 +547,7 @@ def build(project,out,preview,extended=False,recycle=False):
     assert end<=0xe000,hex(end)
     pages=(end-0x8000+255)//256
     assert pages<=110,(pages,end)
-    escaped=[f for f in info['fragments'] if 0x800<=f['start']<0x8000 and f['name'] not in ('first_stage','recycle')]
+    escaped=[f for f in info['fragments'] if 0x800<=f['start']<0x8000 and f['name'] not in ('first_stage','recycle','title_expand')]
     assert not escaped,escaped
     program=image[0x200:0x700]+image[0x8000:0x8000+pages*256]
     assert len(program)+len(dictionary)<=0x7400,(len(program),len(dictionary))
@@ -489,8 +557,25 @@ def build(project,out,preview,extended=False,recycle=False):
     bank[:2]=b'G3'
     bank[6]=pages
     bank.extend(image[0x8100:0x8200]+image[0x500:0x600])
-    depth=2048 if recycle else 96
-    bank.extend(pack(program,dictionary,holes,candidates=depth))
+    depth=2048 if extended else 96
+    stream=pack(program,dictionary,holes,candidates=depth)
+    spill=b''
+    if extended:
+        # Keep the handoff in the unused tail of the compressed title.
+        # Cut at a token boundary. The second stream continues writing
+        # at the first stream's final address, preserving all LZ distances.
+        k=0
+        capacity=3324-tail_start-1
+        while k<capacity:
+            token=stream[k]
+            size=2 if token>=128 else 3 if token>=64 else token+1
+            if k+size>capacity:break
+            k+=size
+        spill=stream[:k]+bytes(1)
+        stream=stream[k:]
+    layout['artTail']=len(spill)
+    layout['artTailStart']=tail_start
+    bank.extend(stream)
     print('overlay',len(program),'packed',len(bank)-768)
     pieces={}
     if recycle:
@@ -513,6 +598,7 @@ def build(project,out,preview,extended=False,recycle=False):
     for i,(src,start,end) in enumerate(art):
         if extended:
             raw=indexed_art(src,start,end)
+            if recycle:raw[3:start+3]=pack_map(src,start)
             n=start+3
             m=n+256*raw[2]
             for j,chunk in enumerate([bytes(raw[:n]),bytes(raw[n:m]),bytes(raw[m:])]):
@@ -539,7 +625,14 @@ def build(project,out,preview,extended=False,recycle=False):
     print('bank 3 total',len(bank),'free',32768-len(bank))
     assert len(bank)<=32768
     bank.extend(bytes(32768-len(bank)))
-    assets=pack(first[0x800:0x8000])
+    stage_art=bytearray(first[0x800:0x8000])
+    stage_art[:0x9a]=image[0x500:0x59a]
+    stage_art[0x9a:0x100]=image[0x7e9a:0x7f00]
+    assert tail_start+len(spill)<=3324
+    assert not any(stage_art[tail_start:tail_start+len(spill)])
+    stage_art[tail_start:tail_start+len(spill)]=spill
+    assert title_end(stage_art)==tail_start
+    assets=pack(stage_art)
     code=pack(first[0x8000:])
     assert len(assets)<0x7000 and len(code)<28416
     print('jungle packed',len(assets),len(code))

@@ -23,6 +23,8 @@ def scope():
 
     def show():
         nohop();label('show_art');enter()
+        if TITLE_LZ:
+            LD(R8+1);XORI(128);JEQ(0x809a)
         MOVW(R8,T3);MOVW(R9,T2);MOVQB(120,R12)
         label('.show')
         PEEKV(T3);INCV(T3);STW(R13);ANDI(127);ADDI(1);STW(R14)

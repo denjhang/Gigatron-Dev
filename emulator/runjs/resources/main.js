@@ -430,8 +430,10 @@ $(function() {
         const name = fileName(gt1);
         const booting = reboot || readyRom !== target;
         if (booting) readyRom = null;
+        if (gt1) vga.beginLoad();
         const startup = loader.start(booting ? target : null, localName(gt1) ? './' + gt1 : gt1, replay);
         loading = startup.pipe(finalize(() => {
+            vga.endLoad();
             gamepad.start();
             spi.start();
         })).subscribe({

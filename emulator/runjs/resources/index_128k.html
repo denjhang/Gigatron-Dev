@@ -64,7 +64,11 @@
         <div class="row mt-3">
             <div class="col">
                 <div class="mx-auto" style="width:640px;">
-                    <!-- LOGO -->
+                    <div id="rom-bar" role="status" aria-live="polite">
+                        <span id="rom-kind">ROM</span>
+                        <strong id="rom-file">正在载入…</strong>
+                        <span id="rom-version"></span>
+                    </div>
 
                     <div class="row">
                      <div class="col-md-auto">
@@ -109,11 +113,6 @@
                      </div>
                     </div>
 
-                    <div id="rom-bar" role="status" aria-live="polite">
-                        <span id="rom-kind">ROM</span>
-                        <strong id="rom-file">正在载入…</strong>
-                        <span id="rom-version"></span>
-                    </div>
                     <!-- VGA -->
                     <canvas id="vga-canvas" class="border border-white rounded p-1" width="640" height="480"></canvas>
 

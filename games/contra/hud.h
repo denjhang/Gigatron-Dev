@@ -3,16 +3,19 @@
    project to x=24/112 and six columns between 4x8 tiles. */
 static void hud(void)
 {
-    byte player=demo||partner;
+    byte player=partner;
     rect_fill(0x0800,0,0x08a0);
+    if(demo){
+        HUD_TEXT(62,0,0x34,"DEMO PLAY");
+        return;
+    }
     do{
-        byte n=demo||!lives||lives>=5?4:lives-1;
+        byte n=lives>4?4:lives?lives-1:0;
         unsigned dst=player?0x0870:0x0818;
         unsigned ink=player?0x0700:0x3000;
-        const byte *p=hudTiles;
         while(n--){
             byte i=4;
-            if(!demo&&lives)p=hudTiles+16;
+            const byte *p=hudTiles;
             do{SYS_VDrawBits(ink,*p++,(char *)dst++);}while(--i);
             dst+=2;
         }

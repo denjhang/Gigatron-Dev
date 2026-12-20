@@ -186,6 +186,15 @@ def make(archive,prefix,parts,decks=False,columns=False,optimized=False,campaign
     # row. Decode the last 32 separately once the left edge has entered.
     packed=bytearray()
     for start,end in [(0,96),(96,128)]:
+        if campaign and not start:
+            # The first columns can expand backwards while the beam is
+            # on a blank row. The last 32 must still stream during motion.
+            encode=runpy.run_path(str(HERE/'campaign.py'))['pack']
+            packed.extend(bytes(0x100))
+            packed.extend(encode(bytes(p for row in title for p in row[:96])))
+            assert len(packed)<3324
+            packed.extend(bytes(3324-len(packed)))
+            continue
         tail=0x8000+len(packed)
         for row in title:
             line=row[start:end]
@@ -502,7 +511,7 @@ def build(out,header,raw,packed,bolts,cc,compile_gt1,mode,name,meta,campaign=Fal
             hot[address]=hot[address][7:]
         hot['torso']=torso
         bursts=[int(pics[i]) for i in (108,120,107)]
-        (work/'mask.s').write_text(f'RUNS={native_runs}\nBANKED={bool(meta)}\nDECKS={decks}\nSTRIDE={stride!r}\nBURSTS={bursts!r}\nHOT={hot!r}\n'+(HERE/'mask.s').read_text(encoding='utf8'),encoding='utf8')
+        (work/'mask.s').write_text(f'TITLE_LZ={bool(campaign)}\nRUNS={native_runs}\nBANKED={bool(meta)}\nDECKS={decks}\nSTRIDE={stride!r}\nBURSTS={bursts!r}\nHOT={hot!r}\n'+(HERE/'mask.s').read_text(encoding='utf8'),encoding='utf8')
         strips=name.endswith('-strips')
         columns=name.endswith('-columns') or bool(meta)
         flags=f'RUNS={native_runs}\nSUSTAIN={sustain}\nTILES={tiles}\nTONES={tones}\nWINDOW={window}\nPORTABLE={portable}\n'

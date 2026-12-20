@@ -1,6 +1,93 @@
 # Snow Field bonus on a 128K Gigatron
 
-Mode 2, 2026-12-20, branch `codex/contra-rom`. The single-file build keeps the [four-stage campaign](contra-base2.md) and adds three playable encounters after Base 2. The title still advertises stages 1–4. A separate BONUS card introduces Snow Field.
+Mode 2, 2026-12-21, branch `codex/contra-rom`. The single-file build keeps the [four-stage campaign](contra-base2.md) and adds three playable encounters after Base 2. The title still advertises stages 1–4. A separate BONUS card introduces Snow Field.
+
+## Pulse output and bass sharing
+
+The 2026-12-21 local GT1 occupies 73,845 bytes and leaves 119 bytes free in bank 3. SHA-256 is `97625cb7628757cd0dc7d4464ddf3bd13fca1421e2cb3cf1cc34cace2804b5b2`. It runs on both existing ROM images. The measurements in the next section document earlier builds.
+
+### Silent first notes
+
+The transition from Jungle to Base 1 initializes both pulse tables. The invalid cache value `$ff` had the same two high bits as the first 75% duty instrument. The mixer skipped the waveform write, leaving all 64 cells at zero despite correct pitch and gain registers. In a controlled Base 1 run, pulse 2 stayed flat for 814 display refreshes (13.57 seconds). A later duty change finally filled the table. Releasing fire had no effect on that cache.
+
+The score packer clears bit 5 of the pulse instrument byte because the tracker already handles length. The mixer includes that bit in the comparison against the cache. This distinguishes every duty from the invalid value without growing the hot comparison. Both oscillators now start Base 1 with 48 high cells out of 64.
+
+### Routing on the cartridge and on GT
+
+The US reference test runs the bank 1 driver with and without each of the normal, machine and spread shots. It compares 90 ticks of APU register state after a 150-tick lead-in for Jungle and Base 1. Only pulse 1 and noise differ. The register choice is fixed regardless of which part carries the melody.
+
+In the GT campaign both pulses keep playing their music. Oscillator 3 temporarily plays the tonal effect at its original pulse duty, volume and sweep pitch. Oscillator 4 retains the noise part. The bass track advances throughout the takeover. On release, a silent sweep or a zero envelope, the mixer restores the mirrored 64-cell triangle and the current bass pitch and gain. ABI 1 SYS_Tones has a fixed pulse 1 overlay, so the GT1 uses its portable mixer for effects and the handoff back to bass. It resumes the native path on eligible music ticks.
+
+Sustained fire can hide much of the bass. In a Place Jungle demo, effects occupied 3,798 of 5,734 tracker ticks, including 1,970 of 3,022 ticks with nonzero bass volume. Returning silent effect ticks to music freed 448 ticks. In a separate Base 1 fixture with 150 idle refreshes and a 40-refresh burst, 39 of 450 nonzero bass ticks overlapped effects. These counts describe the particular inputs and include other game sounds.
+
+The `--detail` replay checks all 64 cells of each of the first three oscillator tables, waveform selectors, frequencies and gains at the return from every mixer tick. The separate cartridge check verifies the music before mixing. All checks use emulation. Physical audio output remains unmeasured.
+
+| December 21 route | Mixer ticks | Returns to bass | Weighted draw FPS |
+|---|---:|---:|---:|
+| Place solo | 24,771 | 584 | 26.60 |
+| Stock solo | 25,676 | 638 | 24.72 |
+| Place with companion | 26,843 | 686 | 22.51 |
+| Stock with companion | 28,287 | 736 | 20.84 |
+
+All four routes retained three lives through Snow and returned to Jungle. The solo averages fell by 0.29 FPS on Place and 0.23 FPS on stock compared with the display fix. The two local Base 1 recordings use the emulated four-bit OUTX signal. The mono file contains the normal mix. The diagnostic stereo file puts separate runs with only pulse 1 and only pulse 2 on the left and right. It does not represent stereo hardware.
+
+## Cartridge comparison
+
+The local 2026-12-20 build follows the US cartridge through four adapted stages and three Snow Field encounters. Preview 7 is still the published build. The port uses a 128 × 112 playfield beneath an eight-row status strip. The blue DEMO PLAY label is a deliberate change requested for this version.
+
+### What was compared
+
+* **Jungle** follows the outgoing player's trailing edge. A partial rectangle goes through the same clipped copy as other actors. The companion keeps walking after the player has cleared the screen. Snow Field shifts each outgoing mask within a saved rectangle and copies only the visible run lengths. A one-column remainder is valid.
+* **Base 1 and Base 2** use the room records in bank 2. Bank 0 delays the first soldier by 64 odd frames and selects a 240-tick initial core delay. The roller generator belongs to the fourth room of Base 1 and the sixth room of Base 2. The three running frames are $93–$95. Corridor bullets use $1e. The eye rotates $64 through four mirror states. Gemini uses the six frames $6d–$72. The port still simplifies soldier types, spawn sequences, perspective and boss attacks.
+* **Waterfall** retains 48 map entries, including the three boss entries. Ten simultaneous slots cover the opening group. Empty trailing slots leave the inner loops. The vertical capsules start at NES Y $e0 with an X offset of $20. Two steps of the bank 7 velocity recurrence produce each horizontal sample. The 36-sample loop closes a fractional drift at the seam. The world-space rise alternates two and one GT pixels per action.
+* **Jump timing** starts at the US launch velocity of −1040. Gravity is 24 in the GT projection because the fixed ledges at rows 41 and 36 are 40 pixels apart. The cartridge uses 35. The game integrates two steps per draw. The summit pan uses elapsed video ticks. Slower draws can still slow movement. The demonstration table stores ledge, takeoff, steering, aim and firing cues. It uses regular damage, bullet, ammunition and pickup logic.
+* **Sound** is checked before effects take over a pulse or noise channel. The bank 1 driver runs on a 6502 interpreter using the supplied cartridge. The test compares four command countdowns and two pulse envelopes and duties on every active tick. The initial decay and the resumed decay have two distinct transition ticks. The port bounds the resume threshold before handing the note to either decoder. Indoor rapid fire leaves gaps between sound effects so the first pulse is audible. These checks do not establish identical analog output or DMC reproduction.
+* **Stage exits** use the bank 3 timing sequence. The initial pause lasts 32 video ticks. After the walk or jump the minimum wait is 160 ticks, or 224 for Waterfall. The next card also waits for all four music streams to finish. The test requires the full 232 calls for $46 at every continuation exit.
+
+### Mode 2 measurements since Preview 7
+
+Each row covers one input-driven run from the title through the carrier. Rates count completed gameplay draws per second of emulated time. The combined columns use all five sections weighted by their elapsed scans. They exclude cards and exit delays. The final column counts only frames where the sampled playfield changed.
+
+| ROM and party | Jungle | Base 1 | Waterfall | Base 2 | Snow | Combined | Changed |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Place solo | 27.55 | 27.55 | 23.05 | 28.08 | 29.54 | 26.89 | 26.57 |
+| 128k7s8 solo | 21.16 | 26.70 | 22.92 | 27.43 | 29.60 | 24.94 | 24.65 |
+| Place with companion | 21.26 | 24.46 | 19.41 | 25.11 | 28.73 | 23.12 | 22.84 |
+| 128k7s8 with companion | 15.77 | 23.07 | 19.41 | 23.87 | 28.35 | 20.98 | 20.77 |
+
+All four recorded demos retained three lives. On the climb the replay checks slot reuse, removals and score changes on each draw. It accounts for 45 entries before the three boss records. They include 29 combat enemies, six supply targets, five cave rocks, three platforms and two flames. All 29 combat enemies and all six supply targets were destroyed. One rock also scored a hit. The remaining rocks, platforms and flames left the viewport. The route opened F, L, B, R, S and M in order and took the first five, keeping spread fire over M. The log records releases separately from catches. This coverage applies to the adapted climb. The indoor generators, summit hands and every original NES encounter have no equivalent exhaustive kill check.
+
+At 2,035 shared solo ticks and 1,856 shared companion ticks, all Jungle playfield pixels agreed across the two ROMs. During a solo Jungle drop, Place averaged 23.76 FPS and stock averaged 18.16 FPS. The maximum displayed vertical displacement was four pixels on each. A four-tick simulation budget limits catch-up after a pickup. Frame pacing still varies under load. The Waterfall and Snow checks reconstruct the terrain and sprite layers independently of the display buffer. Indoor timing and picture identity across ROMs remain open.
+
+On each route all four active music command counters matched the reference. Both pulse volumes and duty settings matched before mixing. In this earlier build, shooting and other effects claimed pulse 1 on 1,095 of 2,695 corridor ticks in Base 1 on Place.
+
+### Storage and replay
+
+The first 96 title columns use LZ compression. The remaining title space holds the first part of the continuation stream. The final 32 columns still stream during the slide. Tile references expand in place before the atlas is installed. The active terrain renderer continues to read the original two-byte pointers. One page ring supplies both the suffix and prefix on the portable scrolling path. The updated GT1 uses the existing ROM capability probes. Both ROM images remain unchanged.
+
+The timing table above describes the earlier 73,848-byte build (`cad278fb9622cd4961e72aef07815dbf09b50617ca48712954679df41316fe8a`). The local display fix occupies 73,862 bytes and leaves 118 bytes free in bank 3. Its SHA-256 is `b6770f3631a2851fd8e3889876df340867523c2ed70a847177c5384d8f38b3ee`. Physical hardware remains untested.
+
+#### Startup and stage borders
+
+The continuation previously started at offset `0x754`, overwriting the title stream's zero terminator. The decoder wrote 13,452 pixels into an 11,520-pixel region. The excess appeared as a multicolored stripe during the slide and as stray dots in the margins of the settled title. The packer now walks the stream, checks the expanded size and emits the first free offset (`0x755` for this build) to both the assembler and the layout map. An independent decoder checks the packaged bytes. The replay also checks all 128 unused bytes of each title row.
+
+During direct GT1 loading the web emulator clears the canvas, keeps tracking sync and resumes drawing at the next vertical sync after the load finishes. This prevents a glimpse of uninitialized video memory during ROM startup. Booting the ROM alone remains unchanged.
+
+On Place the stage renderer put the first terrain bands on screen before enabling its 128-dot window. During the first 13 scans of Base 1 and Waterfall, the raster included part of the second copy of the terrain. The renderer now enables the window before the first band. To check for leakage, run `node tests/contra-video.mjs place` and `node tests/contra-video.mjs stock`. The test reads the RGB and sync pins of the emulated processor, including the side columns outside the cropped gameplay captures. It checks every visible playfield line after the title settles until the replay request.
+
+With deterministic power-on RAM (seed 17), Place reached the replay request at VGA frame 25,692 and stock at 26,763. From the settled title onward neither run exposed a lit pixel in the two 16-dot playfield margins. In a separate Jungle test, controller inputs for Start, right, jump and fire exercised six solo runs and five Game Over returns. Active play lasted 18,100 refresh intervals (301.76 seconds), excluding menus and stage cards. This input test covered the opening stage. The full route used the built-in demo. Scan counts measure display time, not game draw rates.
+
+Both solo replays finished with three lives and entered Jungle again after returning to the title. The display fix averaged 26.89 draws per second on Place and 24.95 on stock across the five playable sections. Both runs passed 1,880 Waterfall and 1,145 Snow pixel checks. Music command lengths and both pulse envelopes and duties matched the reference before mixing. No physical audio measurements were made.
+
+Run the following commands after building the four-stage and Plus targets. Append `--mate` to each replay command for the companion logs. Use `--fallback` in place of `--reload` to test a loader without replay support.
+
+```sh
+python -I tests/contra-plus.py --project ../../..
+node tests/contra-campaign.mjs place --plus --detail --pixels --transitions --rewards --reload
+node tests/contra-campaign.mjs stock --plus --detail --pixels --transitions --rewards --reload
+python -I tests/contra-compare-jungle.py stock place
+python -I tests/contra-check-continuation.py --project ../../.. place stock place-mate stock-mate
+```
 
 ## Play
 

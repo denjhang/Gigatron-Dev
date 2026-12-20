@@ -1,6 +1,6 @@
 # Contra Plus on Gigatron 128K
 
-**[Download Place](https://github.com/denjhang/Gigatron-Dev/releases/download/contra-2026.12.20-preview.7/Contra-Plus-Place.zip)** · **[Download standard 128k7s8](https://github.com/denjhang/Gigatron-Dev/releases/download/contra-2026.12.20-preview.7/Contra-Plus-128k7s8.zip)** · [GT1 only](https://github.com/denjhang/Gigatron-Dev/releases/download/contra-2026.12.20-preview.7/contra-plus.gt1) · [Preview 7 release notes](https://github.com/denjhang/Gigatron-Dev/releases/tag/contra-2026.12.20-preview.7)
+**[Download Place](https://github.com/denjhang/Gigatron-Dev/releases/download/contra-2026.12.21-preview.8/Contra-Plus-Place.zip)** · **[Download standard 128k7s8](https://github.com/denjhang/Gigatron-Dev/releases/download/contra-2026.12.21-preview.8/Contra-Plus-128k7s8.zip)** · [GT1 only](https://github.com/denjhang/Gigatron-Dev/releases/download/contra-2026.12.21-preview.8/contra-plus.gt1) · [Preview 8 release notes](https://github.com/denjhang/Gigatron-Dev/releases/tag/contra-2026.12.21-preview.8)
 
 Play **stages 1–4 and a Snow Field bonus** in one Mode 2 game. Each ZIP includes the same GT1, the selected Gigatron ROM and the 128K web emulator. Extract one ZIP and run `python -I play.py` from its directory with Python 3.10 or later. Keep the terminal open. The browser fetches interface libraries from the internet. The title reads **STAGE 1~4**.
 
@@ -10,7 +10,7 @@ Play **stages 1–4 and a Snow Field bonus** in one Mode 2 game. Each ZIP includ
 | **Stage 3 · Waterfall** | **Stage 4 · Base 2** | **Bonus · Snow Field** |
 | ![Waterfall summit battle](docs/screenshots/boss.png) | ![Gemini battle at the end of Base 2](docs/screenshots/gemini.png) | ![Snow Field tank](docs/screenshots/snow1.png) |
 
-These are captures from the Place emulator run, enlarged four times from 160 × 120 pixels. The demo displays GAME OVER at both corners, as in the original US demo. Manual play shows reserve lives.
+The screenshots show Preview 7 running on Place at four times the native 160 × 120 resolution. That release shows GAME OVER in both corners during the demo. Preview 8 displays **DEMO PLAY** in blue. Manual play still shows reserve lives. See the [cartridge comparison](docs/graphics/contra-plus.md#cartridge-comparison) and the [audio report](docs/graphics/contra-plus.md#pulse-output-and-bass-sharing) for the changes since Preview 7.
 
 This branch, `codex/contra-rom`, explores how far a Gigatron can take a scrolling action game in **Mode 2**. The same GT1 runs on the standard **128k7s8** ROM and the experimental **Unpack**, **Pairs** and **Place** ROMs. The vCPU handles gameplay, scrolling, sprite composition, music and stage decompression. The loader supplies the initial image and can reload it when the game asks to return to the title.
 
@@ -70,14 +70,14 @@ The first game command builds the shared prefix, the second creates the four-sta
 
 The goal is to approach **30 actual draws per second** without dropping actors or skipping render passes. Measure completed draws over active emulated time, excluding menus, stage cards and loading. The [benchmark report](docs/graphics/contra-plus.md) separates solo and companion results, stage costs and distinct playfield images.
 
-| Preview 7 | Jungle | Base 1 | Waterfall | Base 2 | Snow bonus | Overall FPS |
+| Preview 8 | Jungle | Base 1 | Waterfall | Base 2 | Snow bonus | Overall FPS |
 |---|---:|---:|---:|---:|---:|---:|
-| Place solo | 27.52 | 23.54 | 20.91 | 23.98 | 29.47 | **25.42** |
-| Standard solo | 20.98 | 23.33 | 20.70 | 23.60 | 29.54 | **23.08** |
-| Place companion | 21.03 | 20.72 | 17.43 | 21.34 | 28.54 | **21.47** |
-| Standard companion | 15.75 | 20.36 | 17.56 | 20.74 | 28.27 | **19.34** |
+| Place solo | 26.74 | 27.17 | 23.06 | 27.93 | 29.53 | **26.60** |
+| Standard solo | 20.63 | 26.63 | 22.79 | 27.37 | 29.54 | **24.72** |
+| Place companion | 19.94 | 23.97 | 19.44 | 24.46 | 28.26 | **22.51** |
+| Standard companion | 15.48 | 22.88 | 19.25 | 24.00 | 28.27 | **20.84** |
 
-[Preview 7 measurements](docs/graphics/contra-plus.md#preview-7-measurements) cover falling weapons, transitions and ROM comparisons.
+[Preview 8 measurements](docs/graphics/contra-plus.md#pulse-output-and-bass-sharing) cover both ROMs, including audio checks.
 
 <details>
 <summary>Earlier experiments at 9e73664</summary>

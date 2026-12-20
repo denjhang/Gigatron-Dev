@@ -42,7 +42,23 @@ export class Vga {
         this.minCol = options.horizontal.backPorch + options.horizontal.pulse;
         this.maxCol = this.minCol + options.horizontal.visible;
         this.out = 0;
+        this.loading = false;
+        this.resumeAtSync = false;
         this.ctx.putImageData(this.imageData, 0, 0);
+    }
+
+    // Keep sync tracking active during a direct load. Reset executes the
+    // ROM menu before SYS_Exec, when video pages may still contain random
+    // power-on data or pixels left by the previous program.
+    beginLoad() {
+        this.loading = true;
+        this.resumeAtSync = false;
+        this.words.fill(palette[0]);
+        this.ctx.putImageData(this.imageData, 0, 0);
+    }
+
+    endLoad() {
+        this.resumeAtSync = this.loading;
     }
 
     // Only upload changed rectangles. Coalesce adjacent bands for games
@@ -72,6 +88,7 @@ export class Vga {
             this.row = -1; // After 4 more CPU cycles HSYNC increments row to 0
             this.onFrame?.(this.pixels);
             this.render();
+            if (this.resumeAtSync) this.loading = this.resumeAtSync = false;
         }
         if (falling & HSYNC) {
             this.col = 0;
@@ -79,7 +96,7 @@ export class Vga {
         }
         this.out = out;
         if (this.row >= this.minRow && this.row < this.maxRow &&
-            this.col >= this.minCol && this.col < this.maxCol) {
+            this.col >= this.minCol && this.col < this.maxCol && !this.loading) {
             const x = this.col - this.minCol, y = this.row - this.minRow;
             const p = y * this.width + x, color = palette[out & 63];
             const words = this.words;

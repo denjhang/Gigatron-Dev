@@ -424,7 +424,7 @@ static byte exit_tick(unsigned t,byte keys)
     if(t==164)songReq=SONG_CLEAR;
     if(t>=198)t-=extra;
     if(t==200){speed=-1040;bodyY=makew(196,(byte)bodyY);roll=0;}
-    if(t>=200 && t<=304){
+    if(t>=200 && t<=328){
         heroX=88+((t-199)>>1);
         if(partner){mateX=heroX-14;mateY=heroY;matePose=52+runPose[t%48];}
         if(t<=252){
@@ -436,6 +436,6 @@ static byte exit_tick(unsigned t,byte keys)
             heroY=96;bodyY=180u<<8;heroPose=walkseq[((t-253)>>3)%6];
         }
     }
-    if(partner&&t>304&&mateX<140)mateX++;
+    if(partner&&t>328&&mateX<152)mateX++;
     return t==464;
 }

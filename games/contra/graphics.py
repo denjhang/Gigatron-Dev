@@ -191,23 +191,16 @@ def hud_tiles(parts,bank):
     for i in block(bank(7),'level_1_graphic_data')[:-1]:
         decode(parts[f'graphic_data_{i:02x}'][2],ppu)
     result=[]
-    for code in (2,4,6,8,10):
-        src=pixels(ppu,code,range(4),True)+pixels(ppu,code+1,range(4),True)
-        if code!=10:
-            # Sample the strokes rather than blending them into the
-            # black shadow. Row seven of each NES glyph is empty.
-            ys={2:(0,2,3,6,8,10,12,14),4:(0,2,4,6,8,10,12,14),
-                6:(0,2,4,6,8,11,12,14),8:(0,3,5,6,8,10,12,14)}[code]
-            for x in (1,2,4,6):
-                result.append(sum(128>>j for j,y in enumerate(ys) if src[8*y+x]==2))
-            continue
-        for x in range(0,8,2):
-            bits=0
-            for y in range(0,16,2):
-                cell=[src[8*(y+j)+x+k] for j in range(2) for k in range(2)]
-                if cell.count(2)>=2 or 1 in cell:
-                    bits|=128>>(y//2)
-            result.append(bits)
+    # The reserve-life medal uses tiles $0a and $0b. Attract mode uses
+    # the port's text font and needs no GAME OVER glyphs from this bank.
+    src=pixels(ppu,10,range(4),True)+pixels(ppu,11,range(4),True)
+    for x in range(0,8,2):
+        bits=0
+        for y in range(0,16,2):
+            cell=[src[8*(y+j)+x+k] for j in range(2) for k in range(2)]
+            if cell.count(2)>=2 or 1 in cell:
+                bits|=128>>(y//2)
+        result.append(bits)
     return result
 
 

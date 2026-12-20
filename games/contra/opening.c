@@ -223,12 +223,16 @@ static void title(byte instant)
     songReq=SONG_STOP;fxReq=muted=0;audio();
     blank();
     rect_fill(0x08a0,0,0x7860);
-    for(y=0;y<120;y++)videoTable[y*2]=8;
+    for(y=0;y<120;y++)videoTable[y*2]=127;
     videoTable[1]=instant?0:112;
     show_art(0x8000,0x0810,112,160);
+#if CAMPAIGN
+    rect_fill(0x0870,0,0x2e90);
+    rect_fill(0x0900,0,0x2d10);
+#endif
     if(instant){show_art(TITLE_TAIL,0x0870,144,224);tail=1;}
     lastMusic=gameFrame;
-    for(y=1;y<120;y++)videoTable[y*2]=8+y;
+    for(y=0;y<120;y++)videoTable[y*2]=8+y;
     frame=gameFrame;audio();
     /* Start with 160 black columns. At offset 144 the remaining
        title columns 112..143 have just moved off the left edge. */
@@ -293,6 +297,7 @@ static const byte drops[]={128,129,126,124,125,127};
    non-scrolling HUD rows, outside the visible 160 columns. */
 const unsigned badgeAddr[]={0x08b8,0x08c4,0x08d0,0x08dc,0x08e8,0x08f4};
 #define BADGE(id) badgeAddr[(id)-124]
+#define HUD_TEXT label_at
 #include "hud.h"
 
 #define FLOOR_Y(col) ((col)==201 ? GATE_LEDGE : land[(col)>>1])
@@ -454,7 +459,7 @@ static void draw_item(struct Item *p,int slot,unsigned offset)
     if(y<12&&!p->fly)y=12;
     /* A box can launch just below a platform. Ease the last few rows
        of the snap without delaying either the floor or pickup test. */
-    if(p->rest==1 && oldW[slot] && oldY[slot]+2>y)y=oldY[slot]+2;
+    if(p->rest==1 && oldW[slot] && oldY[slot]>y)y+=3;
     p->late=0;
     if(!p->x || y<12 || y>116){
         if(oldW[slot])clear_slot(slot);
@@ -509,7 +514,7 @@ static void draw(void)
 #endif
     }else if(oldW[3])clear_slot(3);
     audio();
-    if(partner&&mateX>=140){
+    if(partner&&mateX>=152){
         if(oldW[4])clear_slot(4);
     }else if(partner && (scrolled||dirtyActors||mateX!=63||!oldW[4]||oldPose[4]!=matePose||
        oldY[4]+oldH[4]!=mateY||oldX[4]+(oldW[4]>>1)!=camera+47)){
@@ -526,8 +531,8 @@ static void draw(void)
     /* Bit 0 also covers overlapping drops. Only bit 1 invalidates
        the runner: protect() sets it when his actual pixels overlap.
        A scrolling partner publishes later, so keep both bits there. */
-    /* Bank 3 make_off_screen_player_invisible_exit at NES X=$f8. */
-    if(heroX>=140){
+    /* commit clips the remaining columns until the trailing edge clears. */
+    if(heroX>=152){
         if(oldW[5])clear_slot(5);
     }else if(!scrolled && !(dirtyActors&2) &&
        oldW[5] && oldPose[5]==heroPose && oldY[5]+oldH[5]==heroY &&
@@ -991,7 +996,7 @@ static void step(byte keys,byte press)
     scrolled=0;
     /* Keep simulation debt across slow draws. A dropped item still
        receives one original gravity/collision update per NTSC tick. */
-    if((byte)(frame-simulated)>16)simulated=frame-16;
+    if((byte)(frame-simulated)>4)simulated=frame-4;
     do{
         byte before=scrolled,volley=fired;
         press&=~buttonA;
@@ -1073,11 +1078,10 @@ static void step(byte keys,byte press)
         if(!dying&&!finish)fire(keys);
         press=0;
         if((byte)(frame-simulated)<2||dying||finish)break;
-        if((drop[0].x&&!drop[0].fly&&drop[0].rest!=1)||
-           (drop[1].x&&!drop[1].fly&&drop[1].rest!=1)){
-            /* Give each falling badge a visible pose every two ticks. */
-            break;
-        }
+        /* Use the same paired physics budget with and without a drop.
+           Never spend a long backlog accelerating after a pickup. */
+        if((drop[0].x&&(unsigned)(drop[0].vy+512)>928)||
+           (drop[1].x&&(unsigned)(drop[1].vy+512)>928))break;
         if(room==12||before||scrolled!=1||!(camera&1))break;
         if(volley!=fired&&!inAir)break;
     }while(1);
@@ -1108,14 +1112,16 @@ int main(void)
         rect_copy(0xf860+40*keys,0xc8d0+(keys<<11),WH(40,8));
 #endif
     sound_enable_all_channels();
-    /* Keep the ROM shuffle with binary noise gates. The triangle uses two cells per step. */
+    /* Campaign mixing initializes both pulses and bass on the first tick. */
     for(keys=0;keys<64;keys++){
         byte *p=(byte *)(0x700+4*keys);
         p[0]=p[0]<32?0:63;
+#if !CAMPAIGN
         p[2]=p[3]=0;
         /* Keep the 16 DAC steps and use the full GT amplitude. */
         byte level=(keys<32?31-keys:keys-32)>>1;
         p[1]=(level<<2)+(level>>2);
+#endif
     }
     channel1.wavX=2;channel2.wavX=3;channel3.wavX=1;channel4.wavX=0;
     audio_start();

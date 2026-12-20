@@ -16,12 +16,43 @@ def scope():
         label('.firstLow');COPYN(128);COPYN(128);DBNE(R12,'.firstLow')
         LDI(0);JEQ(0x200)
 
+    def title_expand():
+        # Relocated to $809a in bank 2. Both loops stay on the same page.
+        org(0x7e9a);label('title_expand')
+        MOVW('vLR',R22);MOVIW(0x8100,T3);MOVIW(0x810,T2)
+        CALLI(0x8000);MOVW(R22,'vLR')
+        MOVIW(0x34b0,T3);MOVIW(0x7f10,T2);MOVQB(119,R12)
+        label('.expand');COPYN(96)
+        LDW(T3);SUBI(192);STW(T3)
+        LDW(T2);SUBI(96);ADDHI(255);STW(T2);DBNE(R12,'.expand')
+        # Return through the original low-RAM tail of show_art before
+        # switching banks. The next instruction would otherwise vanish.
+        MOVIW('SYS_ExpanderControl_v4_40','sysFn')
+        LDI(0);JEQ(SHOW_LEAVE)
+
     def switch(bank):
         MOVIW('SYS_ExpanderControl_v4_40','sysFn')
         LDWI('ctrlBits_v5');PEEK();ANDI(60);ORI(bank*64);SYS(40)
 
     def boot():
         org(0x8100);label('overlay_boot')
+        if RECYCLE:
+            LDI(0);JEQ('.entry')
+            label('decode_map')
+            LDWI(0x800);PEEK();ADDI(128);ST(R13)
+            LDWI(0x803);DEEK();STW(T3);MOVIW(0x803,T2)
+            label('.index')
+            PEEKV(T3);INCV(T3);SUBI(254);BEQ('.nullTile')
+            BLT('.small');PEEKV(T3);INCV(T3)
+            label('.small');ADDI(254);LSLW(3);STW(R14)
+            LD(R14+1);LSLW(3);STW(R15);LD(R13);ADDW(R15);ST(R14+1)
+            BRA('.pointer')
+            label('.nullTile');MOVQW(0,R14)
+            label('.pointer');LDW(T2);POKEA(R14);INCV(T2)
+            LDW(T2);POKEA(R14+1);INCV(T2)
+            LD(T2);SUBI(3);BNE('.index')
+            LD(T2+1);ADDI(120);XORW(R13);ANDI(255);BNE('.index');RET()
+            label('.entry')
         # The previous IRQ code is about to be replaced.
         LDWI('vIRQ_v5');DOKEQ(0)
         LDI(0);ST('soundTimer')
@@ -32,7 +63,9 @@ def scope():
         if RECYCLE:
             MOVIW(0x8040,T3);MOVIW(0x7d00,T2);COPYN(128);COPYN(64)
         if EXTENDED:CALLI('seed')
-        MOVIW(0x8300,T3);MOVIW(program_start,T2);CALLI('unpack')
+        MOVIW(0x8300,T3)
+        if not RECYCLE:MOVIW(program_start,T2)
+        CALLI('unpack')
         MOVIW(program_start,T3);MOVIW(0x200,T2);MOVQB(5,R12)
         label('.low');COPYN(128);COPYN(128);DBNE(R12,'.low')
         LDWI(0x8006);PEEK();STW(R12)
@@ -69,6 +102,7 @@ def scope():
             MOVIW(start,T3);MOVQB(count,R12)
             tag='.seed'+str(start)
             label(tag);COPYN(128);COPYN(128);DBNE(R12,tag)
+        switch(2);MOVW('vLR',R22);MOVIW(0x8000+TITLE_END,T3);CALLI('unpack');MOVW(R22,'vLR')
         switch(3);RET()
 
     def install():
@@ -108,6 +142,7 @@ def scope():
         if EXTENDED:
             for offset in (2,4):
                 LDXW(R8,offset);STW(T3);CALLI('unpack')
+            if RECYCLE:CALLI('decode_map')
         switch(2)
         # Header: map page count, first sprite page, sprite page count.
         MOVIW(0x803,T3);MOVIW(0x8000,T2);LDWI(0x800);PEEK();ST(R12)
@@ -191,7 +226,7 @@ def scope():
 
     def pose():
         nohop();label('pose')
-        LDW(R9);BLT('.skip');SUBI(128);BGE('.skip')
+        LDW(R9);BLT('.skip');SUBI(136 if RECYCLE else 128);BGE('.skip')
         LDW(R10);BLE('.skip');SUBI(112);BGT('.skip')
         LD('used');STW(R16);SUBI(32);BGE('.skip')
         LD(R10);ST(R9+1)
@@ -214,6 +249,10 @@ def scope():
         else:LDWI('sizes');DEEK();ADDW(R11)
         DEEK();STW(R15);STXW(R16,'extent')
         if RECYCLE:
+            # The native placer still owns an in-bounds save rectangle.
+            # Only an exiting Snow runner needs a shifted mask within it.
+            MOVW(R9,R22);LD(R9);SUBI(128);BLT('.normal');MOVQB(127,R9)
+            label('.normal')
             label('place_entry')
             portable=pc()
         LD(R15);STW(R12);ADDWI('.half');PEEK();STW(R13)
@@ -240,18 +279,31 @@ def scope():
         MOVW(R15,R10);MOVW(R18,R9)
         LD(R16);ADDI(2);ST('used');ST('retained')
         if not EXTENDED:LDWI('leaves');DEEK();ADDW(R11);DEEK();STW(R20)
+        LDI(0);JEQ('save_and_draw')
+        label('.half');bytes(*[n//2 for n in range(17)])
+
+    def paint():
+        nohop();label('save_and_draw')
         PUSH();CALLI('save_patch')
         if RECYCLE:
             LD(R21);SUBI(31);JEQ('pellet31');SUBI(1);JEQ('pellet32')
+            LD(R22+1);XORI(80);BNE('.normalWidth')
+            LD(R10);ADDWI('.ceil');PEEK();STW(R12)
+            LD(R22);ADDW(R12);SUBI(128);BLE('.normalWidth')
+            STW(R22)
+            LD(R10);STW(R12);SUBW(R22);STW(R12);JGT('draw_pose')
+            POP();RET()
+            label('.normalWidth');MOVQW(0,R22)
         LDI(0);JEQ('draw_pose')
-        label('.half');bytes(*[n//2 for n in range(17)])
+        if RECYCLE:
+            label('.ceil');bytes(*[(n+1)//2 for n in range(17)])
 
     def pellet(index,raw):
         def draw():
             # Save/restore and dirty tracking have already happened. The
             # generic path handles the two possible split rows at the seam.
             nohop();label('pellet'+str(index))
-            LD(R8+1);SUBI(125);JGT('draw_pose')
+            MOVQW(0,R22);LD(R8+1);SUBI(125);JGT('draw_pose')
             POP()
             i=0
             while raw[i+2]:
@@ -310,6 +362,21 @@ def scope():
         nohop();label('draw_pose')
         if not RECYCLE:LDWI('romPath');PEEK();ST(R22)
         switch(2)
+        if RECYCLE:
+            # R12 is the visible width, R22 the rightward displacement.
+            # Advance past the complete source span even on partial copies.
+            LD(R22);BEQ('.whole')
+            MOVW(R9,T3);LDW(R8);ADDW(R22);STW(R8)
+            label('.edge');DEEKV(T3);ADDW(R8);STW(T2)
+            PEEKV(T3);STW(R13);ADDSV(2,T3)
+            PEEKV(T3);BEQ('.painted');STW(R14);INCV(T3)
+            LDW(T3);ADDW(R14);STW(R15)
+            LDW(R12);SUBW(R13);BLE('.next');SUBW(R14);BGE('.fullEdge')
+            ADDW(R14);BRA('.edgeCopy')
+            label('.fullEdge');LDW(R14)
+            label('.edgeCopy');COPY();BNE('.edgeCopy')
+            label('.next');MOVW(R15,T3);BRA('.edge')
+            label('.whole')
         LD(R10+1);STW(R12);LD(R8+1);ADDW(R12);SUBI(128);BGT('.seam')
         LD('romPath' if RECYCLE else R22);ANDI(64);BEQ('.portable')
         MOVIW(0xfa00,'sysFn');SYS(36);BRA('.painted')
@@ -368,9 +435,12 @@ def scope():
         MOVIW(0xf100,'sysFn');SYS(64);BNE('.end')
         label('.loop')
         # Portable path owns the offsets as well as the pages. The
-        # doubled table makes every phase a single contiguous range.
+        # Copy the suffix and prefix of one ring, splitting on page seams.
         MOVIW(0x110,T2);LD(R8);LSLW();STW(R10)
-        LDWI('ringTable');DEEK();ADDW(R10);STW(T3);COPYN(112);COPYN(112)
+        ADDWI('ringTable');STW(T3);LDI(224);SUBW(R10)
+        label('.suffix');COPY();BNE('.suffix')
+        MOVIW('ringTable',T3);LDW(R10);BEQ('.end')
+        label('.prefix');COPY();BNE('.prefix')
         label('.end');RET()
 
     def move_round():
@@ -423,11 +493,12 @@ def scope():
             code.extend(hot(key))
     else:code.extend(('IMPORT',key) for key in ('romPath','phase','pics','sizes','leaves'))
     if EXTENDED:code.extend([('EXPORT','seed'),('CODE','seed',seed)])
+    code.extend([('EXPORT','title_expand'),('CODE','title_expand',title_expand)])
     if RECYCLE:code.extend([('EXPORT','recycle'),('CODE','recycle',recycle)])
     code.extend([('BSS','sprite_state',actors,7,2),('PLACE','sprite_state',0,255),('EXPORT','lastMusic')])
     code.extend([('EXPORT','fxTracks'),('BSS','fxTracks',effects,32,32)])
     for key in ['used','retained','shadow','origin','dirtyEnd']:code.append(('EXPORT',key))
-    for key,fn in [('pose',pose),('erase',erase),('move_round',move_round),('save_patch',lambda:patch(False)),('restore_patch',lambda:patch(True))]:
+    for key,fn in [('pose',pose),('save_and_draw',paint),('erase',erase),('move_round',move_round),('save_patch',lambda:patch(False)),('restore_patch',lambda:patch(True))]:
         code.extend([('EXPORT',key),('CODE',key,fn)])
     for key,fn in [('first_stage',first),('stage_art',load),('overlay_boot',boot),('unpack',unpack),('install',install),
                    ('terrain_band',rows),('draw_pose',sprite),('features',probe),('map_rows',rotate),('transfer',transfer),('flush',flush)]:

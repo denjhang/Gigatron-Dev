@@ -40,6 +40,23 @@ test('unchanged dots produce no upload, independent changes stay local', () => {
     assert.deepEqual(calls, [[4, 6, 4, 1]]);
 });
 
+test('a direct load blanks old pixels until the first complete scan', () => {
+    const {vga, dot} = screen();
+    dot(4, 6, 63);
+    vga.beginLoad();
+    const dark = () => assert(vga.words.every(value => value === vga.words[0]));
+    dark();
+    dot(4, 6, 0xbf);
+    dot(8, 6, 63);
+    dark();
+    vga.endLoad();
+    dot(12, 6, 0xbf);
+    dark();
+    dot(16, 6, 0);
+    dot(4, 6, 63);
+    assert.notEqual(vga.words[6 * 32 + 4], vga.words[0]);
+});
+
 test('adjacent changes coalesce across scanline bands', () => {
     const {vga, calls, dot} = screen();
     for (let y = 8; y < 22; y++) {

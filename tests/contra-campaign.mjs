@@ -37,6 +37,10 @@ if(fallback)assert(plus&&!reload);
 const w=p=>r[p]+(r[p+1]<<8);
 const symbols=fs=>Object.fromEntries(fs.map(f=>[f.name,f.start]));
 const first=symbols(layout.fragments),late=symbols(layout.overlay);
+const mixer=layout.overlay.find(f=>f.name==='mix_osc').start;
+// RET in play_tick is reached after either the native or the portable mixer.
+const afterMix=fragments=>fragments.find(f=>f.name==='play_tick').end-1;
+const firstMixed=afterMix(layout.fragments),mixed=afterMix(layout.overlay);
 const prefix=readFileSync('../../../build/contra-prefix'+(extended?'4':'')+'.gt1');
 const expected=new Uint8Array(65536);
 for(let i=0;!i||prefix[i];){
@@ -45,6 +49,31 @@ for(let i=0;!i||prefix[i];){
     i+=3+n;
 }
 const program=file(folder+'campaign-program.bin');
+if('artTail' in layout){
+    // Independently decode the first GT1 stream including the title's
+    // loader and the continuation bytes in its unused suffix.
+    const flat=new Uint8Array(65536);
+    for(let i=0;!i||gt[i];){
+        const size=gt[i+2]||256;
+        flat.set(gt.subarray(i+3,i+3+size),gt.readUInt16BE(i));i+=size+3;
+    }
+    const art=new Uint8Array(0x7800);
+    let end=0;
+    for(let p=0x800;flat[p];){
+        const c=flat[p++];
+        if(c<64){art.set(flat.slice(p,p+c),end);p+=c;end+=c;continue;}
+        const d=c<128?flat[p++]+256*flat[p++]:1+256*(c&7)+flat[p++];
+        const n=c<128?c-60:(c>>3)-13;
+        assert(d>=n&&d<=end);
+        art.copyWithin(end,end-d,end-d+n);end+=n;
+    }
+    assert.equal(end,art.length);
+    expected.set(art.slice(0,256),0x800);
+    const offset=layout.artTailStart;
+    assert(offset>256&&offset+layout.artTail<=3324&&art[offset-1]===0);
+    expected.set(art.slice(offset,offset+layout.artTail),0x800+offset);
+    assert.deepEqual(art,expected.slice(0x800,0x8000));
+}
 const moreRooms=new Set();
 let gemini=false,duo=false,clearScans=0;
 const snowRooms=new Set();
@@ -73,6 +102,98 @@ if(captureLogic)assert(timeline&&captureLogic>0&&Number.isInteger(captureLogic))
 const draws=[];
 const transitions=process.argv.includes('--transitions');
 const rewards=process.argv.includes('--rewards');
+const detail=process.argv.includes('--detail');
+const songs=[],eventsLog=[],capsules=[],collected=[],ordnance=new Set();
+let previousPower=0;
+const edgeColumns=[new Set(),new Set()];
+let lastStage=0,lastSong=0,previousLife=3,previousGun=-1,stepTick=-1;
+const pulseSteps=['01000000','01100000','01111000','10011111'];
+const pulseChecks=[0,0],bassChecks={fx:0,bass:0};
+let fxActive=false,restores=0;
+function checkAudioOutput(scan,voice,level){
+    // Check the oscillator registers and the actual 64 cells after mixing.
+    // A correct note trace can still be silent if its wave was never installed.
+    const hasFx=!!(w(voice.fxkeys+2*r[voice.fxTracks+10])&&(r[voice.fxTracks+11]&15));
+    for(let i=0;i<3;i++){
+        const fx=i===2&&hasFx;
+        const p=fx?voice.fxTracks:voice.tracks+16*i;
+        const reg=0x1fa+256*i;
+        const duty=r[p+(fx?11:7)]>>6;
+        const key=w((fx?voice.fxkeys:voice.tonekeys)+2*r[p+10]);
+        const gain=fx&&!key?0:r[p+11]&15;
+        const msg='oscillator '+(i+1)+' stage '+level+' scan '+scan;
+        assert.equal(r[reg+1],[2,3,1][i],msg+' waveform selector');
+        assert.equal(w(reg+2),key,msg+' frequency');
+        assert.equal(r[reg],r[(i===2?voice.volume:voice.pulseGain)+gain],msg+' gain');
+        for(let j=0;j<64;j++){
+            const sample=r[0x700+4*j+r[reg+1]];
+            const level=(j<32?31-j:j-32)>>1;
+            const want=i===2&&!fx?(level<<2)+(level>>2):63*Number(pulseSteps[duty][j>>3]);
+            if(sample!==want)
+                assert.fail(msg+' duty '+duty+' sample '+j+' = '+sample+' expected '+want);
+        }
+        if(i===2)bassChecks[fx?'fx':'bass']++;
+        else if(key&&gain)pulseChecks[i]++;
+    }
+    if(fxActive&&!hasFx)restores++;
+    fxActive=hasFx;
+}
+function trackMusic(scan){
+    const idx=r[late.songReq];
+    if(idx){
+        lastSong=idx;
+        songs.push({stage:r[late.stage],idx,scan,rows:[]});
+    }
+}
+function trackRow(scan){
+    const song=songs.at(-1);
+    if(!song||!lastSong)return;
+    const p=late.tracks;
+    const row=[0,1,2,3].flatMap(k=>{
+        const a=p+k*16;
+        return [r[a+2],r[a+10],r[a+11],r[a+7]>>6];
+    });
+    row.push(r[late.fxTracks+10],r[late.fxTracks+26]);
+    song.rows.push(row);
+    if(lastSong===4&&![0,16,32,48].some(d=>w(p+d))) {
+        console.log('CLEAR ends',song.stage,song.rows.length,scan-song.scan);
+        lastSong=0;
+    }
+}
+function logPlay(scan){
+    const lv=r[late.stage],t=r[late.ticks];
+    if(lastStage===lv&&stepTick===t)return;
+    stepTick=t;lastStage=lv;
+    const gun=r[late.weapon]+16*r[late.rapid],hp=r[late.lives];
+    if(hp!==previousLife||gun!==previousGun)console.log('change',lv,scan,hp,gun,w(late.px),w(late.py));
+    previousLife=hp;previousGun=gun;
+    if(lv===3&&!r[late.done]){
+        const power=r[late.power];
+        if(power&&power!==previousPower)capsules.push('RMFSLB'[power-1]);
+        if(previousPower&&!power&&Math.abs(w(late.px)-w(late.ix))<9&&
+            Math.abs(w(late.py)-w(late.iy))<14)collected.push('RMFSLB'[previousPower-1]);
+        previousPower=power;
+    }
+    if((lv===2||lv===4)&&!r[late.done]){
+        for(let i=0;i<r[late.sprite_state];i+=2){
+            const id=w(late.priorID+i);
+            if(id===30||id>=0x64&&id<=0x67||id>=0x6d&&id<=0x72||id>=147&&id<=149)
+                ordnance.add(id);
+            if(r[late.room]<(lv===2?5:8))
+                assert(!(id>=0x64&&id<=0x67||id>=0x6d&&id<=0x72),'Boss shot in corridor');
+        }
+    }
+    const vec=(a,n)=>[...r.subarray(a,a+n)];
+    eventsLog.push([lv,scan,t,r[late.room],hp,gun,w(late.px),w(late.py),w(late.cam),
+        r[late.wave],r[late.power],r[late.soldier],w(late.points),r[late.grounded],
+        vec(late.foe,80),vec(late.rounds,24),vec(late.shots,16),r[late.dying],r[late.done]]);
+}
+function saveLog(){
+    const trace={gt:sha(gt),songs,eventsLog,ordnance:[...ordnance].sort((a,b)=>a-b),
+        capsules,collected};
+    writeFileSync('build/'+folder+'detail-'+name+(mate?'-mate':'')+'.json',JSON.stringify(trace));
+}
+if(detail)process.on('exit',saveLog);
 const rewardGaps=[],fallGaps=[],rewardY=[0,0];
 let maxMove=0,lastScan=0,settled=0;
 function measureRewards(scan){
@@ -87,7 +208,8 @@ function measureRewards(scan){
         if(r[a+14]===1){
             assert.equal((r[a+9]+4)&7,0,'Item bottom off the tile grid');
             if(y!==r[a+9]){
-                assert.equal(y,rewardY[i]-2);
+                assert.equal(y,r[a+9]+3);
+                assert(rewardY[i]>y);
                 rewardY[i]=y;
             }else{settled++;rewardY[i]=0;}
             continue;
@@ -124,12 +246,13 @@ function reportRewards(){
 const exits=new Set(),headers=new Set(),quiet=new Map(),loot=[];
 let inventory=-1;
 function checkHeader(level){
-    // Bank 1 demo HUD, two four-tile GAME OVER legends on an otherwise
-    // empty header. Compare the final pixels to the Jungle CHR decode.
+    // The port labels attract mode explicitly. Manual life tiles stay intact.
+    const title='DEMO PLAY';
     for(let y=0;y<8;y++)for(let x=0;x<160;x++){
-        const col=x-(x>=112?112:24),tile=Math.floor(col/6),dx=col%6;
-        const ink=tile>=0&&tile<4&&dx<4&&(expected[first.hudTiles+4*tile+dx]&(128>>y));
-        assert.equal(r[0x800+y*256+x],ink?(x>=112?7:48):0,'HUD '+level+' '+x+','+y);
+        const col=x-62,dx=col&3;
+        const ink=col>=0&&col<36&&dx<3&&
+            (expected[first.font+3*(title.charCodeAt(col>>2)-32)+dx]&(128>>y));
+        assert.equal(r[0x800+y*256+x],ink?0x34:0,'HUD '+level+' '+x+','+y);
     }
     headers.add(level);
 }
@@ -210,10 +333,12 @@ function checkPlayfield(snow=false){
         let p=32768+w(w(late.pics)+2*id);
         const x=(pos&255)-(name==='stock'?16:128),y=((pos>>8)-16+112-phase)%112;
         if((pos>>8)+r[p+1]>128)edgeCount++;
+        const over=snow&&(w(late.priorXY+k)>>8)===80?Math.max(0,(w(late.priorXY+k)&255)+Math.ceil(r[p]/2)-128):0;
         p+=2;
         while(r[p+2]){
             const n=r[p+2];
-            visible.set(r.subarray(p+3,p+3+n),128*(y+r[p+1])+x+r[p]);
+            const dx=x+r[p]+over;
+            if(dx<128)visible.set(r.subarray(p+3,p+3+Math.min(n,128-dx)),128*(y+r[p+1])+dx);
             p+=3+n;
         }
     }
@@ -304,7 +429,7 @@ function verifyReturn(reason){
                     // One active player and two reserve medals.
                     for(let y=0;y<8;y++)for(let x=0;x<160;x++){
                         const dx=(x-24)%6;
-                        const on=x>=24&&x<34&&dx<4&&(expected[first.hudTiles+16+dx]&(128>>y));
+                        const on=x>=24&&x<34&&dx<4&&(expected[first.hudTiles+dx]&(128>>y));
                         assert.equal(r[0x800+y*256+x],on?48:0,'manual HUD '+x+','+y);
                     }
                 }
@@ -357,6 +482,13 @@ for(let f=0;f<36000;f++){
         }
         if(auditRuns&&cpu.pc===0xfa00)predictRuns();
         if(cpu.pc!==0x307)continue;
+        if(detail&&starts===1&&w(22)===firstMixed)checkAudioOutput(f,first,1);
+        if(detail&&starts===2){
+            if(w(22)===late.play_tick)trackMusic(f);
+            if(w(22)===mixer)trackRow(f);
+            if(w(22)===mixed)checkAudioOutput(f,late,r[late.stage]);
+            if(w(22)===late.publish&&r[late.ready])logPlay(f);
+        }
         if((timeline||rewards)&&starts===1&&r[first.ticks]!==previousDraw&&
            r[first.state]===4&&!r[first.busy]&&!w(first.finish))recordDraw(f);
         if(placed!==null){
@@ -419,6 +551,13 @@ for(let f=0;f<36000;f++){
         }
         if(r[first.state]===1&&!r[first.busy]&&!captures.has('title')){
             const dot=(x,y)=>r[256*r[256+y*2]+16+x];
+            // The scroll can expose the entire 256-byte row. Detect spill
+            // into its hidden columns as well as the two visible margins.
+            if(plus)for(let y=0;y<120;y++){
+                const row=256*r[256+y*2];
+                assert.equal(r.subarray(row,row+16).some(Boolean),false,'title left margin row '+y);
+                assert.equal(r.subarray(row+144,row+256).some(Boolean),false,'title right margin row '+y);
+            }
             assert.deepEqual([dot(51,66),dot(52,65),dot(53,66),dot(54,67),dot(55,66)],[63,63,63,63,63]);
             assert.deepEqual([dot(81,69),dot(82,69),dot(93,68),dot(96,68),dot(90,76)],[0,63,0,0,7]);
             if(transitions)for(let y=0;y<5;y++)for(let x=0;x<3;x++)
@@ -443,6 +582,13 @@ for(let f=0;f<36000;f++){
             }
         }
         if(r[first.state]===4&&r[first.demo])stages.add(1);
+        if(transitions&&r[first.state]===4&&w(first.finish)>250&&!r[first.busy]){
+            for(let i=0;i<=(mate?1:0);i++){
+                const slot=5-i,width=r[first.oldW+slot];
+                const visible=w(first.camera)+128-w(first.oldX+2*slot);
+                if(visible>0&&visible<width)edgeColumns[i].add(visible);
+            }
+        }
         if(transitions&&r[first.state]===4&&w(first.finish)>350&&!r[first.busy]){
             assert.equal(r[first.oldW+5],0);
             if(mate)assert.equal(r[first.oldW+4],0);
@@ -588,7 +734,13 @@ for(let f=0;f<36000;f++){
     }
 }
 assert.deepEqual([...stages],plus?[1,2,3,4,5]:extended?[1,2,3,4]:[1,2,3]);
+if(detail){
+    assert(pulseChecks.every(n=>n>0)&&restores>0);
+    console.log('Pulse output checks',pulseChecks,bassChecks,'FX releases',restores);
+}
 if(transitions){
+    console.log('Jungle exit columns',edgeColumns.map(s=>[...s]));
+    assert(edgeColumns[0].size>=3&&(!mate||edgeColumns[1].size>=3));
     console.log('HUD',...headers,'exits',...exits,'muted scans',Object.fromEntries(quiet),'Jungle guns',loot);
     assert.deepEqual([...headers],[1,2,3,4,5]);
     assert.deepEqual([...exits],[1,2,3,4,'snow0','snow1','snow2']);
@@ -645,7 +797,10 @@ if(reload){
 if(fallback){
     advance(360);advance(5,128);advance(5);
     assert.equal(r[late.done],1);
-    advance(5,16);advance(220);
+    advance(5,16);
+    // Wait through decompression and the full backdrop on a portable ROM.
+    for(let scan=0;scan<600&&!(r[late.stage]===2&&r[late.ready]&&r[late.ticks]);scan++)advance(1);
+    assert(r[late.ready]&&r[late.ticks],'Base 1 restart did not finish loading');
     assert.deepEqual([r[late.stage],r[late.room],r[late.partner],r[late.demo],r[late.lives],
         r[late.weapon],r[late.rapid],w(late.points)],[2,0,Number(mate),0,3,0,0,0]);
     const x=w(late.px);

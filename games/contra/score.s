@@ -149,11 +149,30 @@ def scope():
         MOVQW(R8,T3);MOVW(R16,T2);COPYN(16)
         POP();RET()
 
+    def triangle():
+        # Rebuild all 64 cells after the effect releases oscillator 3.
+        # Two cells per DAC step, mirrored about the centre of the table.
+        nohop();label('restore_bass')
+        MOVIW(0x701,R11);MOVIW(0x7fd,R10)
+        MOVQB(63,R12);MOVQB(16,R17)
+        label('.pair')
+        LDW(R11);POKEA(R12);ADDI(4);POKEA(R12);ADDI(4);STW(R11)
+        LDW(R10);POKEA(R12);SUBI(4);POKEA(R12);SUBI(4);STW(R10)
+        LD(R17);ANDI(3);SUBI(1);BNE('.bassStep')
+        DEC(R12)
+        label('.bassStep');LD(R12);SUBI(4);ST(R12);DBNE(R17,'.pair');RET()
+
     def output():
+        carrier=2 if CAMPAIGN else 0
         tryhop(110);label('mix_osc')
         if TONES:
             LDWI('romPath');PEEK();ANDI(8);BEQ('.regular')
             LD('muted');BNE('.regular')
+            if CAMPAIGN:
+                # ABI 1 hardwires FX to pulse 1. Use the portable mixer
+                # during a takeover and on the first tick back to bass.
+                LDWI(v('fxTracks')+10);PEEK();BNE('.regular')
+                LD(v('toneCache')+5);ANDI(16);BNE('.regular')
             MOVIW(v('tracks')+256*v('toneCache'),R8)
             MOVIW(v('fxTracks')+10,R9)
             MOVIW('tonekeys',R10);MOVIW('fxkeys',R11)
@@ -165,29 +184,42 @@ def scope():
             tryhop(194)
             src=v('tracks')+16*i
             suffix=str(i)
-            if i in (0,3):
-                fx=v('fxTracks')+(0 if i==0 else 16)
-                LDWI(fx+10);DEEK();STW(R18);LD(R18);BEQ('.music'+suffix)
-                if i==0:
-                    LD(R18+1);ST(R20);ORI(16);ST(R18+1)
+            if i in (carrier,3):
+                fx=v('fxTracks')+(0 if i==carrier else 16)
+                LDWI(fx+10);DEEK();STW(R18)
+                if i!=2:LD(R18);BEQ('.music'+suffix)
+                if i==carrier:
+                    if CAMPAIGN:
+                        # Sweep overflow has a nonzero effect token but
+                        # no physical pitch. Give that tick back to bass.
+                        LD(R18);LSLW();LDXW(vAC,'fxkeys');BEQ('.music'+suffix);STW(R19)
+                        LD(R18+1);ANDI(15);BEQ('.music'+suffix)
+                        LD(R18+1);ANDI(207);ORI(16);ST(R18+1)
+                    else:LD(R18+1);ST(R20);ORI(16);ST(R18+1)
                 BRA('.apply'+suffix)
                 label('.music'+suffix)
             LD('muted');BEQ('.unmuted'+suffix)
-            MOVQW(0,R18);MOVQW(0,R20);BRA('.apply'+suffix)
+            MOVQW(0,R18)
+            if i<2:MOVQW(0,R20)
+            BRA('.apply'+suffix)
             label('.unmuted'+suffix)
             # Compare the live music record in place before loading
             # temporary mixer registers. A duty change alone still has
             # to rewrite the pulse table even if pitch and gain match.
             if i<2:
-                LD(src+7);XORW(v('waveCache')+i);ANDI(192);BNE('.duty'+suffix)
-            LDW(src+10);XORW(v('toneCache')+2*i);BEQ('.next'+suffix)
-            LDW(src+10);STW(R18);BRA('.changed'+suffix)
+                # The score reserves bit 5 for invalidation. Include it
+                # so an empty $ff cache never matches 75% duty ($c0).
+                LD(src+7);XORW(v('waveCache')+i);ANDI(0xe0);BNE('.duty'+suffix)
+            if i<2:
+                LDW(src+10);XORW(v('toneCache')+2*i);BEQ('.next'+suffix)
+                LDW(src+10);STW(R18);BRA('.changed'+suffix)
+            else:LDW(src+10);STW(R18)
             if i<2:
                 label('.duty'+suffix);LD(src+7);ST(R20)
                 LDW(src+10);STW(R18)
             label('.apply'+suffix)
             if i<2:
-                # Independent duty and gain, including slot 4 takeover.
+                # Independent duty and gain for each pulse.
                 LD(R20);ANDI(192);STW(R20)
                 LD(v('waveCache')+i);XORW(R20);BEQ('.same'+suffix)
                 LD(R20);ST(v('waveCache')+i)
@@ -196,26 +228,38 @@ def scope():
             # Cache the selected voice after FX arbitration. Sustain
             # still advances, but unchanged key/gain pairs need no I/O.
             LDW(v('toneCache')+2*i);XORW(R18);BEQ('.next'+suffix)
+            if i==2 and CAMPAIGN:
+                # Preserve both music pulses. Bit 4 tags an FX key and
+                # the high two bits encode its original NES duty.
+                LD(v('toneCache')+5);XORW(R18+1);ANDI(240);BEQ('.bassReady')
+                LD(R18+1);ANDI(16);BEQ('.triangle')
+                LD(R18+1);ANDI(192);STW(R20)
+                MOVIW(0x701,R11);CALLI('pulse_wave');BRA('.bassReady')
+                label('.triangle');CALLI('restore_bass')
+                label('.bassReady')
             label('.changed'+suffix);LDW(R18);STW(v('toneCache')+2*i)
-            if i==0:
+            if i==2 and CAMPAIGN:
+                LD(R18+1);ANDI(16);BNE('.haveKey')
+            if i==0 and not CAMPAIGN:
                 LD(R18+1);ANDI(16);BEQ('.normalkey')
                 LD(R18);LSLW();LDXW(vAC,'fxkeys');BRA('.key')
                 label('.normalkey')
             LD(R18);LSLW();LDXW(vAC,'tonekeys')
-            if i==0:label('.key')
+            if i==0 and not CAMPAIGN:label('.key')
             STW(R19)
+            if i==2 and CAMPAIGN:label('.haveKey')
             LDWI(0x1fc+i*256);DOKEA(R19)
-            if i==0:
+            if i==0 and not CAMPAIGN:
                 LDW(R19);BNE('.audible');MOVQB(0,R18+1)
                 label('.audible')
-            if i==0:
+            if i==0 and not CAMPAIGN:
                 # Pulse 1 is shared with effects. Bit 4 tags a takeover.
                 LD(R18+1);ANDI(16);BNE('.fxgain')
                 LD(R18+1);ANDI(15);ADDWI('pulseGain');BRA('.gain')
                 label('.fxgain');LD(R18+1);ANDI(15);ADDWI('volume')
                 label('.gain')
             else:
-                LD(R18+1);ANDI(15);ADDWI('pulseGain' if i==1 else 'volume')
+                LD(R18+1);ANDI(15);ADDWI('pulseGain' if i<2 else 'volume')
             PEEK();ST(R19)
             LDWI(0x1fa+i*256);POKEA(R19)
             label('.next'+suffix)
@@ -228,8 +272,9 @@ def scope():
         MOVQB(8,R17)
         label('.step')
         PEEKV(R10);ST(R12);INCV(R10)
-        PEEKV(R11);STW(R13);LD(R12);SUBW(R13);BNE('.write')
-        ADDSV(32,R11);BRA('.advance')
+        if not CAMPAIGN:
+            PEEKV(R11);STW(R13);LD(R12);SUBW(R13);BNE('.write')
+            ADDSV(32,R11);BRA('.advance')
         label('.write');LDW(R11)
         for _ in range(8):
             POKEA(R12);ADDI(4)
@@ -276,7 +321,17 @@ def scope():
         label('.normal')
         LD(R15);STW(R20);LD(R9);MULW(R20);LSLW(4);STW(R20);LD(R20+1);ST(R14+1)
         LD(R12);ANDI(128);BEQ('.envelope')
-        LD(R12);ANDI(15);ST(R14);LD(R11+1);ANDI(15);ST(R13+1);POP();RET()
+        LD(R12);ANDI(15)
+        ST(R14)
+        if CAMPAIGN:
+            # Bank 1 latches the end of the decay, then enables resume.
+            # Neither tick lowers PULSE_VOLUME. Clip the resume threshold
+            # once so SYS_Sustain and the portable path use the same data.
+            STW(R20);LD(R9);SUBW(R20);SUBI(1);BGE('.pause');LDI(0)
+            label('.pause');STW(R20);LD(R14+1);SUBW(R20);BLE('.capped')
+            LD(R20);ST(R14+1)
+            label('.capped')
+        LD(R11+1);ANDI(15);ST(R13+1);POP();RET()
         label('.envelope')
         LD(R12);ADDWI('envindex');PEEK();ST(R12+1)
         CALLI('volume_tick');POP();RET()
@@ -351,8 +406,9 @@ def scope():
     code=[('BSS','tracks',voices,64,2),('PLACE','tracks',0,127),('EXPORT','audio_start'),('EXPORT','play_tick'),('BSS','irqzp',workspace,7,1),('PLACE','irqzp',0,255)]
     code.extend([('BSS','toneCache',cached,11,2),('PLACE','toneCache',0,255),
                  ('EXPORT','muted'),('EXPORT','waveCache'),('EXPORT','silence')])
+    if CAMPAIGN:code.append(('CODE','restore_bass',triangle))
     if TONES:code.append(('IMPORT','romPath'))
-    if CAMPAIGN:code.extend([('IMPORT','lastMusic'),('EXPORT','audio'),('CODE','audio',audio)])
+    if CAMPAIGN:code.extend([('IMPORT','lastMusic'),('EXPORT','audio'),('EXPORT','tracks'),('CODE','audio',audio)])
     for name in ('gameFrame','fireSerial','jumpSerial','okSerial','pad'):code.append(('EXPORT',name))
     for name in ('songReq','fxReq','fxTracks',
                  'song_heads','intro_noise','fx_heads','effects','envdata','envindex','tonekeys','volume','pulseGain',

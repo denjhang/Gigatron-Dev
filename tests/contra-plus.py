@@ -40,13 +40,25 @@ def verify(project):
     # The loader page also contains unrelated overlay bytes after seed.
     def opening(blob):
         image = ram(blob[:-32775] + bytes([0, 2, 0]))
-        return image[:0x5eb]+image[0x600:]
+        return image[:0x500]+image[0x600:0x800]+image[0x7800:]
     assert opening(gt) == opening((base / 'contra-base2.gt1').read_bytes())
     info = json.loads((plus / 'contra-plus.gt1.map.json').read_text())
     bank = gt[-32768:]
     first = ram((project / 'build/contra-prefix4.gt1').read_bytes())
-    seed = first[0xcf00:0xd800]+first[0xe800:0xe900]+first[0xf300:0xfb00]+first[0x8000:0x8100]
-    program, pos = read_stream(bank, 768, seed)
+    seed = first[0xcf00:0xd500]+first[0xf300:0xfb00]
+    image = ram(gt[:-32775] + bytes([0, 2, 0]))
+    staged, _ = read_stream(image, 0x800)
+    assert staged[:154] == image[0x500:0x59a]
+    assert staged[154:256] == image[0x7e9a:0x7f00]
+    title, off = read_stream(staged, 256)
+    assert len(title) == 96*120 and max(title) < 64
+    assert off == info['artTailStart']
+    assert staged[256:off] == first[0x900:0x800+off]
+    part, stop = read_stream(staged, off, seed)
+    assert stop == off + info['artTail'] <= 3324
+    assert staged[stop:] == first[0x800+stop:0x8000]
+    rest, pos = read_stream(bank, 768, seed+part)
+    program = part+rest
     assert program == (plus / 'campaign-program.bin').read_bytes()
     assert pos == word(bank, 8) - 32768
     sprites, end = read_stream(bank, pos, first[0x800:0x4200])
@@ -61,7 +73,19 @@ def verify(project):
         assert a == end
         art = (plus / f'campaign-art{i}.bin').read_bytes()
         cut = (header[1]-128)*256
-        assert header[3:] == art[:header[0]*256]
+        atlas_start=header[0]*256
+        at=word(header,3)-0x800
+        for j in range(0,atlas_start,2):
+            cell=header[at]
+            at+=1
+            if cell==254:
+                assert word(art,j)==0
+                continue
+            if cell==255:
+                cell=254+header[at]
+                at+=1
+            assert word(art,j)==32768+atlas_start+(cell//32)*2048+(cell%32)*8
+        assert at==len(header)
         data = art[cut:].ljust(header[2]*256, b'\0')
         if i < 2:
             assert start + len(cache) == s
@@ -87,7 +111,7 @@ def verify(project):
             old = (base / f'campaign-art{i}.bin').read_bytes()
             assert old[:cut] == art[:cut]
             original, updated = poses(base,i,old), poses(plus,i,art)
-            unused = {0x64} if i == 1 else {9,0x43,0x61,0x62,128,129,132,133,134,136}
+            unused = {0x64} if i == 1 else {9,0x43,0x61,0x62,128,129,133,134,136}
             assert original.keys()-updated.keys() == unused
             for key in original.keys()-unused:
                 assert original[key] == updated[key], (i, key)
