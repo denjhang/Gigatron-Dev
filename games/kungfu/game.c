@@ -19,6 +19,9 @@ static byte played,enabled,out;
 byte demo,demoPC;
 #if !REFERENCE
 static byte autoPlay,roundNo,airPopup;
+/* Sample the completed wait, not the IRQ counter. This lets the VGA
+   test distinguish a held impact from a missed simulation deadline. */
+volatile byte fightTick,hitStop;
 byte bonus,technique;
 extern void tint(unsigned dst,const byte *palette,unsigned roof,unsigned count);
 extern volatile __near byte padSeen;
@@ -29,6 +32,13 @@ extern volatile __near byte padSeen;
 #endif
 static byte hard,startStage,noDemo,stageNumber;
 static void audio(void) {
+#if !REFERENCE
+    if (musicIRQ) {
+        played=ticks;
+        if (effect) play_tick();
+        return;
+    }
+#endif
     while (played!=ticks) {
         played++;
         if (out && effect==6) hurt_sound();
@@ -56,9 +66,15 @@ extern void black(unsigned dst, unsigned size);
 extern void mirror(unsigned dst, unsigned id);
 extern void spark(unsigned dst, unsigned id);
 static byte entryX;
+#if !REFERENCE
+extern void remap(const byte *table);
+#endif
 static void show(const byte *screen) {
     unsigned y;
     entryX=64;
+#if !REFERENCE
+    remap(blankMap);
+#endif
     for (y=0;y<120;y++) {
         unsigned page=8+y;
 #if !REFERENCE
@@ -80,7 +96,9 @@ static void show(const byte *screen) {
             }
         }
 #endif
-        if (REFERENCE || screen!=title) videoTable[2*y]=page;
+#if REFERENCE
+        videoTable[2*y]=page;
+#endif
         if (enabled && played!=ticks) {
             audio();
             /* The NES polls movement during the last four ticks of the
@@ -113,9 +131,11 @@ static void kick_at(unsigned base,byte x,byte left) {
 }
 #define high_kick(x,left) kick_at(0x5610,x,left)
 
+#define PATCH 0x2400
 static void player(byte id, byte x, byte enemy, const byte *other) {
     const byte *src=poses[id];
     unsigned dst=0x5708+(x>>1);
+#if REFERENCE
     byte split=(enemy>>1)-(x>>1)-4;
 
     if ((id&254)==8 && anim[4]==7) {
@@ -135,6 +155,16 @@ static void player(byte id, byte x, byte enemy, const byte *other) {
     if (other) present(dst+split,other+768,0x111a-split);
     if (id<6 && split>=15) return;
     paint(dst,id);
+#else
+    /* The caller composites every overlapping attack. For a distant
+       parry, replace the complete standing pose and raised foot in one
+       transfer, including the row above the regular atlas cell. */
+    if ((id&254)==8 && anim[4]==7) {
+        black(PATCH,0x121a);
+        kick_at(PATCH+8,x&1,0);
+        present(dst-256,(const byte*)PATCH,0x121a);
+    } else present(dst,src,0x111a);
+#endif
 }
 
 /* ROM $E15A interval test */
@@ -223,7 +253,6 @@ static signed char dx;
 #if !REFERENCE
 /* Arena row aliases release $2400..$37ff. Compose the union offscreen,
    keeping the last complete pose visible even across a slow mask decode. */
-#define PATCH 0x2400
 /* Air motion needs at most 24 columns. A second surface starting in
    column 32 holds the 120-pixel ground strip for crossing poses. */
 #define FLOOR (PATCH+12)
@@ -260,7 +289,10 @@ static void airborne(byte x) {
     else paint(PATCH+b,14+4*kicking+2*((airY+1)&1)+(x&1));
     if (mixed) {
         blit(ground,(const byte*)(PATCH+cut),area);
-        if (cut) present(top,(const byte*)PATCH,cut+(byte)size);
+        /* When Lee crosses the top of the floor strip, publish both
+           halves together. A second pass for the rest of the opponent
+           must never be needed to complete Lee's legs. */
+        if (cut) present(top,(const byte*)PATCH,size);
     } else present(top,(const byte*)PATCH,size);
 }
 #else
@@ -544,6 +576,23 @@ static byte break_ball(byte x,byte pose) {
     zone=0;
     return 1;
 }
+
+#if !REFERENCE
+/* The jumper can still be crossing the digits as they expire. Rebuild
+   the twelve columns before exposing them, including any overlapping
+   pixels of Lee. A visible FILL followed by a redraw loses half a body. */
+static void clear_digits(byte x) {
+    unsigned start=0x50ff+marker;
+    if (jump && saved>=0x4300 && saved<0x5600) {
+        unsigned base=PATCH-(saved<0x5100?saved&0xff00:0x5100);
+        byte id=4*kicking+2*((airY+1)&1)+(x&1);
+        black(base+start,0x050c);
+        if (reverse) mirror(base+saved,18+id);
+        else paint(base+saved,14+id);
+        chain_copy(start,(const byte*)(base+start),0x050c);
+    } else black(start,0x050c);
+}
+#endif
 
 /* Recoil changes only OAM placement. Preserve both hit boxes and the
    original positions for the next simulation tick. */
@@ -854,6 +903,7 @@ static void label(unsigned,byte,const char *);
 #if !REFERENCE
 static byte outcome,fan[3],fanX[3],thrown,hits,interval,glint;
 static unsigned fanFlash,previousFan[3];
+static byte lastX,lastPose,lastFacing,lastFlash;
 static void fans_tick(void) {
     byte i,v;
     if (thrown<10 && !interval) {
@@ -935,7 +985,15 @@ static void fan_draw(byte pose,byte x) {
     unsigned at[3];
     byte i,id,u;
     byte left=x<52?20:x>200?96:(x>>1)-6;
-    black(FLOOR+left,0x142c);
+    byte repaint=pose>=7 || glint || lastFlash || x!=lastX ||
+                 pose!=lastPose || reverse!=lastFacing;
+    for (i=0;i<3 && !repaint;i++) {
+        byte u=fanX[i]>>1;
+        if ((previousFan[i] && (byte)previousFan[i]+12>left && (byte)previousFan[i]<left+44)
+            || (fan[i] && u+28>left && u+12<left+44)) repaint=1;
+    }
+    lastFlash=glint;lastX=x;lastPose=pose;lastFacing=reverse;
+    if (repaint) black(FLOOR+left,0x142c);
     for (i=0;i<3;i++) {
         at[i]=0;
         if (previousFan[i]) black(FLOOR+previousFan[i],0x080c);
@@ -949,18 +1007,20 @@ static void fan_draw(byte pose,byte x) {
         black(FLOOR+at[i],0x080c);
         spark(FLOOR+at[i],id+26);
     }
-    if (pose>=7) {
-        mixed=1;airborne(x);mixed=0;
-    } else {
-        if (saved) { present(saved,(const byte*)UNDER,0x0f16);saved=0; }
-        if (pose==4 && anim[4]==7) kick_at(FLOOR+0x210,x,reverse);
-        else if (reverse) mirror(FLOOR+0x2fe +((x+1)>>1),2*pose+(x&1));
-        else paint(FLOOR+0x308+(x>>1),2*pose+(x&1));
+    if (repaint) {
+        if (pose>=7) {
+            mixed=1;airborne(x);mixed=0;
+        } else {
+            if (saved) { present(saved,(const byte*)UNDER,0x0f16);saved=0; }
+            if (pose==4 && anim[4]==7) kick_at(FLOOR+0x210,x,reverse);
+            else if (reverse) mirror(FLOOR+0x2fe +((x+1)>>1),2*pose+(x&1));
+            else paint(FLOOR+0x308+(x>>1),2*pose+(x&1));
+        }
+        if (glint) spark(FLOOR+fanFlash-0x4c00,4);
+        present(0x5400+left,(const byte*)(FLOOR+left),0x142c);
     }
-    if (glint) spark(FLOOR+fanFlash-0x4c00,4);
     /* Keep the character and close objects in one transfer. Update
        distant weapons with their two pixels of travel on either side. */
-    present(0x5400+left,(const byte*)(FLOOR+left),0x142c);
     for (i=0;i<3;i++) {
         unsigned a=at[i],b=previousFan[i];
         if (b || a) {
@@ -993,14 +1053,16 @@ static void fan_result(byte x,byte t,byte hurt) {
         advance_clock(&t,i?8:hurt?19:1);
         if (cancelled) return;
     }
-    black(0x7020,0x0a60);
-    label(0x702c,63,"NUMBER OF HITS");
-    glyph(0x7068,hits/10);glyph(0x706c,hits%10);
+    black(PATCH,0x0a60);
+    label(PATCH+12,63,"NUMBER OF HITS");
+    glyph(PATCH+72,hits/10);glyph(PATCH+76,hits%10);
+    present(0x7020,(const byte*)PATCH,0x0a60);
     advance_clock(&t,62);
     if (hits==10 && !cancelled) {
         spark(0x5a0d+((x+1)>>1),12);
-        black(0x7020,0x0a60);
-        label(0x7038,63,"PERFECT 5000");
+        black(PATCH,0x0a60);
+        label(PATCH+24,63,"PERFECT 5000");
+        present(0x7020,(const byte*)PATCH,0x0a60);
         add_score(50);show_score();effect=4;play_tick();
     }
     advance_clock(&t,hits==10?92:62);
@@ -1048,6 +1110,7 @@ static void fight(void) {
     technique=parries=0;
     if (bonus) {
         x=128;enemy=255;
+        lastX=0;
         previousFan[0]=previousFan[1]=previousFan[2]=0;
         fan[0]=fan[1]=fan[2]=thrown=hits=interval=glint=0;
         black(0x7020,0x0a60);
@@ -1058,6 +1121,7 @@ static void fight(void) {
        cleared it, so copy only the occupied columns on the opening tick. */
     if (!bonus) present(0x5408+(enemy>>1),wang+4,0x1414);
     walk_copy(0x5809+(x>>1),poses[x&1]+257,0x100e);
+    remap(arenaMap);
     /* Publish the initial position when both opening copies are done. */
     leeX=x;
 #else
@@ -1085,6 +1149,7 @@ static void fight(void) {
         t++;
         audio();
 #if !REFERENCE
+        fightTick=t;hitStop=freeze;
         keys=~pads[t&15];
         if (cancelled) return;
 #else
@@ -1125,16 +1190,22 @@ static void fight(void) {
            without a later popup erase cutting through his face. */
         if (life && (!--life || (!REFERENCE && jump==6))) {
             life=0;
-            black(0x50ff+marker,0x050c);
 #if !REFERENCE
+            clear_digits(x);
             if (saved && jump) {
                 mixed=1;
                 compose(7+kicking,x,enemy,enemy);
                 mixed=0;
-            } else
-#endif
+            } else if (facing) {
+                /* Redrawing only the opponent after erasing the score
+                   used to hide the standing kick for one refresh. */
+                compose(oldpose,x,enemy,enemy);
+            } else chain_copy(0x5404+(enemy>>1),other,0x021e);
+#else
+            black(0x50ff+marker,0x050c);
             if (level==1 && facing) backwards(state,enemy);
             else if (!facing) blit(0x5404+(enemy>>1),other,0x021e);
+#endif
         }
         if (freeze) {
             freeze--;
@@ -1602,10 +1673,11 @@ step:
             !facing && (x>>1)==(next>>1)) goto rendered;
         /* A walking Lee only overlaps the extended kick with his hands.
            Reuse the fast foreground spans below on the guard transition. */
-        if (dirty && level==1 && state==6 && !facing && pose<2 && oldpose<2 &&
+        if (level==1 && state==6 && !facing && pose<2 && oldpose<2 &&
+                (dirty || x!=next || pose!=oldpose) &&
                 enemy-next>=24 && enemy-next<=39) {
             other=staff;
-            present(0x5804+(enemy>>1),staff+1024,0x101d);
+            if (dirty) present(0x5804+(enemy>>1),staff+1024,0x101d);
             goto foreground;
         }
         if (underBall && drawBall)
@@ -1635,6 +1707,21 @@ step:
 #endif
         if ((facing || (!jump && next+9>=enemy)) && (dirty || (pose<7 && (oldpose!=pose || x!=next)))) {
 #if !REFERENCE
+            /* The mirrored cell rounds the anchor up. Keep the other
+               half-step in the simulation without decoding the same pair
+               of masks twice or waiting for a second wide transfer. */
+            if (facing && !underBall && !dirty && !freeze && pose<2 && oldpose<2 && x!=next) {
+                if (((x+1)>>1)==((next+1)>>1)) {
+                    leeX=x=next;
+                    goto weapons;
+                }
+                if (next>=enemy+46) {
+                    black(PATCH+0x10a,0x100e);
+                    mirror(PATCH,2*pose+(next&1));
+                    walk_copy(0x5808+((next+1)>>1),(const byte*)(PATCH+0x10a),0x100e);
+                    goto rendered;
+                }
+            }
             compose(pose,next,enemy,prior);
 #else
             if (oldpose<7 && (oldpose!=pose || x!=next || turn))
@@ -1651,8 +1738,11 @@ step:
             if (life) floating();
         }
 #if !REFERENCE
-        else if (pose<7 && enemy-next<54 &&
-                (dirty || ((oldpose!=pose || x!=next) && (pose>=2 || oldpose>=2)))) {
+        /* Walkers closer than a cell also need a single composite.
+           Separate left/right copies could expose half of each pose. */
+        else if (pose<7 && enemy-next<60 &&
+                (dirty || ((oldpose!=pose || x!=next) &&
+                    (pose>=2 || oldpose>=2 || enemy-next<(state<3?28:40))))) {
             other=state==0?wang:state==1?advance:state==2?guard:staff;
             compose(pose,next,enemy,prior);
             if (life) floating();
@@ -1707,6 +1797,9 @@ rendered:
         /* The serial latch has the next edge before buttonState. */
         if (!cool && !jump && !lock && (~serialRaw & ~keys & (buttonA|buttonB)))
             channel3.wavA=127;
+#if !REFERENCE
+weapons:
+#endif
         if (drawBall) render_ball();
         if (level==3) {
             if (state==2 && age>=2) swing=facing?3:11;
@@ -1725,6 +1818,14 @@ static void label(unsigned dst,byte color,const char *text) {
     }
 }
 
+#if !REFERENCE
+static void option_value(unsigned dst,const char *text) {
+    /* The top four rows of UNDER hold the menu pointer. */
+    black(UNDER+0x500,0x0814);
+    label(UNDER+0x500,60,text);
+    present(dst,(const byte*)(UNDER+0x500),0x0814);
+}
+#endif
 static void options(void) {
     static const char *sounds[]={"SWING","HIT","HURT"};
     byte row=0,last=255,fx=0,song=0;
@@ -1732,6 +1833,9 @@ static void options(void) {
     audio_start();
     played=0;
     out=1;
+#if !REFERENCE
+    remap(blankMap);
+#endif
     black(0x0800,0x78a0);
     label(0x1442,15,"OPTIONS");
     label(0x2422,63,"SOUND FX");
@@ -1744,12 +1848,21 @@ static void options(void) {
         byte key,pad;
         pos=0x2416+((unsigned)(14*row)<<8);
         blit(pos,(const byte*)UNDER,0x0407);
+#if !REFERENCE
+        if (last==255 || row==0) option_value(0x245c,sounds[fx]);
+        if (last==255 || row==1) option_value(0x325c,song?"WIN":"FIGHT");
+        if (last==255 || row==2) option_value(0x405c,noDemo?"OFF":"ON");
+#else
         black(0x245c,0x2f18);
         label(0x245c,60,sounds[fx]);
         label(0x325c,60,song?"WIN":"FIGHT");
         label(0x405c,60,noDemo?"OFF":"ON");
+#endif
         glyph(0x4e5c,(startStage+1)%10);
         glyph(0x4e58,((startStage+1)%100)/10);
+#if !REFERENCE
+        if (last==255) remap(plainMap);
+#endif
         do {
             audio();
             pad=~buttonState;
@@ -1845,7 +1958,7 @@ title_loop:
     label(0x7625,63,"DENJHANG & CODEX 2026");
 #if !REFERENCE
     SYS_SetMode(VIDEO_MODE);
-    for (t=0;t<120;t++) videoTable[2*t]=8+t;
+    remap(plainMap);
 #endif
     t=idle_title();
     if (t==2) goto title_loop;
@@ -1900,8 +2013,11 @@ title_loop:
         glyph(0x385c,stageNumber%10);
         glyph(0x3858,stageNumber/10);
     }
+#if !REFERENCE
+    remap(plainMap);
+#endif
     /* A selected opponent loads its extra poses during the stage card. */
-    while (ticks<(REFERENCE?196:VIDEO_MODE==2?192:(startStage?184:183))) {
+    while (ticks<(REFERENCE?196:VIDEO_MODE==2?190:(startStage?184:183))) {
         audio();
         if (cancelled) goto title_loop;
     }
@@ -1957,6 +2073,7 @@ end_game:
             set_actor(level);
         }
 #if !REFERENCE
+        remap(plainMap);
         while (bonus && ticks<176) {
             audio();
             if (cancelled) goto end_game;

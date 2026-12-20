@@ -67,7 +67,12 @@ def black():
     if not REFERENCE and VIDEO_MODE==2:
         # Clearing the floating score must avoid the same five rows
         # as the digit copies, including the final blow of a round.
-        LD(R8+1);XORI(81);BNE('.clear')
+        # The two health rows at y=105..106 also change on impact
+        # and during the end-of-round score count.
+        LD(R8+1);XORI(81);BEQ('.scorewait')
+        XORI(32);BNE('.clear')
+        label('.barwait');LD('videoY');SUBI(192);BLT('.clear')
+        SUBI(24);BLT('.barwait');BRA('.clear')
         label('.scorewait');LD('videoY');SUBI(130);BLT('.clear')
         SUBI(26);BLT('.scorewait')
         label('.clear')
@@ -90,6 +95,15 @@ def chain_copy():
     LD(R8+1);LSLW();SUBI(32);STW(R11)
     label('.links');LD('videoY');SUBW(R11);ANDI(255);SUBI(26);BLT('.links')
     LDW(R10);BLIT();RET()
+
+# Display a complete mapping after the beam has passed the game area.
+# Scan line 119 stays black on every screen, including options.
+def remap():
+    nohop();label('remap')
+    MOVW(R8,T3);MOVIW(0x0100,T2)
+    label('.mapwait');LD('videoY');ANDI(1);BNE('.mapwait')
+    LD('videoY');SUBI(212);BLT('.mapwait');SUBI(24);BGE('.mapwait')
+    COPYN(80);COPYN(80);COPYN(80);RET()
 
 def tint():
     nohop();label('tint')
@@ -268,7 +282,7 @@ items=[('EXPORT','erase'),('CODE','erase',clear),('EXPORT','blit'),('CODE','blit
 if REFERENCE:items.append(('CODE','unpack',unpack))
 else:items.extend([('EXPORT','bank_mask'),('CODE','bank_mask',bank_mask),('PLACE','bank_mask',0x200,0x6ff)])
 if not REFERENCE:
-    for name,fn in [('chain_copy',chain_copy),('walk_copy',walk_copy),('present',present),('tint',tint)]:
+    for name,fn in [('chain_copy',chain_copy),('walk_copy',walk_copy),('present',present),('tint',tint),('remap',remap)]:
         items.extend([('EXPORT',name),('CODE',name,fn)])
 items.append(('CODE','atlas_spans',atlas_spans))
 items.append(('CODE','reversed_spans',reversed_spans))

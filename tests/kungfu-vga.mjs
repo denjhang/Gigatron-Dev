@@ -134,16 +134,23 @@ if(scene==='options'){
   tick(180);
   assert.equal(v('damage')+v('loss'),0);
   console.log('Bonus hit Lee, continued to Lang with',lives,'spare lives after',frames,'ticks');
- }else if(route==='special' || route==='win'){
+ }else if(route==='special' || route==='win' || route==='fly'){
   assert(stage===4||stage===5);
-  const win=route==='win';
+  const win=route!=='special';
+  let previous=0,contact=-100;
   let special=0,first=0,finished=false,visible=0;
   for(let f=0;f<2700;f++){
    const dx=v('enemy')-v('leeX');
    const step=dx>0?1:2;
    // Approach Lang for a kick. Use the directional high kick against Mu.
    const spar=Math.abs(dx)>(stage===4?28:32)?step:f%2?(stage===4?64:65):0;
-   tick(1,win?spar:f<75?2:0);
+   const health=v('damage')*10+v('loss');
+   if(health!==previous){contact=health?f:-100;previous=health;}
+   // Keep the original high-kick replay. This alternative verifies
+   // the same transition after jumping over the opponent.
+   const leap=v('jump')?192:f-contact<53&&Math.abs(dx)<36?step^3:
+    Math.abs(dx)>39?step:f%2?8|(Math.abs(dx)>24?step:0):0;
+   tick(1,route==='fly'?leap:win?spar:f<75?2:0);
    if(!win && (stage===4?v('zone'):v('state')===8)){
     special++;
     if(stage===4){

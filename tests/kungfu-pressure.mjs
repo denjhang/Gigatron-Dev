@@ -1,0 +1,154 @@
+// Read-only pressure test. The controller selects 99 via OPTIONS, then
+// plays across the wrap, including the bonus rounds. --demo supplies no input.
+import {probe} from './kungfu-raster.mjs';
+import {readFileSync as read,writeFileSync as write} from 'node:fs';
+import {createHash} from 'node:crypto';
+import assert from 'node:assert/strict';
+import {Gigatron} from '../emulator/runjs/resources/gigatron.js';
+import {findSysExec,loadGt1} from '../emulator/runjs/resources/gt1.js';
+
+const dir='build/kungfu/',file='build/kungfu-m2.gt1';
+const game=read(file),map=JSON.parse(read(file+'.map.json'));
+assert.equal(createHash('sha256').update(game).digest('hex'),map.sha256);
+const vars=Object.fromEntries(map.fragments.map(f=>[f.name,f.start]));
+const demo=process.argv.includes('--demo');
+const cpu=new Gigatron({ramAddressWidth:17});
+const rom=read('../../../build/emulator/resources/gigatron.rom');
+const ram=cpu.ram,v=name=>ram[vars[name]],hz=6250000,period=104200;
+ram.fill(0);
+for(let i=0;i<cpu.rom.length;i++)cpu.rom[i]=rom.readUInt16BE(2*i);
+const exec=findSysExec(cpu);
+let boots=0;
+for(let i=0;i<cpu.hz&&boots<2;i++){
+ cpu.tick();
+ if(cpu.pc===0xaf||cpu.nextpc===exec)boots++;
+}
+assert.equal(boots,2);
+loadGt1(cpu,new DataView(game.buffer,game.byteOffset,game.byteLength));
+
+// Match the foreground against all generated orientations and half-pixel
+// variants. Use multiple trouser pixels as anchors in case one is covered.
+// Flashes and scores intentionally cover some pixels. Save the worst fit
+// for inspection instead of treating a colour count as a proof of fidelity.
+const bg=read(dir+'arena.gtpixels');
+const shapes=JSON.parse(read(dir+'attack-masks.json')).map(spans=>{
+ const pixels=spans.flatMap(([offset,row])=>row.map((c,i)=>[160*(offset>>8)+(offset&255)+i,c]));
+ const marks=pixels.filter(p=>p[1]===19).map(p=>p[0]);
+ assert(marks.length);
+ return {pixels,marks:[marks[marks.length>>1],marks[0],marks.at(-1)]};
+});
+function coverage(pic){
+ const seeds=[];
+ for(let i=50*160;i<96*160;i++)
+  if(pic[i]===19&&(i>=76*160||bg[i]!==19))seeds.push(i);
+ let best=0;
+ for(const {pixels,marks} of shapes){
+  for(const mark of marks)for(const seed of seeds){
+   const k=seed-mark;
+   let same=0;
+   for(let j=0;j<pixels.length;j++){
+    if(pic[k+pixels[j][0]]===pixels[j][1])same++;
+    if(same+pixels.length-j-1<=best*pixels.length)break;
+   }
+   best=Math.max(best,same/pixels.length);
+   if(best===1)return best;
+  }
+ }
+ return best;
+}
+
+const groups={},faults=[],previous=Buffer.alloc(19200),route=demo?'demo':'pad';
+let lastTime=0,lastTick=0,live=false,misses=0,frames=0,longest=0,run=0;
+let worst=1,worstFrame=0;
+function add(group,delta,changed){
+ const row=groups[group]??={refreshes:0,steps:0,images:0};
+ row.refreshes++;row.steps+=delta;row.images+=Number(changed);
+}
+const finish=probe(cpu,vars,2,{
+ diff(f,i,first,second){
+  if(f>2){
+   misses++;
+   if(faults.length<8)faults.push({f,x:i%160,y:i/160|0,first,second});
+  }
+ },
+ show(f,pic,time){
+  if(f>2)assert.equal(time-lastTime,period,'VGA period at '+f);
+  frames++;lastTime=time;
+  const tick=v('fightTick'),delta=(tick-lastTick)&255;
+  const active=!!(ram[vars.ticks+23]&&v('enabled')&&!v('out')&&v('damage')<9&&v('loss')<9
+      &&v('enemy')&&(v('enemy')!==255||v('bonus'))&&pic[96*160+16]);
+  if(active&&live){
+   assert(delta<30,'simulation clock jumped at '+f);
+   const changed=!pic.subarray(48*160,96*160).equals(previous.subarray(48*160,96*160));
+   add('play',delta,changed);
+   add(v('bonus')?'bonus':'fight',delta,changed);
+   add(v('hitStop')?'impact':'normal',delta,changed);
+   run=delta?0:run+1;longest=Math.max(longest,run);
+   if(changed){
+    const fit=coverage(pic);
+    if(fit<worst){
+     worst=fit;worstFrame=f;
+     write(dir+'worst-'+route+'.scan',pic);
+    }
+   }
+  }else run=0;
+  // The opening poses appear before the first pad read. Start the
+  // interval after that read, when fightTick belongs to this fight.
+  live=active&&(live||delta>0);lastTick=tick;pic.copy(previous);
+ }
+});
+function input(n,key=0){
+ cpu.inReg=key^255;
+ for(let i=n*period;i>0;i--)cpu.tick();
+}
+const tap=(key,delay=10)=>{input(4,key);input(delay);};
+const wins=[];
+if(!demo){
+ input(40);tap(8);tap(16,50);tap(4);tap(4);tap(4);tap(2);tap(2);
+ assert.equal(v('startStage'),98);
+ tap(64,45);tap(16,208);
+ assert.equal(v('stageNumber'),99);
+}
+let lastLoss=0,lastDamage=0,contact=-1000;
+const duration=demo?9800:Math.ceil(600*hz/period);
+for(let i=0;i<duration;i++){
+ const l=v('level'),x=v('leeX'),dx=v('enemy')-x,step=dx>0?1:2,dist=Math.abs(dx);
+ const a=v('damage'),b=v('loss');
+ if(b===9&&lastLoss===8)wins.push(v('stageNumber'));
+ if(a!==lastDamage||b!==lastLoss)contact=a+b?i:-1000;
+ lastDamage=a;lastLoss=b;
+ let cmd;
+ if(demo)cmd=0;
+ else if(v('bonus')&&v('enemy')===255){
+  cmd=0;
+  let best=256;
+  for(let j=0;j<3;j++){
+   const t=ram[vars.fan+j],u=ram[vars.fanX+j],gap=t&64?x-u:u-x;
+   if(t&&gap>0&&gap<best&&gap<=((t&128)?40:35)){
+    best=gap;cmd=(t&64?2:1)|(j===0?64:j===1?128:68);
+   }
+  }
+ }else if(l===4)cmd=dist>28?step:i%2?64:0;
+ else if(v('jump'))cmd=192;
+ else if(i-contact<53&&dist<36)cmd=step^3;
+ else cmd=dist>39?step:i%2?8|(dist>24?step:0):0;
+ input(1,cmd);
+}
+const stats=finish();
+for(const row of Object.values(groups)){
+ const seconds=row.refreshes*period/hz;
+ row.logicalPairsPerSecond=row.steps/2/seconds;
+ row.distinctArenaFramesPerSecond=row.images/seconds;
+}
+const report={sha256:map.sha256,route,frames,wins,groups,longest,worst,worstFrame,misses,faults,stats};
+write(dir+'pressure-'+route+'.json',JSON.stringify(report,null,2)+'\n');
+console.log(report);
+assert.deepEqual(wins.slice(0,5),demo?[1,2,3,4,5]:[99,0,1,2,3]);
+assert(groups.bonus.refreshes>300&&groups.play.refreshes>4500);
+assert(stats.intervals>4000&&stats.transfers>1000&&stats.fxTicks>100&&stats.fxStarts>10);
+assert.equal(misses+stats.splits+stats.mixed,0,'scanout mismatch');
+assert.equal(stats.fxMiss+stats.irqMiss+stats.uneven,0,'audio clock');
+// A bright-line comparison alone misses a whole refresh containing
+// half of one pose and half of the next. Require a majority of a single
+// silhouette even in the presence of attack sparks and scoring overlays.
+assert(worst>0.5,'incomplete Lee at refresh '+worstFrame);

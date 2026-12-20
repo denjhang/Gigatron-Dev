@@ -1,8 +1,10 @@
 // Read-only 128K7 probe. Classify a transfer by the refresh on which
 // each changed pixel will first reach OUT, including all three passes.
-export function probe(cpu,vars,mode=1){
+export function probe(cpu,vars,mode=1,capture=null){
+ const screen=capture?Buffer.alloc(19200):null;
  const r=cpu.ram,word=p=>r[p]+256*r[p+1];
  const store=cpu.storeOp,step=cpu.tick;
+ let fxDue=false,fxTicks=0,fxMiss=0,fxStarts=0,fxBusy=0;
  let time=0,sync=0,frame=0,transfer,tail=0,lastPulse=0;
  const events=[],music=[],irqGaps=[],row=new Uint8Array(160);
  let irqPulse=0,line=-1,col=0,mismatch=0,mixed=0,worst=0,irqs=0,irqMiss=0,enabled=false;
@@ -33,7 +35,17 @@ export function probe(cpu,vars,mode=1){
   const pc=this.pc;
   if(pc===0x307){
    const ip=word(22);
+   if(ip===vars.effects){
+    if(r[vars.ticks+23]===1){fxTicks++;fxDue=false;}
+    if(r[vars.ticks+23]===2)fxStarts++;
+   }
    if(ip===vars.audio_irq){
+    // At interrupt entry the two stream pointers are the words at
+    // audioZ+12 and +14. Mode 2 of musicIRQ means the foreground is
+    // starting a new sound, so the IRQ leaves those pointers alone.
+    if(fxDue)fxMiss++;
+    if(r[vars.ticks+23]===2)fxBusy++;
+    fxDue=r[vars.ticks+23]===1 && !!(word(vars.ticks+14)||word(vars.ticks+16));
     // The IRQ owns the melody in fights and during victory. Explicitly
     // exclude the silent KO lead-in and the unrelated stage-load clock.
     if(enabled && !irqs)irqMiss++;
@@ -67,6 +79,12 @@ export function probe(cpu,vars,mode=1){
   const fall=prev&~this.out;
   if(fall&128){sync=time;frame++;line=-1;}
   if(fall&64){line++;col=0;}
+  if(capture && line>=35 && line<=514 && col>=36 && col<196){
+   const pass=(line-35)&3,idx=((line-35)>>2)*160+col-36;
+   if(!pass) screen[idx]=this.out&63;
+   else if(pass===2 && screen[idx]!== (this.out&63))capture.diff(frame,idx,screen[idx],this.out&63);
+  }
+  if(capture && line===514 && col===196)capture.show(frame,screen,time);
   if(line>=259 && line<=418 && col>=36 && col<196){
    const pass=(line-35)&3;
    if(!pass)row[col-36]=this.out&63;
@@ -84,7 +102,7 @@ export function probe(cpu,vars,mode=1){
  return ()=>{
   const splits=events.filter(e=>e.hi!==e.lo);
   const gaps=music.slice(1).map(m=>m.gap);
-  return {mixed,worst,irqMiss,intervals:irqGaps.length,uneven:irqGaps.filter(g=>g!==104200).length,
+  return {fxTicks,fxMiss,fxStarts,fxBusy,mixed,worst,irqMiss,intervals:irqGaps.length,uneven:irqGaps.filter(g=>g!==104200).length,
    transfers:events.length,splits:splits.length,examples:splits.slice(0,6),
    pulses:music.length,late:gaps.filter(g=>g>156300).length,max:Math.max(0,...gaps)};
  };

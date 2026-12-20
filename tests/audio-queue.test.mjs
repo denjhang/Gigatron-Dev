@@ -209,3 +209,26 @@ test('restart replaces a suspended device without resetting the running GT1', as
     assert(a.peak > .2);
     assert.deepEqual(a.context.starts, [0, .2]);
 });
+
+test('ten minutes of fighting audio with 8 ms callbacks and periodic 28 ms stalls', () => {
+    for (const rate of [44100, 48000]) {
+        FakeContext.prototype.sampleRate = rate;
+        const audio = new Audio({hz: rate, outx: 128}, 8, false, true);
+        audio.context.state = 'running';
+        audio.elapsed(0, true);
+        let samples = 0;
+        for (let i = 0, ms = 0; ms < 600000; i++) {
+            ms = Math.min(600000, ms + (i % 31 === 0 ? 28 : 8));
+            audio.context.currentTime = ms / 1000;
+            samples += rate * audio.elapsed(ms / 1000, true);
+            while (samples >= 1) { audio.tick(); samples--; }
+        }
+        assert.equal(audio.underruns, 0);
+        assert.equal(audio.droppedSamples, 0);
+        const starts = audio.context.starts;
+        assert(starts.length >= 59999);
+        for (let i = 1; i < starts.length; i++)
+            assert(Math.abs(starts[i] - starts[i - 1] - .01) < 1e-9);
+        delete FakeContext.prototype.sampleRate;
+    }
+});

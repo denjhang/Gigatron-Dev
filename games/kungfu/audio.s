@@ -40,9 +40,19 @@ def scope():
             label('.resume')
         LDWI(0x400);LUP(0)
 
+    def start_effect(skip):
+        # Keep pulse playback live, but never advance either effect
+        # stream while the foreground is installing a new pair.
+        if not REFERENCE:
+            LD('musicIRQ');BEQ(skip);MOVQB(2,'musicIRQ');label(skip)
+
     def play():
         nohop();label('play_tick')
         z=v('audioZ')
+        if not REFERENCE:
+            LD('effect');BNE('.request')
+            LD('musicIRQ');BEQ('.play');RET()
+            label('.request');start_effect('.install')
         LD('effect');BEQ('.play');SUBI(1);BEQ('.swing')
         SUBI(1);BEQ('.strike')
         SUBI(1);BEQ('.bonus')
@@ -96,7 +106,10 @@ def scope():
             label('.next'+str(i))
             if not REFERENCE and i:
                 LD('musicIRQ');JEQ('effects')
-                LD('irqTmp');ST(0x2b);LDWI(0x400);LUP(0)
+                # Once per refresh, independent of the sprite decoder.
+                LD('musicIRQ');XORI(1);BNE('.finish')
+                LDW(v('audioZ')+12);ORW(v('audioZ')+14);JNE('effects')
+                label('.finish');LD('irqTmp');ST(0x2b);LDWI(0x400);LUP(0)
             else:
                 LDI(0);JEQ('pulse1' if not i else 'effects')
         return body
@@ -104,6 +117,7 @@ def scope():
     def hurt():
         nohop();label('hurt_sound')
         z=v('audioZ')
+        start_effect('.hurtStart')
         MOVIW('fx4',z+12);MOVIW('fx5',z+14)
         MOVQB(0,'effect');LDI(0);JEQ('effects')
 
@@ -117,6 +131,7 @@ def scope():
     def fall():
         nohop();label('fall_sound')
         z=v('audioZ')
+        start_effect('.footStart')
         LD(R8);BNE('.feet')
         MOVIW('fx11',z+12);MOVIW('fx12',z+14);BRA('.fall')
         label('.feet');MOVIW('fx7',z+12)
@@ -140,6 +155,12 @@ def scope():
             label(end);MOVIW(0,p);MOVQB(127,tmp)
             label('.fxgain'+str(i));LDWI(reg);POKEA(tmp)
             label(nextfx)
+        if not REFERENCE:
+            LD('musicIRQ');BEQ('.return')
+            XORI(1);BNE('.unlock')
+            LD('irqTmp');ST(0x2b);LDWI(0x400);LUP(0)
+            label('.unlock');MOVQB(1,'musicIRQ')
+            label('.return')
         RET()
 
     code=[('IMPORT','demo'),('BSS','ticks',workspace,27 if not REFERENCE else 23,2),('PLACE','ticks',0,255),

@@ -494,6 +494,10 @@ with (OUT/'screens.h').open('w') as h:
             assert not set(pages).intersection(range(36,56))
             assert rows[116]==rows[0]
             encode(h,'arenaPages',[bytes(pages[:56])])
+            if not opts.reference:
+                pages[116]=8
+                for tag,table in [('blankMap',[127]*120),('plainMap',range(8,128)),('arenaMap',pages)]:
+                    encode(h,tag,[bytes(v for p in table for v in (p,0))])
             # The mirrored staff poses are extracted individually below.
             mirrors[17]=[]
 airborne_masks()
@@ -691,6 +695,9 @@ else:
     with (OUT/'screens.h').open('a') as h:
         print('#define AUX_MASK',len(masks)+len(mirrors)+len(sparks),file=h)
         print('static const unsigned uploads[][3]={'+','.join('{%d,%d,%d}'%s for s in copies)+'};',file=h)
+if not opts.reference:
+    lee_masks=masks[:22]+mirrors[:14]+mirrors[18:26]+[sparks[i] for i in (10,11,21,22)]
+    (OUT/'attack-masks.json').write_text(json.dumps(lee_masks))
 (OUT/'game.c').write_text(f'#define VIDEO_MODE {mode}\n#define REFERENCE {int(opts.reference)}\n'+(HERE/'game.c').read_text())
 (OUT/'audio.s').write_text(f'REFERENCE={opts.reference}\n'+(HERE/'audio.s').read_text())
 (OUT/'draw.s').write_text(f'REFERENCE={opts.reference};VIDEO_MODE={mode}\nORIGINS={origins!r}\nMASKS={masks!r}\nMIRRORS={mirrors!r}\nSPARKS={sparks!r}\nINLINE={inline!r}\n'+(HERE/'draw.s').read_text())
@@ -700,7 +707,7 @@ if not opts.reference:
         print("""
 def map_place(module,names):
     return [('PLACE',name,0xc800,0xdfff) for name in names
-            if name in ('pulse0','pulse1','pulseGain','song13','song14','song15','song16')]
+            if name in ('pulse0','pulse1','pulseGain','song13','song14','song15','song16','effects','fx1','fx2','fx3','fx4','fx5','fx7','fx9','fx10','fx11','fx12')]
 """,file=ovl)
 compile_gt1 = runpy.run_path(str(ROOT/'scripts/build.py'))['compile_gt1']
 staging=OUT/'assembled'
@@ -733,7 +740,7 @@ layout=json.loads(sidecar.read_text())
 if not opts.reference:
     # init_masks shadows the IRQ's banked code and data in bank 3.
     by_name={v['name']:v for v in layout['fragments']}
-    for key in ('pulse0','pulse1','pulseGain','song13','song14','song15','song16'):
+    for key in ('pulse0','pulse1','pulseGain','song13','song14','song15','song16','effects','fx1','fx2','fx3','fx4','fx5','fx7','fx9','fx10','fx11','fx12'):
         v=by_name[key]
         assert 0xc800<=v['start']<v['end']<=0xe000,(key,v)
 layout['sha256']=hashlib.sha256(target.read_bytes()).hexdigest()
