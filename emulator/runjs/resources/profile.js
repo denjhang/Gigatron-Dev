@@ -5,11 +5,13 @@ export const ROM_SCROLL = 'ee24448a3a4b0761d27a2a3df23386d2f460e43a93b0a39713189
 export const ROM_ROWS3 = '7ae171cba8261cffddc3fd872b5b6e3c1f29295f72f92ce7a36ffe2182e2d20b';
 export const ROM_RUNS = 'e282404707d94a6df987d5a91564c77fa81dca44bd7a0c470d6404ea027f8314';
 export const ROM_UNPACK = '8480b4398c8acefffb92d127adc01226d959e2e2a0ae277c961e32dc4b4ba509';
+export const ROM_PAIRS = 'd165022367fcf32cb313633a31d43f416e69c4d926e66eb8d72463546c4e1579';
 // Identify the actual bytes, even when a user renames an uploaded ROM.
 const romVersions = new Map([
     [ROM_128K7S8, '128k7s8 · 标准版'],
     [ROM_RUNS, '128k7s8 · Runs 加速版 · ABI 1'],
     [ROM_UNPACK, '128k7s8 · Unpack 解压加速版 · ABI 1'],
+    [ROM_PAIRS, '128k7s8 · Pairs 双像素加速版 · ABI 1'],
     [ROM_ROWS3, '128k7s8 · Rows3 · ABI 1'],
     [ROM_SCROLL, '128k7s8 · Scroll · ABI 1'],
 ]);

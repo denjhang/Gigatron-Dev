@@ -66,6 +66,25 @@ const labels=[null,...[layout.fragments,layout.overlay].map(fs=>{
 let active,slide=0;
 let pending=false,checked=0,edgeCount=0,snowChecks=0;
 const audit=process.argv.includes('--pixels');
+const auditRuns=process.argv.includes('--check-spans');
+let runChecks=0,runPixels=0;
+let painting=null;
+function predictRuns(){
+    assert.equal(painting,null);
+    const address=p=>p&32768?p^cpu.bank:p;
+    const base=w(160);
+    const before=r.slice(0x800,0x8000);
+    let p=address(w(162));
+    for(let i=0;r[p+2];i++){
+        assert(i<1024,'Unterminated span list');
+        const x=(base+r[p])&255,y=(base>>8)+r[p+1],length=r[p+2];
+        assert(y>=8&&y<128&&x+length<=256,'Sprite outside a video row');
+        before.set(r.subarray(p+3,p+3+length),256*(y-8)+x);
+        p+=3+length;
+        runPixels+=length;
+    }
+    painting={before,base,ptr:w(162),bank:cpu.bank,code:w(22)};
+}
 if(leave||gameOver)assert(reload&&!audit&&!hot&&leave!==gameOver);
 const changes=new Map();
 function sample(key,left){
@@ -214,7 +233,20 @@ for(let f=0;f<36000;f++){
     }
     for(let i=0;i<104200;i++){
         cpu.tick();
+        if(auditRuns&&cpu.pc===0xfa00)predictRuns();
         if(cpu.pc!==0x307)continue;
+        // An IRQ can fetch vCPU instructions while SYS_Runs is suspended.
+        // Compare only on the return to the instruction after the SYS.
+        if(painting&&w(22)===((painting.code&0xff00)|((painting.code+2)&255))){
+            const {before,base,ptr,bank,code}=painting;
+            if(Buffer.compare(r.subarray(0x800,0x8000),before)){
+                const diff=[];
+                before.forEach((v,i)=>{if(v!==r[0x800+i])diff.push([i+2048,v,r[i+2048]]);});
+                assert.fail(JSON.stringify({f,runChecks,base,ptr,bank,code,pc:w(22),diff:diff.slice(0,6),n:diff.length}));
+            }
+            painting=null;
+            runChecks++;
+        }
         if(active)active[w(22)]++;
         if(audit&&starts===2&&r[late.ready]&&!r[late.done]){
             if(w(22)===late.publish)pending=true;
@@ -284,6 +316,10 @@ for(let f=0;f<36000;f++){
         assert(cards.has(stage));
         stages.add(stage);
         if(leave&&stage===2){
+            if(auditRuns){
+                assert(runChecks>0);
+                console.log(name,'Jungle spans checked',runChecks,'pixels',runPixels);
+            }
             advance(16);advance(4,128);
             verifyReturn('A');
             process.exit(0);
@@ -375,6 +411,10 @@ for(let f=0;f<36000;f++){
     }
 }
 assert.deepEqual([...stages],plus?[1,2,3,4,5]:extended?[1,2,3,4]:[1,2,3]);
+if(auditRuns){
+    assert(runChecks>0);
+    console.log(name,'campaign spans checked',runChecks,'pixels',runPixels);
+}
 if(plus){
     assert.deepEqual([...snowRooms],[0,1,2]);
     if(audit){console.log('Snow pixel checks',snowChecks);assert(snowChecks>150);}

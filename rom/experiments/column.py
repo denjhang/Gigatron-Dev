@@ -210,7 +210,9 @@ def main():
     variants.add_argument('--sustain',action='store_true',help='Add tracker envelope and decay processing')
     variants.add_argument('--runs',action='store_true',help='Add transparent sprite span writes')
     variants.add_argument('--unpack',action='store_true',help='Add the linear LZ block decoder')
+    variants.add_argument('--pairs',action='store_true',help='Unpack with paired SYS_Runs transfers')
     args=parser.parse_args()
+    if args.pairs:args.unpack=True
     if args.unpack:args.runs=True
     if args.runs: args.sustain=True
     if args.sustain: args.tiles=True
@@ -255,7 +257,7 @@ def main():
             sustain=runpy.run_path(str(Path(__file__).with_name('sustain.py')))['SUSTAIN']
             text=text.replace(r'GTR\x01\x1f',r'GTR\x01\x3f').replace('\nend()\n',sustain+'\nend()\n')
         if args.runs:
-            runs=runpy.run_path(str(Path(__file__).with_name('runs.py')))['RUNS']
+            runs=runpy.run_path(str(Path(__file__).with_name('runs.py')))['PAIRS' if args.pairs else 'RUNS']
             text=text.replace(r'GTR\x01\x3f',r'GTR\x01\x7f').replace('\nend()\n',runs+'\nend()\n')
         if args.unpack:
             code=runpy.run_path(str(Path(__file__).with_name('unpack.py')))['UNPACK']
@@ -289,6 +291,7 @@ def main():
         if args.sustain: variant='sustain'
         if args.runs: variant='runs'
         if args.unpack:variant='unpack'
+        if args.pairs:variant='pairs'
         target=OUT/(variant+'.rom')
         target.write_bytes(rom)
         (OUT/(variant+'.lst')).write_bytes((work/(name+'.lst')).read_bytes())

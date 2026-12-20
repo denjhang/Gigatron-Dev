@@ -5,8 +5,9 @@ import {findSysExec,loadGt1} from '../../emulator/runjs/resources/gt1.js';
 import {loadExperiment} from './blit-test.mjs';
 
 const cpu=new Gigatron({ramAddressWidth:17});
-const variant=['runs','sustain','tiles','tones','rows3'].find(k=>process.argv.includes('--'+k))??'scroll';
-const r=cpu.ram,image=loadExperiment(variant);
+const rom=['pairs','unpack','runs','sustain','tiles','tones','rows3'].find(k=>process.argv.includes('--'+k))??'scroll';
+const variant=['pairs','unpack'].includes(rom)?'runs':rom;
+const r=cpu.ram,image=loadExperiment(rom);
 r.fill(0);
 for(let i=0;i<cpu.rom.length;i++)cpu.rom[i]=image.readUInt16BE(2*i);
 const exec=findSysExec(cpu);

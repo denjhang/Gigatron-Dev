@@ -20,12 +20,13 @@ def read_route(prefix, route, rom):
     return hashes, counts
 
 
-def compare(baseline, candidate):
+def compare(baseline, candidate, pairs=False):
     errors = []
-    for rom in ('stock', 'unpack'):
+    variants = [('unpack','pairs')] if pairs else [('stock','stock'),('unpack','unpack')]
+    for previous,rom in variants:
         for route in ('solo', 'mate'):
             name = f'{rom} {route}'
-            a, before = read_route(baseline, route, rom)
+            a, before = read_route(baseline, route, previous)
             b, after = read_route(candidate, route, rom)
             for stage in STAGES:
                 if a[stage] != b[stage]:
@@ -41,12 +42,13 @@ def compare(baseline, candidate):
                       f'combined {HZ*sum(draws)/sum(times):.2f}')
     if errors:
         raise SystemExit('\n'.join(errors))
-    print('All 20 playfield hashes and draw counts match. No stage slowed down.')
+    print(f'All {10*len(variants)} playfield hashes and draw counts match. No stage slowed down.')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('baseline', help='Log prefix before solo or mate and ROM name')
     parser.add_argument('candidate', help='Log prefix for the new build')
+    parser.add_argument('--pairs',action='store_true',help='Compare Unpack with Pairs on identical game binaries')
     options = parser.parse_args()
-    compare(options.baseline, options.candidate)
+    compare(options.baseline, options.candidate, options.pairs)

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {ROM_SCROLL,ROM_ROWS3,ROM_RUNS,ROM_UNPACK} from '../../emulator/runjs/resources/profile.js';
+import {ROM_SCROLL,ROM_ROWS3,ROM_RUNS,ROM_UNPACK,ROM_PAIRS} from '../../emulator/runjs/resources/profile.js';
 
 const hashes={
+    pairs:ROM_PAIRS,
     unpack:ROM_UNPACK,
     runs:ROM_RUNS,
     sustain:'e806372216a7f69d0ee3af8205ac8e044619e532d70f37b12f4ae2dd0047a8d6',

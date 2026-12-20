@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {Gigatron} from '../emulator/runjs/resources/gigatron.js';
 import {Spi} from '../emulator/runjs/resources/spi.js';
 import {loadGt1} from '../emulator/runjs/resources/gt1.js';
-import {canProfile,romVersion,ROM_SCROLL,ROM_ROWS3,ROM_RUNS,ROM_UNPACK,ROM_128K7S8} from '../emulator/runjs/resources/profile.js';
+import {canProfile,romVersion,ROM_SCROLL,ROM_ROWS3,ROM_RUNS,ROM_UNPACK,ROM_PAIRS,ROM_128K7S8} from '../emulator/runjs/resources/profile.js';
 import {category} from '../emulator/runjs/resources/library.js';
 
 test('the library preserves music collections and separates games and ROMs',()=>{
@@ -58,6 +58,8 @@ test('GTB3 replay requires both opt-ins and reuses the unmodified input',()=>{
 });
 
 test('loaded ROM versions are derived from content hashes',()=>{
+    assert.match(romVersion(ROM_PAIRS),/Pairs.*ABI 1/);
+    assert(canProfile(ROM_PAIRS));
     assert.match(romVersion(ROM_UNPACK),/Unpack.*ABI 1/);
     assert(canProfile(ROM_UNPACK));
     assert.equal(romVersion(ROM_128K7S8),'128k7s8 · 标准版');

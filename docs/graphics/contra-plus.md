@@ -95,6 +95,36 @@ The replay build uses 32,571 bytes in bank 3, leaving 197. GT1 SHA-256 is `dab56
 
 The headless test services the request by resetting the CPU and reloading the input through the shared GT1 parser. It verifies the unpacked Jungle code and graphics before checking the menu and the subsequent start. Standard solo tested the unassisted fallback. Both companion runs used Start and Unpack solo waited for the next demo. Another standard run left Base 1 with A. A separate Unpack fixture cleared only the demo flag in Base 1 and let enemies take all three lives. The Game Over card waited 300 video samples before Start returned to the title. The fixture contributes no benchmark samples. These cases do not exercise the browser's full event loop.
 
+## Pairs ROM experiment
+
+[Run Pairs locally](http://127.0.0.1:8769/?gt1=contra-plus.gt1&rom=pairs.rom&watch=1) with the same GT1 as the replay build. The ROM SHA-256 is `d165022367fcf32cb313633a31d43f416e69c4d926e66eb8d72463546c4e1579`. The only changed words relative to Unpack lie between $FB15 and $FBDA. ABI 1, the feature mask, all SYS addresses and the GT1 stay unchanged. The build leaves the standard and Unpack images available separately.
+
+The old SYS_Runs copied two pixels and advanced the pointers in separate slices. Pairs does both in one 30-clock slice. The header selects a one-byte prologue for odd lengths. A pair starting at source offset $FE or $FF takes two single-byte steps so that the page carry remains correct. The 3,315 synthetic streams took 24,960,798 clocks, down from 38,952,366 on Unpack. They include transparent gaps, widths up to 255 and source page crossings. The harness also checks horizontal sync intervals.
+
+| Mode 2 | Jungle | Base 1 | Waterfall | Base 2 | Snow | Unpack overall | Pairs overall |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Solo | 27.31 | 22.01 | 21.20 | 23.05 | 29.33 | 24.60 | 24.86 |
+| Companion | 21.01 | 19.79 | 17.81 | 19.98 | 27.76 | 20.57 | 20.95 |
+
+Both routes cleared the bonus and restarted. All eight stage and route comparisons after Jungle matched Unpack's frame hashes and draw counts. **The strict Jungle comparison fails.** Solo drew 2,334 times on both images. Companion drew 2,003 times on Pairs and 1,998 on Unpack. Both sampled hashes changed. Jungle can combine simulation steps when drawing falls behind, and its sampling point is a video boundary. Those effects make timing relevant. The precise cause of every different frame remains unverified.
+
+An independent check snapshots the 120 framebuffer pages at entry to SYS_Runs, applies the live transparent spans in JavaScript and compares every byte when the vCPU resumes after the call. It ignores intervening IRQ fetches. All 1,086 solo calls (83,200 written pixels) and 1,131 companion calls (86,672 pixels) in Jungle matched. This check establishes individual call correctness on those routes. It does not replace the full frame comparison.
+
+```sh
+python -I rom/experiments/column.py --source ../../../.local/rom/source --pairs
+node rom/experiments/rows-test.mjs --unpack
+node rom/experiments/rows-test.mjs --pairs
+node tests/contra-campaign.mjs pairs --plus --reload --exit-demo --check-spans
+node tests/contra-campaign.mjs pairs --plus --reload --exit-demo --check-spans --mate
+node tests/contra-campaign.mjs pairs --plus --reload --pixels >build/plus/pairsolopairs.log
+node tests/contra-campaign.mjs pairs --plus --reload --pixels --mate >build/plus/pairmatepairs.log
+python -I tests/contra-compare-routes.py build/plus/clip build/plus/pair --pairs
+```
+
+The last command needs matching Unpack logs with the prefix `build/plus/clip`. It intentionally retains the same strict gates and reports the Jungle differences above.
+
+The full solo run with `--check-spans --pixels` checked 10,417 calls writing 925,789 pixels. The independent Waterfall and Snow compositors checked 626 and 1,001 images. The older standalone `contra.gt1` replay completed Jungle on Pairs with 950 points. With both standalone builds present, `node tests/contra-rom-audio.mjs build --pairs` compared 372 shot rows, 379 noise rows and 4,048 score rows successfully against the reference player. These are event checks, not waveform identity or a listening test.
+
 ## Reproduction
 
 Use the same local cartridge, assembly archive and ROMs as the four-stage build. The artwork test requires a baseline build in `build/base2`. Run these commands from the research worktree.

@@ -21,7 +21,9 @@ function capture(mode,options){
 }
 for(const mode of ['shot','noise','score']){
     const expected=capture(mode,[]);
-    for(const args of [['--runs'],['--runs','--rom-lab=runs']]){
+    const cases=[['--runs'],['--runs','--rom-lab=runs']];
+    if(process.argv.includes('--pairs'))cases.push(['--runs','--rom-lab=pairs']);
+    for(const args of cases){
         const actual=capture(mode,args);
         assert.deepEqual(Object.keys(actual),Object.keys(expected));
         for(const id of Object.keys(expected)){
