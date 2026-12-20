@@ -152,8 +152,8 @@ function cycle(){
  input(cpu,350);
  assert(v('autoPlay'));
  let f=350;
- // The second game has different enemy timing. Lang can throw a
- // shuriken just as Lee lands, even if the first game was perfect.
+ // Replay through a second title timeout. Ambient GT entropy changes
+ // across games, but the recorded controls must still clear every fight.
  for(let game=1;game<=2;game++){
   const wins=[];
   let last=0,total=0;
@@ -162,9 +162,10 @@ function cycle(){
   while(v('autoPlay')&&f<26000*game){
    if(v('bonus'))fans=Math.max(fans,v('hits'));
    else if(v('technique'))sprites.add(v('technique'));
-   if(v('parries')&&v('loss')===0&&v('enemy')!==255)parries.add(v('level'));
+   if(v('parries')>=3&&v('loss')===0&&v('enemy')!==255)parries.add(v('level'));
    const loss=v('loss');
    if(last===8&&loss===9){
+    assert.equal(v('damage'),0,'demo took damage');
     wins.push(v('level'));
    }
    if(wins.length===5&&v('damage')===9)

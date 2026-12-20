@@ -256,6 +256,7 @@ const auto=demo&&vars.autoPlay!==undefined;
 const running=()=>v(auto?'autoPlay':'demo');
 const wins=[],audible=new Set();
 const attacks=new Set(), counters=new Set(), leaps=new Set();
+let ducked=false,vaulted=false;
 let fans=0,airStart=0,firstKick=0,lastPose=0,held=0;
 const captured=new Set();
 let lastLoss=0,lastScore=0,contact=-1,finish=-1,total=0;
@@ -264,7 +265,15 @@ const digits=()=>Number(cpu.ram.slice(vars.score,vars.score+4).join(''));
 function trackGame(f){
  const stage=v('level'),loss=v('loss');
  if(v('bonus') && v('enemy')===255)fans=Math.max(fans,v('hits'));
- else if(v('waitShot')===0 && v('parries') && v('enemy')!==255 && !loss)counters.add(stage);
+ else if(v('parries')>=3&&v('enemy')!==255&&!loss)counters.add(stage);
+ // The win tally drains the life bar after KO. Check the fight and
+ // the actual final blow, before any remaining life is exchanged.
+ if(loss<9&&cpu.ram[vars.ticks+23]&&!v('bonus')){
+  assert.equal(v('damage'),0,'demo hurt at '+f+' on stage '+stage);
+  const gap=Math.abs(v('leeX')-v('enemy'));
+  if(stage===1&&v('state')>=3&&v('moveKey')===4&&gap<=44)ducked=true;
+  if(stage===5&&v('state')===8&&v('jump')&&gap<=34)vaulted=true;
+ }
  const pose=v('technique');
  held=lastPose===pose?held+1:1;
  lastPose=pose;
@@ -307,6 +316,7 @@ function trackGame(f){
   }
  }
  if(loss===9&&lastLoss===8){
+  assert.equal(v('damage'),0,'demo KO must have full life');
   finish=f;
   const score=digits();
   assert(score>lastScore);
@@ -437,12 +447,13 @@ if(vars.autoPlay!==undefined){
    assert.deepEqual(wins,[1,2,3,4,5]);
    console.log('Demo hits',hits,'smiles',smiles,'score',total);
    assert.deepEqual(smiles,wins);
+   assert(ducked&&vaulted,'must evade the staff and the diving kick');
+   assert.deepEqual(counters,new Set([2,3,4]),'three parries before attacking each ranged opponent');
+   assert.equal(fans,10);
    if(process.argv[2]==='m2'){
     console.log('attack sprites', [...attacks], 'flight', [...leaps], 'countered', [...counters], 'bonus',fans);
     assert.deepEqual(attacks,new Set([2,3,5,6,7,8]));
     assert.deepEqual(leaps,new Set(['vertical','diagonal','descending']));
-    assert.deepEqual(counters,new Set([2,3,4]));
-    assert.equal(fans,10);
     assert(hits.flying&&hits.sweep&&hits.high&&hits.other);
     assert.equal(thin,0,'score obscures the jumper');
    }

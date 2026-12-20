@@ -4,6 +4,8 @@
 
 [打开本机网页模拟器](http://127.0.0.1:8767/?gt1=kungfu.gt1&watch=1&sd=0) · [下载本分支 GT1](games/kungfu/kungfu.gt1?raw=1) · [构建与实测记录](games/kungfu/README.md) · [开发历史](docs/development-history.md)
 
+**自动演示已支持五关无伤通关。** 主角会退步、下蹲、跳过俯冲，主动用拳脚抵消火球、锁链和飞镖。第二至第四关各抵消三次，奖励关十件武器全中。演示每轮采用同一套编排，手动游玩的对手仍按正常随机节奏出招。
+
 ## 运行与操作
 
 已有支持 128K7 的机器或模拟器时，直接载入 [kungfu.gt1](games/kungfu/kungfu.gt1)。本机网页链接需要下文的 Python 服务正在运行。若浏览器暂停声音，点击页面上的音频启用按钮。
@@ -33,6 +35,8 @@ python -I games/kungfu/serve.py
 ```sh
 node tests/kungfu-vga.mjs m2 options 5 win --raster
 node tests/kungfu-vga.mjs m2 options 10 win --raster
+node tests/kungfu-pressure.mjs --tao
+node tests/kungfu-pressure.mjs --lang
 node tests/kungfu-pressure.mjs --chen
 node tests/kungfu-pressure.mjs --bonus
 node tests/kungfu-pressure.mjs --demo
@@ -46,7 +50,9 @@ node tests/kungfu-audio.mjs
 
 ## 实测表现
 
-Mode 2 在十分钟手柄仿真中从第 99 关回环，依次击败第 00 至 13 关的对手。按每两个逻辑步计一次，活动段实测每秒 29.96 次。擂台画面含命中定格每秒变化 27.47 次，去掉定格后为 35.36 次。检测到的 19,420 次画面传输均在同一次刷新内显示，启用音乐时的 30,960 个中断间隔均为 104,200 个时钟周期。该测试覆盖模拟器输出，尚未验证实机。
+Mode 2 连续两轮自动演示均为 79,000 分。五关演示中，擂台画面含命中定格每秒变化 21.79 次，去掉定格后为 29.68 次。
+
+另用手柄仿真十分钟，从第 99 关回环后打完第 07 关。按每两个逻辑步计一次，活动段实测每秒 29.97 次，擂台画面每秒变化 31.25 次。该计数包含锁链和武器移动。检测到的 21,451 次画面传输均在同一次刷新内显示，启用音乐时的 25,123 个中断间隔均为 104,200 个时钟周期。以上测试覆盖模拟器输出，尚未验证实机。
 
 <details>
 <summary>展开仓库原有的 PT3 播放器说明及发行链接</summary>

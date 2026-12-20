@@ -14,6 +14,9 @@ const game=read(file),map=JSON.parse(read(file+'.map.json'));
 assert.equal(createHash('sha256').update(game).digest('hex'),map.sha256);
 const vars=Object.fromEntries(map.fragments.map(f=>[f.name,f.start]));
 const demo=process.argv.includes('--demo');
+// Move away from the opening position for 26 ticks, then hold still.
+// This exercises the idle fighter path while the weapon keeps moving.
+const shotStage=process.argv.includes('--tao')?2:process.argv.includes('--lang')?4:0;
 // --bonus uses the same controller from stage 3 through the first bonus.
 const ring=map.fragments.find(f=>f.name==='pads');
 const capacity=ring.end-ring.start;
@@ -43,7 +46,7 @@ const recorded=[
 ].flatMap(([buttons,n])=>Array(n).fill(buttons));
 assert.equal(recorded.length,1650);
 const bonusOnly=fixed||process.argv.includes('--bonus');
-assert(!(demo&&bonusOnly));
+assert(Number(demo)+Number(bonusOnly)+Number(!!shotStage)<=1);
 const cpu=new Gigatron({ramAddressWidth:17});
 const rom=read('../../../build/emulator/resources/gigatron.rom');
 const ram=cpu.ram,v=name=>ram[vars[name]],hz=6250000,period=104200;
@@ -117,7 +120,7 @@ function inspectThrows(pic){
 const flyingScore=['##...#...#.','..#.#.#.#.#','##..#.#.#.#','..#.#.#.#.#','##...#...#.']
  .flatMap((row,y)=>[...row].flatMap((c,x)=>c==='#'?[(73+y)*160+x]:[]));
 let completeScores=0,checkedScore=false;
-const groups={},faults=[],previous=Buffer.alloc(19200),route=fixed?'chen':demo?'demo':bonusOnly?'bonus':'pad';
+const groups={},faults=[],previous=Buffer.alloc(19200),route=shotStage===2?'tao':shotStage===4?'lang':fixed?'chen':demo?'demo':bonusOnly?'bonus':'pad';
 let lastTime=0,lastTick=0,live=false,misses=0,frames=0,longest=0,run=0;
 let worst=1,worstFrame=0;
 function add(group,delta,changed){
@@ -131,6 +134,50 @@ function add(group,delta,changed){
  }
  row.refreshes++;row.steps+=delta;row.images+=Number(changed);
 }
+// During the first demo circuit the three projectile lanes are black
+// outside the fighters. Test the union of visible pixels, including
+// frames after the weapon disappears. A single flame or shuriken fits
+// inside four columns. Looking at sprite RAM alone misses stale pixels.
+const weapons={2:0,4:0},trails={2:0,4:0};
+let handTrails=0,retreatChecks=0;
+function inspectShot(pic,level){
+ const a=16+(v('leeX')>>1),b=16+(v('enemy')>>1);
+ // After backing away the odd-X fist used to leave skin pixels
+ // at y=85. Check the clear strip before the first weapon hits.
+ if(shotStage&&!v('damage')&&v('zone')&&a<=36&&b-a>=40){
+  retreatChecks++;
+  if(pic.subarray(85*160+a+9,85*160+b-19).includes(27))handTrails++;
+ }
+ let min=140,max=0,ink=0;
+ for(let x=20;x<140;x++){
+  if(Math.abs(x-a)<=18||Math.abs(x-b)<=19)continue;
+  for(let y=78;y<95;y++){
+   const c=pic[160*y+x];
+   if(level===2?(c===19||c===39):(c===42||c===63)){
+    min=Math.min(min,x);max=Math.max(max,x);ink++;
+   }
+  }
+ }
+ if(ink>=5)weapons[level]++;
+ if(max-min>=4){
+  if(!trails[level])write(dir+tag+'trail-'+level+'.scan',pic);
+  trails[level]++;
+ }
+}
+
+// The bonus screen stops both melodies. PERFECT must still play fx10
+// on channel three, then return all four channel gains to silence.
+let perfect=0,quiet=0,pulseLeak=0,results=0;
+const fxEnd=map.fragments.find(f=>f.name==='fx10').end;
+function inspectResult(){
+ if(++results<3)return; // allow the foreground to finish muting
+ if(ram[0x1fa]!==127||ram[0x2fa]!==127)pulseLeak++;
+ if(v('hits')!==10)return;
+ const ptr=ram[vars.ticks+14]+256*ram[vars.ticks+15];
+ if(ptr>vars.fx10&&ptr<fxEnd&&ram[0x3fa]!==127)perfect++;
+ if(perfect&&[0x1fa,0x2fa,0x3fa,0x4fa].every(k=>ram[k]===127))quiet++;
+}
+
 const finish=probe(cpu,vars,mode,{
  diff(f,i,first,second){
   if(f>2){
@@ -141,6 +188,10 @@ const finish=probe(cpu,vars,mode,{
  show(f,pic,time){
   if(f>2)assert.equal(time-lastTime,period,'VGA period at '+f);
   frames++;lastTime=time;
+  if(v('bonus')&&v('out'))inspectResult();
+  else results=0;
+  if((demo||shotStage)&&!v('out')&&ram[vars.ticks+23]&&[2,4].includes(v('level')))
+   inspectShot(pic,v('level'));
   const tick=v('fightTick'),delta=(tick-lastTick)&255;
   const active=!!(ram[vars.ticks+23]&&v('enabled')&&!v('out')&&v('damage')<9&&v('loss')<9
       &&v('enemy')&&(v('enemy')!==255||v('bonus'))&&pic[96*160+16]);
@@ -176,20 +227,32 @@ const finish=probe(cpu,vars,mode,{
   live=active&&(live||delta>0);lastTick=tick;pic.copy(previous);
  }
 });
+// Listen to the DAC as well as the gain registers. Sample a full
+// 35-refresh window after the jingle, before the next stage starts.
+let tailMin=255,tailMax=0,tailFrames=0;
 function input(n,key=0){
  cpu.inReg=key^255;
- for(let i=n*period;i>0;i--)cpu.tick();
+ if(demo&&results>=110&&results<145){
+  tailFrames+=n;
+  for(let i=n*period;i>0;i--){
+   cpu.tick();
+   const sample=cpu.outx>>4; // exclude the status LEDs
+   tailMin=Math.min(tailMin,sample);tailMax=Math.max(tailMax,sample);
+  }
+ }else for(let i=n*period;i>0;i--)cpu.tick();
 }
 const tap=(key,delay=10)=>{input(4,key);input(delay);};
 const wins=[];
 if(!demo){
- input(40);tap(8);tap(16,50);tap(4);tap(4);tap(4);tap(bonusOnly?1:2);tap(bonusOnly?1:2);
- assert.equal(v('startStage'),bonusOnly?2:98);
+ input(40);tap(8);tap(16,50);tap(4);tap(4);tap(4);
+ const stage=shotStage||(bonusOnly?3:99);
+ for(let i=0;i<(stage===99?2:stage-1);i++)tap(stage===99?2:1);
+ assert.equal(v('startStage'),stage-1);
  tap(64,45);tap(16,208);
- assert.equal(v('stageNumber'),bonusOnly?3:99);
+ assert.equal(v('stageNumber'),stage);
 }
 let lastLoss=0,lastDamage=0,contact=-1000;
-const duration=fixed?recorded.length:demo?9800:bonusOnly?6000:Math.ceil(600*hz/period);
+const duration=shotStage?600:fixed?recorded.length:demo?9800:bonusOnly?6000:Math.ceil(600*hz/period);
 for(let i=0;i<duration;i++){
  const l=v('level'),x=v('leeX'),dx=v('enemy')-x,step=dx>0?1:2,dist=Math.abs(dx);
  if(bonusOnly&&!fixed&&l===4)break;
@@ -198,7 +261,8 @@ for(let i=0;i<duration;i++){
  if(a!==lastDamage||b!==lastLoss)contact=a+b?i:-1000;
  lastDamage=a;lastLoss=b;
  let cmd;
- if(fixed)cmd=recorded[i];
+ if(shotStage)cmd=i<26?2:0;
+ else if(fixed)cmd=recorded[i];
  else if(demo)cmd=0;
  else if(v('bonus')&&v('enemy')===255){
   cmd=0;
@@ -221,10 +285,27 @@ for(const row of Object.values(groups)){
  row.logicalPairsPerSecond=row.steps/2/seconds;
  row.distinctArenaFramesPerSecond=row.images/seconds;
 }
-const report={sha256:map.sha256,route,capacity,frames,wins,completeScores:fixed?completeScores:undefined,rotations:[...rotations].sort(),groups,longest,worst,worstFrame,misses,faults,stats};
+const report={sha256:map.sha256,route,capacity,frames,wins,completeScores:fixed?completeScores:undefined,rotations:[...rotations].sort(),groups,longest,worst,worstFrame,misses,faults,stats,
+ weapons,trails,retreatChecks,handTrails,perfect,quiet,pulseLeak,tailFrames,tailRange:tailFrames?tailMax-tailMin:undefined};
 write(dir+tag+'pressure-'+route+'.json',JSON.stringify(report,null,2)+'\n');
 console.log(report);
-if(fixed){
+assert.equal(pulseLeak,0,'bonus screen restarted a pulse channel');
+if(demo){
+ assert(perfect>=20&&quiet>=50,'missing PERFECT jingle or silent tail');
+ assert.equal(tailFrames,35,'incomplete PERFECT tail');
+ assert.equal(tailMax,tailMin,'oscillation after PERFECT');
+}
+if(demo||shotStage){
+ for(const level of demo?[2,4]:[shotStage]){
+  assert(weapons[level]>0,'no distant projectile on stage '+level);
+  assert.equal(trails[level],0,'projectile trail on stage '+level);
+ }
+}
+if(shotStage){
+ assert(groups.fight.refreshes>300&&stats.transfers>10);
+ assert(retreatChecks>0,'no retreat before the opening shot');
+ assert.equal(handTrails,0,'fist pixels left behind while retreating');
+}else if(fixed){
  // Different presentation costs shift the pad edges seen by the game.
  // Compare load over the tape. The adaptive route checks the victory.
  assert(groups.fight.refreshes>1200&&stats.chainWrites>0&&stats.flightSaves>0);
@@ -241,7 +322,7 @@ if(fixed){
  assert(stats.intervals>4000&&stats.transfers>1000&&stats.fxTicks>100&&stats.fxStarts>10);
 }
 assert(groups.play.maxLag<capacity,'input ring overrun');
-if(!fixed)assert.equal(rotations.size,8,'missing rotation at VGA OUT');
+if(!fixed&&!shotStage)assert.equal(rotations.size,8,'missing rotation at VGA OUT');
 assert.equal(misses+stats.splits+stats.mixed,0,'scanout mismatch');
 assert.equal(stats.fxMiss+stats.irqMiss+stats.uneven,0,'audio clock');
 // A bright-line comparison alone misses a whole refresh containing

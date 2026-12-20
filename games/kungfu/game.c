@@ -889,57 +889,73 @@ static void won(byte x,byte t) {
 }
 
 #if !REFERENCE
-/* Supply only pad commands. The same collision, cooldown, damage,
-   score and stage logic runs as for a human player. */
-/* Rotate the actual attack animations ($02,$03,$05,$06,$07,$08).
-   Direction plus A is the same $02 punch. A held after B prolongs
-   the single airborne $05 kick ($D296). */
-static byte flourish,waitShot,parries;
-static byte auto_keys(byte x,byte cool) {
-    static const byte style[]={7,5,2,3,8,6, 9,2,7,3,6,8, 7,6,2,10,8,3};
-    byte toward=x<enemy?buttonRight:buttonLeft;
-    byte d=abs((int)enemy-x);
-#if VIDEO_MODE==1
-    /* Avoid a software division for every demo pad sample. */
-    byte move;
-    if (flourish==sizeof style) flourish=0;
-    move=style[flourish];
-#else
-    byte move=style[flourish%18];
-#endif
+/* A controller recording, one sequence per opponent. Directions carry
+   a duration. Attacks consume one command, then the normal input lock
+   or jump finishes before the next command. No position or health edits. */
+#define WAIT(n) 0,n
+#define RIGHT(n) buttonRight,n
+#define LEFT(n) buttonLeft,n
+#define DUCK(n) buttonDown,n
+#define PUNCH buttonA
+#define LOW (buttonDown|buttonA)
+#define KICK buttonB
+#define HIGH (buttonRight|buttonB)
+#define SWEEP (buttonDown|buttonB)
+#define VERTICAL buttonUp
+#define FLY_R (buttonRight|buttonUp)
+#define FLY_L (buttonLeft|buttonUp)
+#define LATE_R (FLY_R|buttonA)
+#define LATE_L (FLY_L|buttonA)
+/* Bait the staff and duck. The next three routines meet each
+   projectile height with a matching limb before closing in.
+   The final routine ducks and jumps to counter Mu's dive. */
+static const byte routine1[]={
+    RIGHT(45),LEFT(11),RIGHT(6),DUCK(12),LEFT(6),FLY_R,LEFT(8),
+    LOW,LEFT(12),HIGH,LEFT(8),VERTICAL,LEFT(5),KICK,
+    LEFT(13),SWEEP,LEFT(13),PUNCH,LEFT(13),HIGH,LEFT(10),
+    SWEEP,0,0
+};
+static const byte routine2[]={
+    LEFT(23),WAIT(72),PUNCH,WAIT(43),HIGH,WAIT(30),RIGHT(6),
+    SWEEP,DUCK(3),LATE_R,SWEEP,LEFT(13),PUNCH,LEFT(12),
+    KICK,LEFT(9),FLY_L,RIGHT(2),LOW,RIGHT(13),HIGH,
+    RIGHT(12),SWEEP,RIGHT(21),VERTICAL,0,0
+};
+static const byte routine3[]={
+    LEFT(10),WAIT(38),PUNCH,WAIT(22),SWEEP,WAIT(39),HIGH,
+    RIGHT(25),LATE_R,DUCK(6),LEFT(11),SWEEP,LEFT(12),HIGH,
+    LEFT(8),VERTICAL,LEFT(2),PUNCH,LEFT(12),LOW,LEFT(13),
+    KICK,LEFT(10),FLY_L,RIGHT(12),SWEEP,0,0
+};
+static const byte routine4[]={
+    LEFT(23),WAIT(51),HIGH,WAIT(39),PUNCH,RIGHT(40),SWEEP,
+    RIGHT(25),FLY_R,LEFT(5),LATE_L,RIGHT(11),LOW,DUCK(6),
+    RIGHT(7),HIGH,RIGHT(10),KICK,RIGHT(8),VERTICAL,RIGHT(4),
+    PUNCH,RIGHT(12),LOW,RIGHT(15),SWEEP,0,0
+};
+static const byte routine5[]={
+    LEFT(25),WAIT(10),DUCK(12),WAIT(16),LEFT(4),RIGHT(4),VERTICAL,
+    LEFT(12),LOW,RIGHT(11),PUNCH,RIGHT(13),HIGH,RIGHT(21),
+    VERTICAL,RIGHT(6),KICK,RIGHT(10),SWEEP,RIGHT(8),FLY_R,
+    LEFT(5),KICK,0,0
+};
+static const byte *const routines[]={routine1,routine2,routine3,routine4,routine5};
+static const byte *routine;
+static byte held,moveKey,demoBeat,parries;
+static byte auto_keys(void) {
     if (jump) {
-        if (move==10 && jump<31) return 0;
-        return buttonB|(move==9?buttonA:0);
+        if (moveKey==VERTICAL) return buttonB|buttonA;
+        if ((moveKey&buttonA) && jump<31) return 0;
+        return buttonB;
     }
-    if (waitShot && !cool) {
-        waitShot--;
-        if (zone) {
-            int gap=(int)ball-x;
-            if (reverse) gap=-gap;
-            if (gap>0 && gap<=(level==3?54:39)) {
-                if (zone==1) return toward|buttonB;
-                if (zone==3) return buttonDown|buttonB;
-                return buttonA;
-            }
-        }
-        return d>99?toward:d<92?toward^3:0;
+    if (!held) {
+        moveKey=*routine++;
+        if (moveKey>=buttonUp) return moveKey;
+        held=*routine++;
+        if (!held) {routine-=2;return 0;}
     }
-    if (move==5 || move>=9) {
-        if (d<36 && cool>8) return toward^3;
-        if (d>39) return toward;
-        if (cool>9) return 0;
-        if (d<22 || move==9) {
-            if (d>25) return toward;
-            return buttonUp;
-        }
-        return toward|buttonUp;
-    }
-    if (d>(move==2 || move==8?24:level==4?26:27)) return toward;
-    if (cool>5) return 0;
-    if (move==7) return toward|buttonB;
-    if (move==8) return buttonDown|buttonA;
-    if (move==6) return buttonDown|buttonB;
-    return move==2?buttonA:buttonB;
+    held--;
+    return moveKey;
 }
 #else
 /* $D6BE advances only when Lee can take a new command. $30 keeps
@@ -1186,8 +1202,7 @@ static void fight(void) {
     }
     jump=saved=reverse=0;
 #if !REFERENCE
-    flourish=3*(level-1);
-    waitShot=level>=2 && level<=4?240:0;
+    if (autoPlay) {routine=routines[level-1];held=demoBeat=0;}
     technique=parries=0;
     if (bonus) {
         x=128;enemy=255;
@@ -1406,7 +1421,10 @@ static void fight(void) {
             fans_tick();
             if (autoPlay) keys=pressed=lock?0:fan_keys(x);
             if (!jump && !lock && (keys&3)) reverse=(keys&buttonLeft)!=0;
-        } else if (autoPlay) keys=pressed=lock?0:auto_keys(x,cool);
+        } else if (autoPlay) {
+            demoBeat++;
+            keys=pressed=lock?0:auto_keys();
+        }
 #else
         if (demo) {
             keys=pressed=0;
@@ -1427,9 +1445,6 @@ static void fight(void) {
             kicking=kickAge=phase=0;
         }
         if (!jump && !lock && (pressed&(buttonA|buttonB))) {
-#if !REFERENCE
-            if (autoPlay && !bonus && !waitShot) flourish++;
-#endif
             crouched=keys&buttonDown;
             attack=(keys&buttonA)?3:4;
             if (crouched) attack+=2;
@@ -1468,9 +1483,6 @@ static void fight(void) {
             }
             pose=jump==1?oldpose:7+kicking;
             if (++jump>52) {
-#if !REFERENCE
-                if (autoPlay && !bonus) flourish++;
-#endif
                 jump=0; pose=0;
             }
         } else if (lock) {
@@ -1544,16 +1556,27 @@ static void fight(void) {
                 }
             }
         } else if (!freeze && (state<2 || (level==3 && returning==3))) {
+#if !REFERENCE
+            /* A repeatable idle counter keeps a pad recording in sync
+               across video modes. Live play uses the GT entropy byte. */
+            byte beat=t,roll=entropy[0];
+            if (autoPlay) {
+                beat=demoBeat;
+                roll=beat^(beat<<3);
+            }
+#else
+#define beat t
+#define roll entropy[0]
+#endif
             timer++;
             if (timer==(level==4?20:18) && state==1) {
                 state=0;
                 dirty=1;
             }
             /* $E511 forces another step after four attacks. At close
-               range $E533 can start a strike before the delay expires.
-               Use the GT entropy byte in place of the NES idle counter. */
+               range $E533 can start a strike before the delay expires. */
             if (timer==24 || (!(timer&1) && (!jump || level==2) && !turn &&
-                (chain==4 || (entropy[0]>=chance &&
+                (chain==4 || (roll>=chance &&
                 abs((int)enemy-next)<=ranges[1]) ||
                 (level==2 && abs((int)enemy-next)<=ranges[0])))) {
                 byte distance=abs((int)enemy-next);
@@ -1568,7 +1591,7 @@ static void fight(void) {
                     retreat=(level==2 || level>=4)?5:4;dirty=0;
                 } else if (level>=2 && chain!=4 &&
                         ((distance>ranges[4] && distance<=ranges[5]) ||
-                         (distance>ranges[2] && distance<=ranges[3] && !((t+35)&2)))) {
+                         (distance>ranges[2] && distance<=ranges[3] && !((beat+35)&2)))) {
                     chain++;
                     if (level>=4) {
                         if (delay || zone) {
@@ -1587,12 +1610,12 @@ static void fight(void) {
                             state=2;age=0;
                         } else {
                             /* Mu's $EE duration comes from $E60E..$E614. */
-                            flight=entropy[0]&1?31:entropy[0]&2?18:28;
+                            flight=roll&1?31:roll&2?18:28;
                             choice=8;state=2;age=0;
                         }
                     } else if (level==3) {
                         if (delay) {delay--;timer=22;dirty=0;}
-                        else if (!((t+16)&48)) {chain=0;goto step;}
+                        else if (!((beat+16)&48)) {chain=0;goto step;}
                         else {
                             if (++sequence>=3) sequence=0;
                             choice=sequence+3;
@@ -1633,6 +1656,10 @@ step:
                     state=((enemy-8*facing)&8)?0:1;
                 }
             }
+#if REFERENCE
+#undef beat
+#undef roll
+#endif
         } else if (level==5 && state==8) {
             /* $F02A moves four NES pixels per tick, bounded by $38/$C8. */
             enemy+=facing?4:-4;
@@ -1720,7 +1747,7 @@ step:
         /* Resolve contact before sprite copies so sound and HUD are on time. */
         if (zone && !cool && break_ball(next,pose)) {
 #if !REFERENCE
-            parries++;waitShot=0;
+            parries++;
 #endif
             cool=26;
         }
@@ -1827,6 +1854,21 @@ restore_chain:
             chain_copy(lineAddr,(const byte*)0x7cb8,0x0200+lineWidth);
             lineWidth=0;
         }
+        /* Retire the previous fireball or shuriken even if neither
+           fighter moves. Saving a new background first would capture
+           the overlapping pixels of the old projectile. */
+#if VIDEO_MODE==1
+        /* A projectile advances one GT column per tick. Coalesce a
+           pair only over a stationary background. On the next copy
+           the two footprints no longer differ by one column. */
+        if (underBall && drawBall && (t&1) && !dirty && !freeze &&
+            !jump && oldpose==pose && next==x && ticks!=t) {
+            drawBall=0;
+            continue;
+        }
+#endif
+        if (underBall && drawBall)
+            move_ball((VIDEO_MODE==2 || underBall+1==drawBall || underBall==drawBall+1) && !dirty && pose<7 && pose==oldpose && next==x && !freeze);
         /* Two 60 Hz walking steps occupy one GT column. Present that
            column once at 30 Hz, unless another sprite changes. */
         if (!dirty && !freeze && pose<2 && pose==oldpose &&
@@ -1840,18 +1882,6 @@ restore_chain:
             if (dirty) present(0x5804+(enemy>>1),staff+1024,0x101d);
             goto foreground;
         }
-#if VIDEO_MODE==1
-        /* A projectile advances one GT column per tick. Coalesce a
-           pair only over a stationary background. On the next copy
-           the two footprints no longer differ by one column. */
-        if (underBall && drawBall && (t&1) && !dirty && !freeze &&
-            !jump && oldpose==pose && next==x && ticks!=t) {
-            drawBall=0;
-            continue;
-        }
-#endif
-        if (underBall && drawBall)
-            move_ball((VIDEO_MODE==2 || underBall+1==drawBall || underBall==drawBall+1) && !dirty && pose<7 && pose==oldpose && next==x && !freeze);
         if (pose>=7 && (oldpose<7 || (dirty && airY>=152 && abs((int)enemy-x)<60))) {
             mixed=1;
             compose(pose,next,enemy,prior);
@@ -1954,11 +1984,22 @@ foreground:
                 const byte *src=poses[pose*2+(next&1)];
                 unsigned dst=0x5708+(next>>1);
                 walk_copy(dst+257,src+257,0x100c);
+#if REFERENCE
                 blit(dst+0x60d,src+0x60d,0x0102);
                 blit(dst+0x70d,src+0x70d,0x0101);
+#else
+                blit(dst+0x60d,src+0x60d,0x0103);
+                blit(dst+0x70d,src+0x70d,0x0102);
+#endif
             } else if (oldpose<2 && pose<2 && (enemy-next>=40 ||
                     (state<3 && enemy-next>=28))) {
+#if REFERENCE
                 walk_copy(0x5809+(next>>1),poses[pose*2+(next&1)]+257,0x100e);
+#else
+                /* A held odd-X hand reaches column 14. Backing up a
+                   column must also clear its previous tip at 15. */
+                walk_copy(0x580a+(next>>1),poses[pose*2+(next&1)]+258,0x100e);
+#endif
             } else player(pose*2+(next&1),next,enemy,other);
             oldpose=pose;
         }

@@ -60,7 +60,13 @@ def scope():
         SUBI(2);BEQ('.hurt')
         MOVIW('fx1',z+12);BRA('.done')
         label('.hurt');MOVIW('fx4',z+12);MOVIW('fx5',z+14);BRA('.done')
-        label('.perfect');MOVIW('fx10',z+12);BRA('.done')
+        label('.perfect');MOVIW('fx10',z+12)
+        if REFERENCE:
+            BRA('.done')
+        else:
+            # PERFECT also plays with music stopped on the bonus card.
+            # Advancing pulse0 here would unmute a note with no decay.
+            MOVQB(0,'effect');LDI(0);JEQ('effects')
         label('.bonus');MOVIW('fx9',z+12);BRA('.done')
         label('.strike');MOVIW('fx2',z+12);MOVIW('fx3',z+14);BRA('.done')
         # Keep the NES wind-up for reference replays. On the playable
