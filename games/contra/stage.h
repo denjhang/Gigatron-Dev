@@ -17,6 +17,9 @@ static unsigned origin[4];
 extern unsigned bridgeCache;
 extern void bridge_base(unsigned,unsigned,unsigned,unsigned);
 extern void paint_smoke(unsigned,unsigned);
+#if OPTIMIZED
+extern int publish_plume(unsigned,unsigned,unsigned,unsigned);
+#endif
 static void draw_clouds(void)
 {
     static byte previousPose;
@@ -51,10 +54,18 @@ static void draw_clouds(void)
     if(left==16)mask&=252;
     else if(width==16 && !left)mask&=207;
     paint_smoke(scratch,mask);
+#if OPTIMIZED
+    /* Publish only the changing silhouette when the old patch is clean.
+       Keep the full protection and clipping path for all other cases. */
+    if(delta!=255 && publish_plume(x,scratch,age,delta))goto published;
+#endif
     scratch+=makew(skip,left);
     protect(x+left,48+skip,x+left+width,72);
     commit(x+left,48+skip,width,24-skip);
     scratch-=makew(skip,left);
+#if OPTIMIZED
+published:
+#endif
     oldX[2]=x;oldY[2]=48;oldW[2]=clouds?32:0;oldH[2]=24;
     /* The pickup can remain on the bank for several seconds. A burst
        on a different section must not invalidate its saved pixels. */
@@ -90,7 +101,7 @@ static void change(int site,byte code)
     for(i=0;i<ACTORS;i++)if(i!=5 && i!=2 && oldW[i] && oldX[i]<x+16 && oldX[i]+oldW[i]>x &&
        oldY[i]<y+16 && oldY[i]+oldH[i]>y)clear_slot(i);
     scratch=AT((byte)(camera+191)&224,8);
-    rebuild(x,y-8,16,16,scratch);
+    TERRAIN(x,y-8,16,16,scratch);
     protect(x,y,x+16,y+16);
     commit(x,y,16,16);
     dirtyActors=3;

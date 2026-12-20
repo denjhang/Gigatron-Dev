@@ -9,8 +9,9 @@ def scope():
 
     # Keep five rows of clearance between the outgoing strip and
     # the beam. The lower strip is retired separately near vblank.
-    top=52 if VIDEO_MODE==2 else 64
-    lower=2*top+8 if VIDEO_MODE==2 else 144
+    early=VIDEO_MODE==2 or (OPTIMIZED and VIDEO_MODE==1)
+    top=52 if early else 64
+    lower=2*top+8 if early else 144
 
     def edge():
         nohop();label('edge')
@@ -22,18 +23,24 @@ def scope():
         LDW(R10);LSLW(4);STW(R8)
         LD(R8+1);STW(R8);LSLW(3);SUBW(R8);ADDWI(0xc200);STW(R8)
         LD(R10);ANDI(8);BEQ('.left')
-        MOVIW(0xc502,R9);BRA('.dest')
-        label('.left');MOVIW(0xc500,R9)
+        base=0xc500+(19*8 if COLUMNS else 0)
+        MOVIW(base+2,R9);BRA('.dest')
+        label('.left');MOVIW(base,R9)
         label('.dest');LD(R10);ADDI(16);ST(R10);MOVQB(16,R10+1)
         # The hidden composition area moves with the circular buffer.
         LD(R10);ADDI(16);ST(T2);MOVQB(16,T2+1);MOVQW(0,T3)
         # Normally only the first 32 scratch rows have been touched.
         # A companion or capsule can dirty the rest of the current
         # 32-column block, up to 63 columns ahead. Retire those rows until the block has passed.
-        LDWI('wideScratch');PEEK();BEQ('.short')
+        LDWI('wideScratch');PEEK();BEQ('.twoSlots' if OPTIMIZED else '.short')
         SUBW(R19);BGT('.tail');LDI(0)
         label('.tail');ST(R14);LDWI('wideScratch');POKEA(R14)
-        LDWI(0x5801);BRA('.erase')
+        LDWI(0x6001 if OPTIMIZED else 0x5801);BRA('.erase')
+        if OPTIMIZED:
+            # Two 32-row slots for the runners. Deep pickup / water
+            # scratch keeps all three protected until the ring advances.
+            label('.twoSlots');LD('partner');BEQ('.short')
+            LDWI(0x4001);BRA('.erase')
         label('.short');LDWI(0x2001)
         label('.erase');STW(R14);LD('scrolled');ST(R21)
         label('.eraseNext');MOVQB(16,T2+1);LDW(R14);FILL()
@@ -42,7 +49,16 @@ def scope():
         # offset and stream both borders behind it, before the next scan.
         label('.beam')
         start,end=((152,176),(2*top+26,236),(188,226))[VIDEO_MODE-1]
+        if OPTIMIZED and VIDEO_MODE==1:
+            # Close the window 26 videoY units earlier to leave time for
+            # both runners before the incoming fourth tile is scanned.
+            start,end=130,150
         LD('videoY');SUBI(start);BLT('.beam');SUBI(end-start);BGE('.beam')
+        if COLUMNS and VIDEO_MODE==2:
+            # A late commit with two actors can miss the lower clear.
+            # Reserve 24 videoY units only when the mate is queued.
+            ADDI(24);BLT('.beamReady');LDWI('mateDest');DEEK();BNE('.beam')
+            label('.beamReady')
         LD('camera');ST(R15);LDWI(0x111);POKEA(R15)
         # High capsules must be visible before the beam reaches the
         # first rows of the next scan. Lower patches follow inside stream.
@@ -65,12 +81,30 @@ def scope():
         label('.column')
         PEEKV(R8);INCV(R8)
         # The incoming black margin already contains the sky colour.
-        XORI(19);BEQ('.sky');XORI(19);LSLW(3);ADDW(R9);STW(R14)
-        DEEKV(R14);ADDW(R11);STW(T3);MOVW(R10,T2);LD('scrolled');ADDHI(8);BLIT()
+        if COLUMNS:
+            # R9 points to the sky entry. Negative offsets select a
+            # vertically contiguous half-tile, positive ones use two cells.
+            SUBI(19);BEQ('.sky')
+            if VIDEO_MODE==2:BLT('.tall')
+        else:
+            XORI(19);BEQ('.sky');XORI(19)
+        LSLW(3);ADDW(R9);STW(R14)
+        DEEKV(R14);ADDW(R11);STW(T3);MOVW(R10,T2)
+        if COLUMNS and VIDEO_MODE!=2:
+            # The extra lower-clear branch leaves less room in this
+            # page. Share the upper source and destination setup.
+            LDW(R14);SUBW(R9);BLT('.tall')
+        LD('scrolled');ADDHI(8);BLIT()
         LDXW(R14,4);ADDW(R11);STW(T3);LDW(R10);ADDHI(8);STW(T2)
         LD('scrolled');ADDHI(8);BLIT()
+        if COLUMNS:
+            BRA('.sky')
+            label('.tall')
+            if VIDEO_MODE==2:
+                LSLW(3);ADDW(R9);DEEK();ADDW(R11);STW(T3);MOVW(R10,T2)
+            LD('scrolled');ADDHI(16);BLIT()
         label('.sky');LDW(R10);ADDHI(16);STW(R10)
-        LD(R12);XORI(5);BNE('.continue' if VIDEO_MODE==2 else '.bottom')
+        LD(R12);XORI(5);BNE('.continue' if early else '.bottom')
         LDWI('pickupDest');DEEK();BEQ('.publishMate')
         STW(T2);LDW(R13);ADDHI(64);STW(T3);LDWI('pickupSize');DEEK();BLIT()
         LDWI('pickupDest');DOKEQ(0)
@@ -80,9 +114,11 @@ def scope():
         label('.one');MOVW(R16,T2);MOVW(R13,T3);LDW(R17);BLIT()
         # With a second player, streaming another strip before the
         # lower clear can miss its deadline on a two-column advance.
-        if VIDEO_MODE!=2:
+        if not early:
             BRA('.continue')
-            label('.bottom');LD(R12);XORI(3);BNE('.continue')
+            # Mode 1 has less time for vCPU work between scanlines.
+            # Retire the lower strip after four tile rows instead of five.
+            label('.bottom');LD(R12);XORI(4 if COLUMNS and VIDEO_MODE==1 else 3);BNE('.continue')
         # Retire the bottom of the outgoing column only once the beam
         # has passed it. Clearing all rows together cuts off the water.
         # Skipping sky can bring us here while the bottom is scanning.
@@ -386,7 +422,7 @@ def scope():
         MOVW(R11,R9);CALLI('paint')
         MOVW(R12,R8);MOVW(R13,R9);LDW(R14);ADDW(R19);STW(R10)
         LD(R13+1);XORI(16);BNE('.mate')
-        if VIDEO_MODE in (1,2):
+        if VIDEO_MODE in (1,2) or OPTIMIZED:
             # In slow scenes a whole scan can elapse after clipping
             # the previous muzzle pixels. Publish a lone round as soon
             # as it clears both the old and the new runner patches.
@@ -399,8 +435,15 @@ def scope():
             label('.clear')
             LDW(p+6);BNE('.ready')
             LDWI('pickupDest');DEEK();BNE('.ready')
-            if VIDEO_MODE==1:
+            if VIDEO_MODE==1 and not OPTIMIZED:
                 LDWI('mateDest');DEEK();BNE('.ready')
+            elif OPTIMIZED and VIDEO_MODE!=2:
+                # A queued companion patch on the left cannot touch
+                # the forward round. Check its right edge in world X.
+                LDWI('mateDest');DEEK();BEQ('.leftclear');STW(R15)
+                LDWI('mateSize');PEEK();STW(R16)
+                LD(R15);SUBW('camera');ANDI(255);ADDW(R16);SUBI(90);BGE('.ready')
+                label('.leftclear')
             LD(p);BEQ('.second')
             LDW(p+2);BNE('.ready');LD(p);BRA('.range')
             label('.second');LD(p+2)
@@ -423,6 +466,59 @@ def scope():
         MOVW(R17,T3);MOVW(R9,T2);LDW(R10);ADDW(R19);BLIT()
         LDW(R9);ADDW(R19);STW(R8)
         restore();RET()
+
+    def publish_plume():
+        # A complete 32x24 patch is already in scratch. R8 is the world
+        # origin, R9 scratch, R10 age and R11 old XOR new pose.
+        nohop();label('publish_plume')
+        LDW(R8);SUBW('camera');BLT('.fullPlume');SUBI(97);BGE('.fullPlume')
+        LD(R10);SUBI(60);BGE('.fullPlume')
+        LDWI('oldW');DEEK();BNE('.fullPlume')
+        for slot in (3,6):
+            LDWI(v('oldW')+slot);PEEK();BNE('.fullPlume')
+        # Never trim through either actor. The caller then protects P1
+        # and rewrites P2's old footprint in the original draw order.
+        for slot in (5,4):
+            clear='.clearPlume%d'%slot
+            LDWI(v('oldW')+slot);PEEK();BEQ(clear);STW(R12)
+            LDWI(v('oldY')+slot);PEEK();STW(R13);SUBI(72);BGE(clear)
+            LDWI(v('oldH')+slot);PEEK();ADDW(R13);SUBI(48);BLE(clear)
+            LDWI(v('oldX')+2*slot);DEEK();SUBW(R8);STW(R13);SUBI(32);BGE(clear)
+            LDW(R13);ADDW(R12);BGT('.fullPlume')
+            label(clear)
+        LDW(R10);ADDWI('plumeIndex');PEEK();ADDWI('plumeBounds');STW(R12)
+        PEEK();XORW(R11);BNE('.fullPlume')
+        # Three aligned words: delta, top:left, height:width.
+        # Only destination X wraps. Never carry across the video seam.
+        LDXW(R12,2);STW(R13);ADDW(R9);STW(T3)
+        LD(R13);ADDW(R8);ADDI(16);ST(T2)
+        LD(R13+1);ADDI(56);ST(T2+1)
+        LDXW(R12,4);BLIT();LDI(1);RET()
+        label('.fullPlume');LDI(0);RET()
+
+    def cached_deck():
+        # Resolve the live center tile. An intact span or a retired
+        # neighbor still uses the ordinary tile atlas.
+        nohop();label('bridge_base');enter()
+        LDWI('bridgeCache');DOKEA(R8)
+        LDW(R8);LSLW(4);STW(R13);LD(R13+1);STW(R13)
+        LSLW(3);SUBW(R13);ADDWI(0xc20a);PEEK()
+        SUBI(20);BEQ('.firstDeck');SUBI(2);BEQ('.midDeck');SUBI(1);BNE('.live')
+        LDI(16);BRA('.deckKey')
+        label('.midDeck');LDI(8);BRA('.deckKey')
+        label('.firstDeck');LDI(0)
+        label('.deckKey');STW(R14);LSLW(3);ADDWI(0xf830);STW(R16)
+        LD(R10);ADDW(R16);STW(R16)
+        MOVQB(8,R11+1);LDW(R9);ADDW(R10);STW(R15)
+        LD(R10+1);BNE('.deckBody')
+        LD(R10);ADDW(R14);ADDHI(0xf8);STW(T3)
+        MOVW(R15,T2);LDW(R11);BLIT()
+        LDW(R15);ADDHI(8);STW(R15)
+        label('.deckBody');MOVW(R16,T3);MOVW(R15,T2);LDW(R11);BLIT()
+        LDW(R16);ADDI(32);STW(T3);LDW(R15);ADDHI(8);STW(T2);LDW(R11);BLIT()
+        restore();RET()
+        label('.live');MOVW(R9,R12);MOVQW(40,R9);MOVQW(32,R10);MOVQW(24,R11)
+        LDI(0);JEQ('rebuild_mapped')
 
     def bridge_base():
         # 32x24 at y=48, starting eight pixels before a 16px deck.
@@ -462,6 +558,11 @@ def scope():
         # Clip the patch against each 8x8 cell once. R8..R12 are the
         # world X, field Y, width, remaining height and scratch address.
         nohop();label('rebuild');enter()
+        if DECKS:label('rebuild_mapped')
+        if BATCH:
+            # R13 remains live. Park source and size in common memory
+            # while the tile loop borrows R14 and R15.
+            LDWI('saveArea');DOKEA(R14);ADDI(2);DOKEA(R15)
         # Convert world X to a map address just once per patch. The
         # second half of each 16px tile advances the map by seven rows.
         LDW(R8);LSLW(4);STW(R18);LD(R18+1);STW(R18)
@@ -490,7 +591,12 @@ def scope():
         label('.rowDone')
         LD(R16+1);STW(R18);ADDW(R9);STW(R9)
         LD(R12+1);ADDW(R18);ST(R12+1)
-        LDW(R11);SUBW(R18);STW(R11);BGT('.strip');restore();RET()
+        LDW(R11);SUBW(R18);STW(R11);BGT('.strip')
+        if BATCH:
+            LDW(R13);BEQ('.noSave');STW(T2)
+            LDWI('saveArea');DEEK();STW(T3);LDWI(v('saveArea')+2);DEEK();BLIT()
+            label('.noSave')
+        restore();RET()
 
     def move_badge():
         # R8 slot, R9/R10 screen centre, R11 sprite id. Fast path for
@@ -536,8 +642,15 @@ def scope():
         tryhop(89);label('.copyItem')
         LD(R8+1);LSLW();SUBI(41);STW(R12)
         label('.wait');LD('videoY');SUBW(R12);ANDI(255);SUBI(65);BLT('.wait')
-        CALLI('rect_copy');MOVW(R9,R8);MOVW(R13,R9);CALLI('rect_copy')
-        MOVW(R13,R8);LD(R16);XORI(109);BEQ('.fly')
+        if BATCH:
+            # Zero union size selects just the two underlay transfers.
+            MOVW(R8,R11);MOVW(R13,R12);MOVW(R9,R13)
+            MOVW(R10,R14);MOVW(R10,R15);MOVQW(0,R10)
+            CALLI('compose');MOVW(R12,R8)
+        else:
+            CALLI('rect_copy');MOVW(R9,R8);MOVW(R13,R9);CALLI('rect_copy')
+            MOVW(R13,R8)
+        LD(R16);XORI(109);BEQ('.fly')
         LD(R16);SUBI(124);LSLW();LDXW(vAC,'badgeAddr');STW(R9)
         CALLI('stamp_badge');BRA('.itemDone')
         label('.fly');LDWI(v('pics')+218);DEEK();STW(R9);CALLI('paint')
@@ -572,11 +685,40 @@ def scope():
         label('.safe');LD('videoY');SUBW(R11);ANDI(255);SUBW(R12);BLT('.safe')
         LDW(R10);BLIT();RET()
 
+    def exposed():
+        # Read video RAM before switching banks. For one exposed side,
+        # R16 is the thickness and R17 selects the leading/trailing edge.
+        nohop();label('compose')
+        MOVW(R8,T2);MOVW(R9,T3)
+        LDW(R10);SUBW(R14);JEQ('compose_tail');STW(R16)
+        LDW(R11);SUBW(R8);STW(R17)
+        LD(R16+1);BNE('.verticalStrip')
+        LDW(R17);BEQ('.rightStrip');XORW(R16);BNE('.wholePatch');BRA('.columnStrip')
+        label('.rightStrip')
+        # Wrap the physical X byte at the seam without advancing Y.
+        LD(R14);ADDW(R9);ST(T3);LD(R14);ADDW(R8);ST(T2)
+        label('.columnStrip');LD(R10+1);ST(R16+1);BRA('.stripCopy')
+        label('.verticalStrip')
+        LD(R16);BNE('.wholePatch')
+        LDW(R17);BEQ('.bottomStrip');XORW(R16);BNE('.wholePatch');BRA('.rowStrip')
+        label('.bottomStrip')
+        LD(R14+1);ADDW(T3+1);ST(T3+1)
+        LD(R14+1);ADDW(T2+1);ST(T2+1)
+        label('.rowStrip');LD(R10);ST(R16)
+        label('.stripCopy');LDW(R16);BRA('.copyPatch')
+        label('.wholePatch');LDW(R10)
+        label('.copyPatch');BLIT();LDI(0);JEQ('compose_tail')
+
+    tail='compose_tail' if STRIPS else 'compose'
     def patch():
-        nohop();label('compose');enter()
+        nohop();label(tail);enter()
         # R8 scratch, R9 screen, R10 union size. R11,R12 old/new
         # positions within scratch. R13 backup. R14,R15 old/new sizes.
-        MOVW(R8,T2);MOVW(R9,T3);LDW(R10);BLIT()
+        if BATCH:
+            LDW(R10);BEQ('.savedPair');MOVW(R8,T2);MOVW(R9,T3);LDW(R10);BLIT()
+            label('.savedPair')
+        elif not STRIPS:
+            MOVW(R8,T2);MOVW(R9,T3);LDW(R10);BLIT()
         MOVW(R11,T2);MOVW(R13,T3);LDW(R14);BLIT()
         MOVW(R13,T2);MOVW(R12,T3);LDW(R15);BLIT();restore();RET()
 
@@ -584,6 +726,7 @@ def scope():
         # These descriptors are read while the art bank is mapped.
         label('bridgeCache');space(2);label('mateDest');space(2);label('mateSize');space(2)
         label('pickupDest');space(2);label('pickupSize');space(2)
+        if BATCH:label('saveArea');space(4)
 
     def positions():
         label('shots');space(8)
@@ -604,12 +747,16 @@ def scope():
 
     for i in (1,2,4,5,6,7,8,9):
         hot.append(('CODE','round%d'%i,pixels(i)))
+    if STRIPS:hot.append(('CODE','compose',exposed))
+    if OPTIMIZED:
+        hot.extend([('IMPORT','plumeIndex'),('IMPORT','plumeBounds'),
+                    ('EXPORT','publish_plume'),('CODE','publish_plume',publish_plume)])
     module(name='fast.s',code=hot+[
         ('CODE','store_round',store_round),('DATA','boltDims',dims,40,2),
         ('BSS','shots',positions,8,2),('PLACE','shots',0,255),('EXPORT','shots'),
         ('BSS','velocity',speeds,8,2),('PLACE','velocity',0,255),('EXPORT','velocity'),
         ('BSS','shotAddr',addresses,8,2),('PLACE','shotAddr',0,255),('EXPORT','shotAddr'),
-        ('BSS','mateDest',mate,10,2),('EXPORT','bridgeCache'),('EXPORT','mateDest'),('EXPORT','mateSize'),
+        ('BSS','mateDest',mate,14 if BATCH else 10,2),('EXPORT','bridgeCache'),('EXPORT','mateDest'),('EXPORT','mateSize'),
         ('IMPORT','under'),('IMPORT','rect_copy'),('IMPORT','wideScratch'),('IMPORT','shotSave'),('EXPORT','pickupDest'),('EXPORT','pickupSize'),
         ('IMPORT','candidates'),('IMPORT','weapon'),
         ('EXPORT','clip_shots'),('CODE','clip_shots',clip),
@@ -629,8 +776,8 @@ def scope():
         ('EXPORT','present'),('CODE','present',present),
         ('EXPORT','slide'),('CODE','slide',slide),('CODE','slide_bg',slide_bg),
         ('CODE','stream',stream),
-        ('EXPORT','bridge_base'),('CODE','bridge_base',bridge_base),
+        ('EXPORT','bridge_base'),('CODE','bridge_base',cached_deck if DECKS else bridge_base),
         ('EXPORT','edge'),('CODE','edge',edge),
         ('EXPORT','bullet_put'),('EXPORT','bullet_restore'),('CODE','bullet_put',bullets),
-        ('EXPORT','compose'),('CODE','compose',patch)]+[('PLACE',k,0x200,0x6ff) for k in ('stream','slide_bg','rebuild','mateDest','compose','bridge_base')])
+        ('EXPORT','compose'),('CODE',tail,patch)]+[('PLACE',k,0x200,0x6ff) for k in ('stream','slide_bg','rebuild','mateDest',tail,'bridge_base')])
 scope()

@@ -12,7 +12,16 @@ const file=n=>readFileSync(join(base,n));
 const rom=file('emulator/resources/gigatron.rom');
 const mode=Number(process.argv.find(x=>x.startsWith('--mode='))?.slice(7)??2);
 assert([1,2,3].includes(mode));
-const game=mode===2?'contra':'contra-m'+mode;
+const batch=process.argv.includes('--batch');
+const decks=process.argv.includes('--decks');
+const variants=['batch','decks','strips','columns','optimized','preview5'].filter(k=>process.argv.includes('--'+k));
+assert(variants.length<=1,'select one rendering experiment');
+const auditDrawing=process.argv.includes('--render-audit');
+if(auditDrawing){
+    assert(process.argv.includes('--demo')&&process.argv.includes('--profile'),'--render-audit needs --demo --profile');
+    assert(!variants.length||['optimized','preview5'].includes(variants[0]),'audit needs the reference or integrated build');
+}
+const game=(mode===2?'contra':'contra-m'+mode)+(variants.length?'-'+variants[0]:'');
 const gt=file(game+'.gt1');
 const map=JSON.parse(file(game+'.gt1.map.json'));
 const sha=b=>createHash('sha256').update(b).digest('hex');
@@ -298,6 +307,9 @@ if(process.argv.includes('--options')||process.argv.includes('--demo')||process.
     // Count from field entry to destruction of the core. Include the
     // approach to the first scroll and overlapping drops only once.
     if(profile&&process.argv.includes('--demo')){
+        const audit=auditDrawing?await import('./contra-render-audit.mjs'):null;
+        const study=(audit||process.argv.includes('--render-study'))?await import('./contra-render-study.mjs'):null;
+        let transfers;
         const item=ptr('drop'),stride=map.fragments.find(f=>f.name==='drop').end-item;
         const starts=[null,null],sections={};
         const measure=(name,dt,dd)=>{
@@ -311,7 +323,11 @@ if(process.argv.includes('--options')||process.argv.includes('--demo')||process.
         let started=false,prev=0,last=0,draws=0,ticks=0,frames=0,air=0,lastDraw=0;
         onScan=n=>{
             if(v('state')!==4||v('busy'))return;
-            if(!started){started=true;prev=v('ticks');last=r[logic];return;}
+            if(!started){
+                started=true;prev=v('ticks');last=r[logic];
+                transfers=study?.traceTransfers(cpu,names,audit?.auditDrawing(cpu,names,ptr,map.artCode),map.artCode);
+                return;
+            }
             assert.equal(n,1);
             const dt=(r[logic]-last)&255,dd=(v('ticks')-prev)&255;
             ticks+=dt;last=r[logic];
@@ -331,6 +347,7 @@ if(process.argv.includes('--options')||process.argv.includes('--demo')||process.
             }
             const cam=word('camera');
             measure('all',dt,dd);
+            transfers?.(cam,read('clouds'),word('finish'));
             if(falling){air++;measure('air',dt,dd);}
             if(read('clouds'))measure('blast',dt,dd);
             if(cam>=320&&cam<576)measure('bridges',dt,dd);
@@ -775,20 +792,26 @@ if(process.argv.includes('--masks')){
     let count=0;
     for(let id=0;id<146;id++){
         const address=word(pics+2*id);
-        if(!map.fragments.some(f=>f.name==='mask'+address))continue;
+        const leaf=map.artCode?.[id];
+        if(!leaf&&!map.fragments.some(f=>f.name==='mask'+address))continue;
         Object.assign(cpu,save);r.set(ram);
         r[160]=dst&255;r[161]=dst>>8;r[162]=address&255;r[163]=address>>8;
         const patch=new Uint8Array(1024);
         for(let i=0;i<1024;i++)patch[i]=r[dst+(i>>5)*256+(i&31)]=64+(i&63);
-        for(let p=32768+address;r[p+2];p+=3+r[p+2])
+        if(!leaf)for(let p=32768+address;r[p+2];p+=3+r[p+2])
             patch.set(r.subarray(p+3,p+3+r[p+2]),r[p]+32*r[p+1]);
         let left=104200;
-        while(--left && names[word(22)]!=='actor')cpu.tick();
+        // Scanout briefly maps program RAM even inside an art-bank leaf.
+        while(--left && (cpu.pc!==0x307||cpu.bank!==0||names[word(22)]!=='actor'))cpu.tick();
         assert(left,'blitter did not return '+id);
-        for(let i=0;i<1024;i++)assert.equal(r[dst+(i>>5)*256+(i&31)],patch[i],'pose '+id+' pixel '+i);
+        if(leaf){
+            assert.equal(leaf.start,address);
+            const actual=patch.map((_,i)=>r[dst+(i>>5)*256+(i&31)]);
+            assert.equal(sha(actual),leaf.sha256,'banked pose '+id);
+        }else for(let i=0;i<1024;i++)assert.equal(r[dst+(i>>5)*256+(i&31)],patch[i],'pose '+id+' pixel '+i);
         count++;
     }
-    assert.equal(count,11);
+    assert.equal(count,map.artCode?17:11);
     console.log('Verified',count,'compiled masks against art bank');
     process.exit(0);
 }
@@ -799,17 +822,46 @@ if(process.argv.includes('--patches')){
     wait(()=>v('room')===2&&r[273]===44,5500,65);
     const tiles=0x14200,shape=0x14500,start=ptr('rebuild');
     const word=p=>r[p]+256*r[p+1];
+    if(decks){
+        // Reconstruct both bridges from the runtime tile updates, independently
+        // of the packed copy list. Check all rows, including the shared skyline.
+        const layout=r.slice(tiles,shape);
+        let checked=0;
+        for(let b=0;b<2;b++)for(let section=0;section<4;section++){
+            const center=word(ptr('bridges')+b*2)+section*16;
+            const pos=(center>>4)*7+3;
+            for(let phase=0;phase<2;phase++){
+                const code=r[ptr('bridge_tiles')+section*2+phase];
+                if(code)layout[pos+7*(phase-1)]=r[ptr('changes')+code];
+            }
+            const key=[20,22,23].indexOf(layout[pos]);
+            assert(key>=0);
+            for(let j=0;j<24;j++)for(let k=0;k<32;k++){
+                const x=center-8+k,y=40+j,id=layout[(x>>4)*7+(y>>4)];
+                const q=shape+id*8+((y&8)>>1)+((x&8)>>2);
+                const band=j<8?key*8:48+key*64+(j>=16?32:0);
+                assert.equal(r[0x17800+band+k+(j&7)*256],r[32768+word(q)+(x&7)+(y&7)*256],
+                    'cached deck '+b+' section '+section+' pixel '+k+','+j);
+                checked++;
+            }
+        }
+        console.log('Verified',checked,'preloaded bridge pixels');
+    }
     const bridgeStart=ptr('bridge_base');
     // fast.s groups these low-memory descriptors under mateDest.
     // The cache tag occupies the first word of that BSS fragment.
     const cache=ptr('mateDest');
     const smoke=ptr('paint_smoke'),offsets=ptr('cloudOffset'),pics=ptr('pics');
     let job=null,hits=0,pixels=0,bridges=0,shortened=0,narrow=0,bursts=0,painting=null;
+    let saved=null,backups=0;
     cpu.inReg=190;
     for(let i=0;i<104200*510;i++){
         cpu.tick();
         const pc=word(22);
-        if(!job&&pc===start&&names[word(26)]==='actor')job=[word(160),word(162),word(164),word(166),word(168)];
+        if(!job&&pc===start&&names[word(26)]==='actor'){
+            job=[word(160),word(162),word(164),word(166),word(168)];
+            if(batch)saved=[word(170),word(172),r[174],r[175]];
+        }
         if(!job&&pc===bridgeStart&&names[word(26)]==='draw_clouds'){
             const skip=r[165],left=r[164],width=word(166);
             assert(skip===0||skip===8);
@@ -852,10 +904,21 @@ if(process.argv.includes('--patches')){
                     assert.fail(JSON.stringify({job,j,k,id,q,expected,actual:r[d+j*256+k],hits}));
                 pixels++;
             }
+            if(saved){
+                const [dst,src,sw,sh]=saved;
+                assert(dst>=32768&&sw>0&&sh>0&&sw<=w&&sh<=h);
+                for(let j=0;j<sh;j++)for(let k=0;k<sw;k++)
+                    assert.equal(r[32768+dst+j*256+k],r[src+j*256+k],'batched actor underlay');
+                saved=null;backups++;
+            }
             hits++;job=null;
         }
     }
     console.log('Rebuilt',hits,'patches',pixels,'pixels',bridges,'bridge backgrounds',shortened,'partial',narrow,'narrow',bursts,'smoke overlays');
+    if(batch){
+        assert(backups>0&&backups===hits-bridges);
+        console.log('Verified',backups,'batched actor underlays');
+    }
     assert(narrow>0&&bursts>0);
     assert(shortened>0&&shortened<bridges);assert(hits>20);process.exit(0);
 }

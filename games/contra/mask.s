@@ -12,6 +12,13 @@ def scope():
         nohop();label('load_art');enter()
         MOVIW(0x0800,T3);MOVIW(0x8000,T2);MOVQB(120,R12)
         label('.load');COPYN(128);COPYN(128);DBNE(R12,'.load')
+        if DECKS:
+            # The packed pointers select 30 existing 8x8 atlas cells.
+            # Expand them before the first title frame while banked.
+            MOVIW(0xc4e0,R12);MOVIW(0xf800,R13);MOVQB(30,R14)
+            label('.cacheDeck');PEEKV(R12);STW(R15);ANDI(248);ST(T3)
+            LD(R15);ANDI(7);LSLW(3);ADDI(0xc8);ST(T3+1);MOVW(R13,T2)
+            LDWI(0x0808);BLIT();INC(R12);ADDSV(8,R13);DBNE(R14,'.cacheDeck')
         leave()
 
     def show():
@@ -41,7 +48,10 @@ def scope():
         nohop();label('paint')
         for address in HOT:
             if address!='torso':LDWI(address);XORW(R9);JEQ('mask%d'%address)
-        PUSH();CALLI('masked');POP();RET()
+        if BANKED:
+            PUSH();LDI(0);JEQ('masked')
+        else:
+            PUSH();CALLI('masked');POP();RET()
 
     def compile_mask(address,runs):
         name='mask%s'%address
@@ -65,13 +75,21 @@ def scope():
 
     def masked():
         nohop();label('masked');enter()
+        if BANKED:
+            # An ordinary run starts with X < 32. All banked leaf
+            # routines start with MOVIW ($b1). The stack stays unmapped.
+            PEEKV(R9);XORI(0xb1);BNE('.raw');CALL(R9);BRA('.done')
+            label('.raw')
         MOVW(R9,T3)
         label('.run')
         DEEKV(T3);ADDW(R8);STW(T2);ADDSV(2,T3)
         PEEKV(T3);BEQ('.done');INCV(T3)
         label('.more');COPY();BNE('.more')
         BRA('.run')
-        label('.done');leave()
+        label('.done')
+        if BANKED:
+            LDW(R23);SYS(40);POP();RET()
+        else:leave()
 
     def smoke():
         # R8 scratch, R9 four packed poses. The compiled masks only

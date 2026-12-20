@@ -309,7 +309,13 @@ static unsigned surfaces(byte col)
 
 /* World coordinates share a 256-byte ring with the display. Only the
    framebuffer wraps. The tile atlas and composition patch never wrap. */
+#if BATCH
+extern void rebuild(int,int,int,int,unsigned,unsigned,unsigned,unsigned);
+#define TERRAIN(x,y,w,h,d) rebuild(x,y,w,h,d,0,0,0)
+#else
 extern void rebuild(int,int,int,int,unsigned);
+#define TERRAIN rebuild
+#endif
 
 /* A terrain or effects patch can reach the player well before the new
    pose is ready. Retain the overlapping rectangle until P1 commits. */
@@ -382,13 +388,23 @@ static void actor(int id,int x,int foot,int k)
     size=WH(r-l,b-t);
     visible=l>=camera && r<=camera+128;
     pos=scratch+makew(y-t,x-l);
+#if OPTIMIZED
+    /* A slot collision elsewhere sets bit 0. Overlap with this patch is
+       already excluded by isolated(). Bit 1 also protects tile changes. */
+    if(alone && !(dirtyActors&2) && ow && visible){
+#else
     if(alone && !dirtyActors && ow && visible){
+#endif
         compose(scratch,dest,size,
                 scratch+makew(oy-t,ox-l),pos,under[k],WH(ow,oh),WH(w,h));
     }else{
         if(!alone)dirtyActors|=1;
+#if BATCH
+        rebuild(l,t-8,r-l,b-t,scratch,under[k],pos,WH(w,h));
+#else
         rebuild(l,t-8,r-l,b-t,scratch);
         rect_copy(under[k],pos,WH(w,h));
+#endif
     }
     oldPose[k]=id;
     /* The runner's rectangle includes empty pixels around the gun.
@@ -447,7 +463,9 @@ static void draw_item(struct Item *p,int slot,unsigned offset)
 static void draw(void)
 {
     scratch=AT((byte)(camera+191)&224,8);
+#if !OPTIMIZED
     if(partner)wideScratch=66;
+#endif
     if(clouds)draw_clouds();
     if(blast)actor(blast>4?108:blast>2?120:107,cloudX,cloudY+6,0);
     else if(oldW[0])clear_slot(0);
@@ -538,7 +556,7 @@ static void begin(void)
     rect_fill(0x08b8,0,0x0848);
     for(x=124;x<=129;x++)paint(BADGE(x),pics[x]);
     for(x=0;x<ACTORS;x++)oldW[x]=0;
-    rebuild(0,0,128,112,AT(16,8));
+    TERRAIN(0,0,128,112,AT(16,8));
     halfX=0;
     heroX=40;heroY=22;footing=ground(heroX);heroPose=spinseq[0];
     mateX=heroX-14;mateY=heroY;matePose=52+15;
@@ -1022,6 +1040,11 @@ int main(void)
     byte keys,press;
     SYS_SetMode(VIDEO_MODE);
     load_art();
+#if OPTIMIZED
+    /* Move staged code and literals before the first actor owns its underlay. */
+    for(keys=0;keys<4;keys++)
+        rect_copy(0xf860+40*keys,0xc8d0+(keys<<11),WH(40,8));
+#endif
     sound_enable_all_channels();
     /* Keep the ROM shuffle with binary noise gates. The triangle uses two cells per step. */
     for(keys=0;keys<64;keys++){

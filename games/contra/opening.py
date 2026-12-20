@@ -1,5 +1,6 @@
 """Compile the local US source archive and its half-scale pixel data for GT."""
 import argparse
+from collections import Counter
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -22,7 +23,43 @@ graphics=runpy.run_path(str(HERE/'graphics.py'))
 cartridge=runpy.run_path(str(HERE/'extract.py'))['cartridge']
 
 
-def scenery(parts,bank):
+def pair_columns(cells,shapes,layout,updates):
+    """Place common 8x16 halves in adjacent bands, without duplicating cells."""
+    # The first eight columns are loaded by rebuild(), before scrolling starts.
+    # Reserve ID 19 for the black sky. IDs below it take one tall BLIT.
+    chosen=[]
+    slots={}
+    pairs=set()
+    for tile,_ in Counter(layout[8*7:]).most_common():
+        a,b,c,d=shapes[4*tile:4*tile+4]
+        new=sorted({(a,c),(b,d)}-pairs)
+        need={x for pair in new for x in pair}
+        if len(need)!=2*len(new) or not need.isdisjoint(slots):continue
+        for upper,lower in new:
+            band,col=divmod(len(pairs),26)
+            slots[upper]=band*52+col
+            slots[lower]=slots[upper]+26
+            pairs.add((upper,lower))
+        chosen.append(tile)
+        if len(chosen)==19:break
+    if len(chosen)!=19 or 19 in chosen:raise ValueError('Incompatible scroll atlas')
+    free=iter(sorted(set(range(len(cells)))-set(slots.values())))
+    result=[None]*len(cells)
+    for old,cell in enumerate(cells):
+        if old not in slots:slots[old]=next(free)
+        result[slots[old]]=cell
+    order=chosen+[19]+[i for i in range(len(shapes)//4) if i not in chosen and i!=19]
+    remap={old:new for new,old in enumerate(order)}
+    indices=[slots[c] for t in order for c in shapes[4*t:4*t+4]]
+    for i,old in enumerate(shapes):
+        new=indices[remap[i//4]*4+i%4]
+        assert result[new]==cells[old]
+        if remap[i//4]<19 and i%4<2:
+            assert new<130 and indices[remap[i//4]*4+i%4+2]==new+26
+    return result,indices,[remap[t] for t in layout],[remap[t] for t in updates]
+
+
+def scenery(parts,bank,columns=False):
     atlas,layout,floors,updates,bridges,collision,water=graphics['jungle'](parts,bank)
     # Share identical 8x8 quadrants between supertiles to fit the direct bank.
     # stream() leaves black columns intact in the incoming border.
@@ -34,8 +71,9 @@ def scenery(parts,bank):
             for x in (0,8):
                 cell=tuple(row[x:x+8] for row in t[y:y+8])
                 if cell not in cells:cells.append(cell)
-                i=cells.index(cell)
-                shapes.append(0xc800+(i//26)*2048+i%26*8 if i<156 else 0xba18+(i-156)*8)
+                shapes.append(cells.index(cell))
+    if columns:cells,shapes,layout,updates=pair_columns(cells,shapes,layout,updates)
+    shapes=[0xc800+(i//26)*2048+i%26*8 if i<156 else 0xba18+(i-156)*8 for i in shapes]
     print('Cells',len(cells))
     if len(cells)>185:raise ValueError("Tile pages overflow")
     pages=[bytearray(208) for _ in range(48)]+[bytearray(232) for _ in range(8)]
@@ -110,10 +148,39 @@ def mask(im, flip, upside, badge=None):
     return w,h,data+[0,0,0]
 
 
-def make(archive,prefix,parts):
+def deck_cache(terrain,shapes,bridges,updates,phases):
+    """Build a 30-cell copy list, shared by both Jungle bridges."""
+    rows={}
+    for start in bridges:
+        cells=list(terrain)
+        for section in range(4):
+            pos=(start//16+section)*7+3
+            for step in range(2):
+                code=phases[2*section+step]
+                if code:cells[pos+7*(step-1)]=updates[code]
+            bands=[]
+            for dy,offset in ((-1,2),(0,0),(0,2)):
+                bands.append(tuple(shapes[4*cells[pos+dy+col*7]+offset+half]
+                                   for col,half in ((-1,1),(0,0),(0,1),(1,0))))
+            # A single center tile must uniquely identify all three bands.
+            if rows.setdefault(cells[pos],bands)!=bands:
+                raise ValueError('Ambiguous deck cache')
+    if sorted(rows)!=[20,22,23]:raise ValueError('Unexpected deck keys')
+    # The three skylines overlap by 24 pixels. The other two bands
+    # of each state are consecutive at offsets 48, 112 and 176.
+    a,b,c=[rows[k] for k in sorted(rows)]
+    if a[0][1:]!=b[0][:3] or b[0][1:]!=c[0][:3]:
+        raise ValueError('Unexpected deck overlap')
+    tiles=a[0]+b[0][-1:]+c[0][-1:]+sum((m+l for _,m,l in (a,b,c)),())
+    # Encode a column offset and one of six 8-page groups in a byte.
+    assert len(tiles)==30 and all(0xc800<=t<0xf800 and not t&0x707 for t in tiles)
+    return bytes((t&255)|((t-0xc800)>>11) for t in tiles)
+
+
+def make(archive,prefix,parts,decks=False,columns=False,optimized=False):
     def bank(i):return archive.read(prefix+f'src/bank{i}.asm').decode('utf-8-sig')
     b=bank(2)
-    pages,shapes,terrain,floors,updates,bridges,collision,water=scenery(parts,bank)
+    pages,shapes,terrain,floors,updates,bridges,collision,water=scenery(parts,bank,columns)
     title,font,_=graphics['intro'](parts,bank)
     # Only 96 pixels fit outside a 160-pixel viewport on a 256-byte
     # row. Decode the last 32 separately once the left edge has entered.
@@ -198,6 +265,9 @@ def make(archive,prefix,parts):
           'static const byte boxY[]='+array([16+(i%7)*16 for i in sites[18:21]])+';']
     print('Dynamic tiles',sites,'contents',boxes)
     sprites=['0']*146
+    title_size=len(packed)
+    raw={}
+    meta={}
     widths=[0]*146
     heights=[0]*146
     def add(index,code,p2=False,flip=False,upside=False):
@@ -224,6 +294,7 @@ def make(archive,prefix,parts):
         while ((255-len(packed))&255) in starts:packed.append(0)
         sprites[index]=str(0x8000+len(packed))
         widths[index],heights[index]=w,h
+        raw[index]=bytes(data)
         packed.extend(data)
     for p2 in range(2):
         for left in range(2):
@@ -265,6 +336,13 @@ def make(archive,prefix,parts):
            for t in range(60)]
     out.append('static const byte plume[]='+array(smoke)+';')
     out.append('const unsigned cloudOffset[]='+array(offsets)+';')
+    if optimized:
+        art=runpy.run_path(str(HERE/'artcode.py'))
+        index,boxes=art['smoke_boxes'](smoke,offsets,raw)
+        out+=['const byte plumeIndex[]='+array(index)+';',
+              'const unsigned plumeBounds[]='+array(boxes)+';']
+        packed,tail,addresses,meta=art['pack'](packed[:title_size],raw)
+        for i,address in addresses.items():sprites[i]=str(address)
     if len(packed)>0x3a00:raise ValueError(f'Sprite bank overflow {len(packed)}')
     print('Title and masks',len(packed))
     # Two 12x8 item underlays occupy the first 24 bytes of these pages.
@@ -274,16 +352,27 @@ def make(archive,prefix,parts):
     for row in pages[48:]:packed.extend(bytes(24)+row)
     assert len(packed)==0x4200
     packed.extend(terrain)
+    if decks:
+        phases=graphics['block'](bank(0),'exploding_bridge_destroyed_supertile_tbl')+bytes([0x1d])
+        if len(packed)>0x44e0:raise ValueError('No space for deck offset table')
+        packed.extend(bytes(0x44e0-len(packed)))
+        packed.extend(deck_cache(terrain,shapes,bridges,updates,phases))
     packed.extend(bytes(0x4500-len(packed)))
     for p in shapes:packed.extend(p.to_bytes(2,'little'))
     if len(packed)>0x4800:raise ValueError('Shape bank overflow')
     packed.extend(bytes(0x4800-len(packed)))
     for row in pages[:48]:packed.extend(row+bytes(48))
+    if optimized:
+        for j in range(8):
+            for i in range(4):
+                dest=0x4800+256*(8*i+j)+208
+                src=256*j+96+i*40
+                packed[dest:dest+40]=tail[src:src+40]
     assert len(packed)==0x7800
     out+=['const unsigned pics[]='+array(sprites)+';',
           'static const byte widths[]='+array(widths)+';',
           'static const byte heights[]='+array(heights)+';']
-    return '\n'.join(out)+'\n',pages,packed
+    return '\n'.join(out)+'\n',raw,packed,meta
 
 
 def bullet_shapes(archive,prefix):
@@ -316,6 +405,13 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--project',type=Path,default=ROOT)
     parser.add_argument('--modes',nargs='+',type=int,choices=(1,2,3),default=[2])
+    experiments=parser.add_mutually_exclusive_group()
+    experiments.add_argument('--preview5',action='store_true',help='Build the previous renderer separately for comparison')
+    experiments.add_argument('--optimized',action='store_true',help='Build the integrated renderer separately')
+    experiments.add_argument('--columns',action='store_true',help='Pack frequent terrain halves into 16-row BLITs')
+    experiments.add_argument('--decks',action='store_true',help='Preload shared bridge backgrounds in the art bank')
+    experiments.add_argument('--batch',action='store_true',help='Group underlay transfers in one art bank visit')
+    experiments.add_argument('--strips',action='store_true',help='Build a separate experimental GT1 with exposed-strip copies')
     args=parser.parse_args()
     project=args.project.resolve()
     out=project/'build'
@@ -326,17 +422,26 @@ def main():
     with ZipFile(project/'games/nes-contra-us-main.zip') as z:
         prefix,=[n[:-len('src/bank2.asm')] for n in z.namelist() if n.endswith('src/bank2.asm')]
         rom,parts=cartridge(project)
-        header,pages,packed=make(z,prefix,parts)
+        integrated=not any((args.preview5,args.columns,args.decks,args.batch,args.strips))
+        header,raw,packed,meta=make(z,prefix,parts,args.decks,args.columns or integrated,integrated)
         bolts=bullet_shapes(z,prefix)
         header+=runpy.run_path(str(HERE/'music.py'))['compile_music'](rom,array)
     for mode in args.modes:
         name='contra' if mode==2 else f'contra-m{mode}'
+        if args.preview5:name+='-preview5'
+        if args.strips:name+='-strips'
+        if args.batch:name+='-batch'
+        if args.decks:name+='-decks'
+        if args.columns:name+='-columns'
+        if args.optimized:name+='-optimized'
         print(f'Mode {mode}')
-        build(out,header,pages,packed,bolts,cc,compile_gt1,mode,name)
+        build(out,header,raw,packed,bolts,cc,compile_gt1,mode,name,meta)
 
 
-def build(out,header,pages,packed,bolts,cc,compile_gt1,mode,name):
-    header=f'#define VIDEO_MODE {mode}\n'+header
+def build(out,header,raw,packed,bolts,cc,compile_gt1,mode,name,meta):
+    batch=name.endswith('-batch')
+    decks=name.endswith('-decks')
+    header=f'#define VIDEO_MODE {mode}\n#define BATCH {int(batch)}\n#define OPTIMIZED {int(bool(meta))}\n'+header
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         work=Path(tmp)
         (work/'opening.h').write_text(header,encoding='ascii')
@@ -347,13 +452,15 @@ def build(out,header,pages,packed,bolts,cc,compile_gt1,mode,name):
         pics=re.search(r'pics\[\]=\{([^}]+)',header).group(1).split(',')
         hot={}
         for i in (13,14,15,108,120,107,109,8,9,24,25):
+            if i in meta:continue
             address=int(pics[i])
-            k=address-0x8000
+            data=raw[i]
+            k=0
             runs=[]
-            while packed[k+2]:
-                length=packed[k+2]
-                offset=int.from_bytes(packed[k:k+2],'little')
-                runs.append((offset,list(packed[k+3:k+3+length])))
+            while data[k+2]:
+                length=data[k+2]
+                offset=int.from_bytes(data[k:k+2],'little')
+                runs.append((offset,list(data[k+3:k+3+length])))
                 k+=3+length
             hot[address]=runs
         # The three firing strides share the first seven opaque spans.
@@ -365,8 +472,10 @@ def build(out,header,pages,packed,bolts,cc,compile_gt1,mode,name):
             hot[address]=hot[address][7:]
         hot['torso']=torso
         bursts=[int(pics[i]) for i in (108,120,107)]
-        (work/'mask.s').write_text(f'STRIDE={stride!r}\nBURSTS={bursts!r}\nHOT={hot!r}\n'+(HERE/'mask.s').read_text(encoding='utf8'),encoding='utf8')
-        (work/'fast.s').write_text(f'VIDEO_MODE={mode}\nBOLTS={bolts}\n'+(HERE/'fast.s').read_text(encoding='utf8'),encoding='utf8')
+        (work/'mask.s').write_text(f'BANKED={bool(meta)}\nDECKS={decks}\nSTRIDE={stride!r}\nBURSTS={bursts!r}\nHOT={hot!r}\n'+(HERE/'mask.s').read_text(encoding='utf8'),encoding='utf8')
+        strips=name.endswith('-strips')
+        columns=name.endswith('-columns') or bool(meta)
+        (work/'fast.s').write_text(f'OPTIMIZED={bool(meta)}\nCOLUMNS={columns}\nDECKS={decks}\nBATCH={batch}\nSTRIPS={strips}\nVIDEO_MODE={mode}\nBOLTS={bolts}\n'+(HERE/'fast.s').read_text(encoding='utf8'),encoding='utf8')
         overlay=(ROOT/'games/block-shooter/game.ovl').read_text(encoding='utf8')
         (work/'game.ovl').write_text(overlay,encoding='ascii')
         compile_gt1.__globals__['BUILD']=work
@@ -389,6 +498,10 @@ def build(out,header,pages,packed,bolts,cc,compile_gt1,mode,name):
         binary.write_bytes(gt)
         side=work/'contra.gt1.map.json'
         info=json.loads(side.read_text())
+        if meta:
+            bounds,=[f for f in info['fragments'] if f['name']=='plumeBounds']
+            if bounds['start']&1:raise ValueError('Unaligned smoke bounds for LDXW')
+            info['artCode']=meta
         info['sha256']=sha256(gt).hexdigest()
         side.write_text(json.dumps(info,indent=2),encoding='utf8')
         side.replace(out/(name+'.gt1.map.json'))
