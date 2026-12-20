@@ -8,7 +8,7 @@ export function findSysExec(cpu) {
     return -1;
 }
 
-export function loadGt1(cpu, data) {
+export function loadGt1(cpu, data, {allowReplay = false} = {}) {
     let channels = 3;
     let offset = 0;
     let entry = 0x200;
@@ -49,7 +49,18 @@ export function loadGt1(cpu, data) {
     for (const { start, end, offset } of segments) {
         cpu.ram.set(new Uint8Array(data.buffer, data.byteOffset + offset, end - start), start);
     }
-    if (bank3) cpu.ram.set(bank3, 0x18000);
+    let replayRequested;
+    if (bank3) {
+        cpu.ram.set(bank3, 0x18000);
+        // Optional GTB3 restart mailbox. Never touch unrelated trailers or
+        // advertise a loader that cannot reinstall the original image.
+        const marker = 0x18000 + 40;
+        if (allowReplay && bank3[44] === 0 &&
+            new DataView(bank3.buffer, bank3.byteOffset).getUint32(40) === 0x524c4431) {
+            cpu.ram[marker + 4] = 1;
+            replayRequested = () => cpu.ram[marker + 4] === 2;
+        }
+    }
     cpu.ram[0x21] |= channels;
     // A zero execution address requests a halt, not a jump into page zero.
     if (entry === 0) {
@@ -64,5 +75,5 @@ export function loadGt1(cpu, data) {
     }
     cpu.nextpc = 0x300;
     cpu.ac = (-18 / 2) & 255;
-    return { entry, segments };
+    return { entry, segments, replayRequested };
 }

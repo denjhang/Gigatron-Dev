@@ -129,6 +129,20 @@ def scope():
         label('.strip');LD(T2+1);XORW(R11);ANDI(255);BNE('.tile')
         switch(1);POP();RET()
 
+    def replay():
+        # The loader advertises 1 at bank 3 + 44. Only a positive probe
+        # allows the application to request a fresh boot of the same GT1.
+        nohop();label('replay')
+        switch(3)
+        LDWI(0x802c);PEEK();XORI(1);BNE('.absent')
+        LD(R8);BEQ('.present')
+        LDWI('vIRQ_v5');DOKEQ(0);LDI(0);ST('soundTimer')
+        LDWI(0x802c);POKEQ(2)
+        label('.hold');BRA('.hold')
+        label('.present');LDI(1);BRA('.return')
+        label('.absent');LDI(0)
+        label('.return');ST(R8);switch(1);LD(R8);RET()
+
     def prepare_runs():
         # Bank 2 stays mapped. T2 follows the last sprite page and T3
         # points at the packed atlas. Preserve the latter for the caller.
@@ -205,10 +219,15 @@ def scope():
         label('.fits');LD('origin');ADDW(R14);ST(R14)
         LD(R15+1);STW(R12);LD(R10);SUBW(R12);BGE('.inside');LDI(0)
         label('.inside');STW(R12)
-        if RECYCLE:LD('phase')
-        else:LDWI('phase');PEEK()
-        ADDW(R12)
-        SUBI(112);BGE('.wrapFoot');ADDI(112)
+        if RECYCLE:
+            # Only the vertical stage rotates the ring. A phase of zero
+            # leaves every clipped top in the first 112 physical rows.
+            LD('phase');BEQ('.direct');ADDW(R12)
+            SUBI(112);BGE('.wrapFoot');ADDI(112);BRA('.wrapFoot')
+            label('.direct');LD(R12)
+        else:
+            LDWI('phase');PEEK();ADDW(R12)
+            SUBI(112);BGE('.wrapFoot');ADDI(112)
         label('.wrapFoot');ADDI(16);ST(R14+1)
         LDW(R14);STW(R8);STXW(R16,'saved')
         MOVW(R15,R10);MOVW(R18,R9)
@@ -261,6 +280,9 @@ def scope():
         nohop();label('restore_patch' if restore else 'save_patch')
         LD(R16);LSLW(3);ADDHI(224);STW(R17)
         tag='.restore' if restore else '.save'
+        if RECYCLE:
+            # The builder caps height at 24. Earlier pages cannot wrap.
+            LD(R14+1);SUBI(104);BLE(tag+'One')
         LD(R14+1);STW(R18);LD(R15+1);ADDW(R18);SUBI(128);BLE(tag+'One')
         ST(R19);LDI(128);SUBW(R18);ST(R15+1)
         for i in range(2):
@@ -358,6 +380,7 @@ def scope():
 
     code=[('IMPORT',key) for key in ['ringTable','priorXY','priorID','saved','extent']]
     if RECYCLE:
+        code.extend([('EXPORT','replay'),('CODE','replay',replay),('PLACE','replay',0x200,0x6ff)])
         code.extend([('EXPORT','prepare_runs'),('CODE','prepare_runs',prepare_runs),('PLACE','prepare_runs',0x200,0x6ff)])
         for index,raw in SHOTS.items():
             sym='pellet'+str(index)

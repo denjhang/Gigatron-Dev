@@ -377,6 +377,7 @@ $(function() {
                 loader.tick();
             }
             monitor.update(executed);
+            if (loader.replayRequested?.()) startProgram(false, true);
             blinkenLights.tick(); // don't need realtime update
             gamepad.tick();
         }, 8); // Keep GT1 render batches shorter than a 60 Hz refresh.
@@ -416,7 +417,7 @@ $(function() {
     }
 
     // Switching ROMs boots the same program from reset so it probes this image.
-    function startProgram(reboot = false) {
+    function startProgram(reboot = false, replay = false) {
         if (localName(gt1) && !/^[a-z0-9_][a-z0-9_.-]*\.gt1$/i.test(gt1)) {
             showError($('<p>').text('Expected a local .gt1 filename.'));
             return;
@@ -429,7 +430,7 @@ $(function() {
         const name = fileName(gt1);
         const booting = reboot || readyRom !== target;
         if (booting) readyRom = null;
-        const startup = loader.start(booting ? target : null, localName(gt1) ? './' + gt1 : gt1);
+        const startup = loader.start(booting ? target : null, localName(gt1) ? './' + gt1 : gt1, replay);
         loading = startup.pipe(finalize(() => {
             gamepad.start();
             spi.start();

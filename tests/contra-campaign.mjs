@@ -1,4 +1,5 @@
-// Real vCPU handoff through the campaign and optional bonus. No RAM writes.
+// Controller-only campaign replay. The separate --game-over fixture hands
+// control to a stationary human at Base 1 by clearing just the demo flag.
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
@@ -25,7 +26,14 @@ let boots=0;
 const exec=findSysExec(cpu);
 for(let i=0;i<cpu.hz&&boots<2;i++){cpu.tick();if(cpu.pc===0xaf||cpu.nextpc===exec)boots++;}
 assert.equal(boots,2);
-loadGt1(cpu,new DataView(gt.buffer,gt.byteOffset,gt.length));
+const binary=new DataView(gt.buffer,gt.byteOffset,gt.length);
+const reload=process.argv.includes('--reload');
+const leave=process.argv.includes('--exit-demo');
+const gameOver=process.argv.includes('--game-over');
+const fallback=process.argv.includes('--fallback');
+const {replayRequested}=loadGt1(cpu,binary,{allowReplay:reload});
+if(reload)assert(plus&&replayRequested);
+if(fallback)assert(plus&&!reload);
 const w=p=>r[p]+(r[p+1]<<8);
 const symbols=fs=>Object.fromEntries(fs.map(f=>[f.name,f.start]));
 const first=symbols(layout.fragments),late=symbols(layout.overlay);
@@ -58,6 +66,7 @@ const labels=[null,...[layout.fragments,layout.overlay].map(fs=>{
 let active,slide=0;
 let pending=false,checked=0,edgeCount=0,snowChecks=0;
 const audit=process.argv.includes('--pixels');
+if(leave||gameOver)assert(reload&&!audit&&!hot&&leave!==gameOver);
 const changes=new Map();
 function sample(key,left){
     if(!changes.has(key))changes.set(key,{last:null,frames:0,distinct:0,hash:createHash('sha256')});
@@ -126,6 +135,54 @@ function capture(id){
     captures.add(id);
 }
 const match=(offset,bytes)=>assert.equal(sha(r.subarray(offset,offset+bytes.length)),sha(bytes),'memory at '+offset);
+function advance(n,buttons=0){
+    cpu.inReg=255^buttons;
+    for(let i=0;i<n*104200;i++)cpu.tick();
+}
+function verifyReturn(reason){
+    let delay=0;
+    while(!replayRequested()&&delay<250){advance(1);delay++;}
+    assert(replayRequested(),'Missing replay request after '+reason);
+    if(reason==='idle')assert(delay>90);
+    cpu.reset();
+    let calls=0;
+    for(let i=0;i<cpu.hz&&calls<2;i++){
+        cpu.tick();
+        if(cpu.pc===0xaf||cpu.nextpc===exec)calls++;
+    }
+    assert.equal(calls,2);
+    const next=loadGt1(cpu,binary,{allowReplay:true});
+    assert.equal(next.replayRequested(),false);
+    // Ignore stale state until the real opening program executes again.
+    let entered=false;
+    for(let f=0;f<2600;f++){
+        for(let i=0;i<104200;i++){
+            cpu.tick();
+            if(!entered&&cpu.pc===0x307&&w(22)===0x200){
+                match(512,expected.slice(512,1792));
+                match(32768,expected.slice(32768));
+                match(65536,expected.slice(2048,32768));
+                entered=true;
+            }
+        }
+        if(entered&&r[first.state]===1&&!r[first.busy]&&r[257]===0){
+            assert.equal(r[first.demo],0);
+            assert.equal(r[first.partner],0);
+            if(reason!=='idle'){advance(4,16);advance(4);}
+            for(let i=0;i<1600;i++){
+                advance(1);
+                if(r[first.state]!==4||r[first.busy])continue;
+                assert.equal(r[first.demo],Number(reason==='idle'));
+                assert.equal(r[first.lives],3);
+                assert.equal(w(first.points),0);
+                console.log(name,reason,'title to Jungle OK, request delay',delay);
+                return;
+            }
+            assert.fail('Jungle did not start');
+        }
+    }
+    assert.fail('Opening did not return');
+}
 function checkPreparedRuns(art){
     // Independently assemble every installed row, including sprites that the
     // demo never visits. No routine may reach the next page or its raw data.
@@ -226,6 +283,24 @@ for(let f=0;f<36000;f++){
         assert.equal(r[late.partner],Number(mate));
         assert(cards.has(stage));
         stages.add(stage);
+        if(leave&&stage===2){
+            advance(16);advance(4,128);
+            verifyReturn('A');
+            process.exit(0);
+        }
+        if(gameOver&&stage===2){
+            r[late.demo]=0;
+            const lives=r[late.lives];
+            for(let i=0;i<4500&&r[late.lives];i++)advance(1);
+            assert.equal(r[late.lives],0,'Enemy fire did not exhaust lives');
+            advance(300);
+            assert.equal(r[late.lives],0,'Manual Game Over must wait for Start');
+            assert(!replayRequested());
+            console.log(name,'Game Over after',lives,'lives');
+            advance(4,16);
+            verifyReturn('Game Over');
+            process.exit(0);
+        }
     }
     const room=r[late.room],cam=w(late.cam);
     if(!r[late.done]){
@@ -319,7 +394,9 @@ assert.equal(escort,mate);
 assert(captures.has('title'));
 if(audit){console.log('Waterfall pixel checks',checked,edgeCount);assert(checked>500&&edgeCount>10);}
 const [lo,hi]=layout.recycled??[0,0];
-match(0x18000,gt.subarray(-32768,-32768+lo));
+const header=Uint8Array.from(gt.subarray(-32768,-32768+lo));
+if(reload)header[44]=1;
+match(0x18000,header);
 match(0x18000+hi,gt.subarray(-32768+hi));
 for(const [key,{scans,draws}] of rates)console.log('rate',key,scans,draws,(draws*cpu.hz/104200/scans).toFixed(2));
 for(const [key,{frames,distinct}] of changes)console.log('changed',key,distinct,'/',frames,(distinct*cpu.hz/104200/rates.get(key).scans).toFixed(2));
@@ -334,3 +411,18 @@ for(const [level,counters] of costs){
     console.log('hot',level,total,[...buckets].sort((a,b)=>b[1]-a[1]).slice(0,23).map(([k,n])=>k+' '+(100*n/total).toFixed(1)).join(', '));
 }
 console.log(name,'campaign clear, lives',r[late.lives],'scroll samples',air,'stable row checks',frames);
+if(reload){
+    if(mate)advance(5,16);
+    verifyReturn(mate?'Start':'idle');
+}
+if(fallback){
+    advance(360);advance(5,128);advance(5);
+    assert.equal(r[late.done],1);
+    advance(5,16);advance(220);
+    assert.deepEqual([r[late.stage],r[late.room],r[late.partner],r[late.demo],r[late.lives],
+        r[late.weapon],r[late.rapid],w(late.points)],[2,0,Number(mate),0,3,0,0,0]);
+    const x=w(late.px);
+    advance(20,2);advance(5);
+    assert(w(late.px)<x);
+    console.log(name,'unassisted Base 1 replay OK');
+}

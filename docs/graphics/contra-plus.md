@@ -6,9 +6,23 @@ Mode 2, 2026-12-20, branch `codex/contra-rom`. The single-file build keeps the [
 
 Choose [standard 128k7s8](http://127.0.0.1:8769/?gt1=contra-plus.gt1&rom=gigatron.rom&watch=1) or [Unpack](http://127.0.0.1:8769/?gt1=contra-plus.gt1&rom=unpack.rom&watch=1). The local emulator installs the GTB3 trailer once. All later loads run on the vCPU. No SD card or subsequent requests for game data are required.
 
-Jump over the first tank's shots and shoot to the right. The second tank fires pairs of shells. Move sideways to dodge the carrier's falling shots and hold Up while firing to hit its underside. A small flying saucer can intercept shots. The gold line below the score shows remaining armor. The player keeps lives, score, weapon, rapid fire and the optional companion. Start after the last clear returns to Base 1 as in the earlier build.
+Jump over the first tank's shots and shoot to the right. The second tank fires pairs of shells. Move sideways to dodge the carrier's falling shots and hold Up while firing to hit its underside. A small flying saucer can intercept shots. The gold line below the score shows remaining armor. The player keeps lives, score, weapon, rapid fire and the optional companion.
 
 These are fixed-screen adaptations of the two tank encounters and the carrier battle. The original cartridge supplies the tile and sprite graphics, the carrier tile order and the Snow Field music. The combat timing, health, positions and AI are specific to this version. The 21-section approach, scrolling terrain, remaining enemy waves and stages 6–8 are absent.
+
+### After the carrier battle
+
+With the updated frontend, **Start / Title** returns the player to the title after victory or Game Over. Demo cards automatically return after approximately three seconds. During active play, the interrupt counts A presses so that a short tap can leave the demo between draws. An idle title starts a fresh solo demo. Starting from the menu instead gives the player control. A new game resets score, lives, weapons and companion selection. There is no ending sequence, credits roll or second loop.
+
+The continuation overwrites the opening program and Jungle graphics. A return to the title therefore needs the original GT1 again. The frontend keeps its input buffer and reinstalls it after a normal CPU reset and two SYS_Exec entries. It does no drawing, decompression or game simulation on behalf of the vCPU. There is no network fetch of the GT1 on this path. Watch mode still polls for a new build.
+
+The optional replay handshake uses the five bytes at offset 40 in the GTB3 trailer bank. The file supplies ASCII `RLD1` followed by zero. A loader that can service a reboot writes one to the last byte in RAM. A common-memory vCPU routine selects bank 3, checks this byte and only then stops the music interrupt and writes two to request a reboot. The frontend checks once per simulation batch. Ordinary GT1s and older trailers receive no mailbox. A physical loader needs the same capability to support automatic replay. This has only been tested in emulation.
+
+Without this service the card reads **Start / Base 1**. Start gives control to the player in the first room of stage 2 with three lives, zero points, the default gun and no rapid fire. The companion setting survives. Game Over retries the current stage. A during play leaves the demo for manual Base 1. Reload the GT1 manually to see the title again.
+
+### Before loader-assisted replay
+
+On 2026-12-20 a one-off emulator check extended the campaign replay at `5991de8` beyond its usual stop at `BONUS CLEAR`. Both Unpack solo and standard companion stayed on the card for 360 idle video samples and another 12 samples with A held for the first six. After five samples of Start and 220 released, both were in stage 2, room 0, with demo control off. Holding Left for 20 samples and releasing for five moved the player from x = 64 to x = 44 on both ROMs. Only controller input changed during the extension.
 
 ## Memory lifetime
 
@@ -71,6 +85,16 @@ Both ROMs draw the two common 3×3 bullets directly from program RAM when they f
 
 All four runs reached the victory card. Each of the 20 stage and route comparisons matched its previous draw count and SHA-256 digest of consecutive sampled 128×112 playfields. The measurements exclude the HUD. The Jungle test samples when the tick changes at a video boundary. The continuation test samples after publication. No stage took more gameplay samples. Counts of distinct Snow images per second were 28.26 and 28.23 for standard and Unpack solo. Including transitions, the standard solo and companion demos reached the last victory 499 and 897 video samples earlier. The two Unpack routes saved 59 and 88 samples. The experiment costs 345 bytes of bank 3. Jungle remains unchanged, and sustained 30 FPS remains open.
 
+## Replay and envelope regression
+
+The first replay build moved the 46-byte normal instrument envelope to $D0D6. A one-row BLIT wrapped the final four bytes to $D000. Both ROMs failed the restoration check after the carrier. The game now copies these linear tables with memcpy when entering a stage, finishing Snow Field or losing the last life there. The test still compares all 46 bytes at both transitions.
+
+The initial fix took up to 0.02 FPS off the combined averages. The renderer now avoids the split test for patches starting on page 104 or earlier, since the asset builder enforces a maximum height of 24. An unrotated playfield also avoids the vertical modulo calculation. Taller offsets on the rotating ring retain the full split handling.
+
+The replay build uses 32,571 bytes in bank 3, leaving 197. GT1 SHA-256 is `dab5653830fc7dff5a6b101678e699e266cd27d740f012340847537aff39d429`. Compared with 5991de8, all 20 stage and route combinations matched their prior playfield hashes and draw counts. No stage needed more scans. Overall FPS rose from 22.51 to 22.58 on standard solo, 18.74 to 18.82 on standard companion, 24.54 to 24.60 on Unpack solo and 20.50 to 20.57 on Unpack companion.
+
+The headless test services the request by resetting the CPU and reloading the input through the shared GT1 parser. It verifies the unpacked Jungle code and graphics before checking the menu and the subsequent start. Standard solo tested the unassisted fallback. Both companion runs used Start and Unpack solo waited for the next demo. Another standard run left Base 1 with A. A separate Unpack fixture cleared only the demo flag in Base 1 and let enemies take all three lives. The Game Over card waited 300 video samples before Start returned to the title. The fixture contributes no benchmark samples. These cases do not exercise the browser's full event loop.
+
 ## Reproduction
 
 Use the same local cartridge, assembly archive and ROMs as the four-stage build. The artwork test requires a baseline build in `build/base2`. Run these commands from the research worktree.
@@ -83,6 +107,11 @@ python -I tests/contra-plus.py --project ../../..
 node tests/contra-campaign.mjs stock --plus --pixels --capture
 node tests/contra-campaign.mjs unpack --plus --pixels --capture
 node tests/contra-campaign.mjs stock --plus --pixels --mate
+node tests/contra-campaign.mjs stock --plus --fallback
+node tests/contra-campaign.mjs unpack --plus --reload
+node tests/contra-campaign.mjs unpack --plus --reload --mate
+node tests/contra-campaign.mjs stock --plus --reload --exit-demo
+node tests/contra-campaign.mjs unpack --plus --reload --game-over
 node tests/contra-campaign.mjs unpack --plus --pixels --mate
 node --test tests/*.test.mjs
 ```

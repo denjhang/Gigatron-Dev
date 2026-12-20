@@ -477,6 +477,8 @@ def build(project,out,preview,extended=False,recycle=False):
     print('overlay',len(program),'packed',len(bank)-768)
     pieces={}
     if recycle:
+        # Opt in to loader-assisted replay. The on-disk status stays zero.
+        bank[40:44]=b'RLD1'
         bank[64:256]=image[0x7d00:0x7dc0]
         bank[8:10]=(0x8000+len(bank)).to_bytes(2,'little')
         poses=bytearray()

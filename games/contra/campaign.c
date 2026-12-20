@@ -2,6 +2,7 @@
 #include <gigatron/sys.h>
 #include <gigatron/libc.h>
 #include <gigatron/sound.h>
+#include <string.h>
 #include "campaign.h"
 
 unsigned resume[4];
@@ -35,6 +36,7 @@ extern int features(void);
 #if EXTENDED
 #if BONUS
 extern __near byte indoor;
+extern int replay(unsigned);
 #define INDOOR indoor
 #else
 #define INDOOR (stage!=FALLS)
@@ -105,6 +107,9 @@ static void wait_frames(byte n)
     while((byte)(gameFrame-start)<n){
         music();
         if(pad&START)break;
+#if BONUS
+        if(demo&&(pad&JUMP))break;
+#endif
     }
 }
 
@@ -187,7 +192,8 @@ static void prepare(byte level)
 #endif
 #if BONUS
     }
-    transfer((unsigned)envdata+1,(unsigned)(level==SNOW?snowEnv:normalEnv),POS(sizeof(snowEnv),1));
+    /* Envelope arrays are linear. BLIT would wrap at a page boundary. */
+    memcpy(envdata+1,level==SNOW?snowEnv:normalEnv,sizeof(snowEnv));
 #endif
     for(i=0;i<21;i++)videoTable[(50+i)*2]=96+i;
     card=gameFrame;
@@ -810,17 +816,35 @@ static void start(byte level)
     }
     exitTime=0;frame=gameFrame;
 }
+#if BONUS
+static void finish_card(void)
+{
+    if(replay(0)){
+        text(46,82,GRAY,"START / TITLE");
+        if(demo)wait_frames(180);
+        else while(!(pad&START))music();
+        replay(1);
+    }
+}
+#endif
 static void run(void)
 {
     byte keys=pad,newpress=keys&~previous,jump;
     previous=keys;
     if(newpress&START){paused^=1;muted=paused;}
     if(paused)return;
+#if BONUS
+    jump=jumpSerial!=jseq;jseq=jumpSerial;
+    if(demo&&jump){
+        replay(1);demo=0;start(BASE);return;
+    }
+#else
     if(demo&&(newpress&JUMP)){demo=0;start(BASE);return;}
+#endif
     if(done){
         if(!exitTime){
 #if BONUS
-            if(stage==SNOW)transfer((unsigned)envdata+1,(unsigned)normalEnv,POS(sizeof(normalEnv),1));
+            if(stage==SNOW)memcpy(envdata+1,normalEnv,sizeof(normalEnv));
 #endif
             songReq=SONG_CLEAR;
 #if BONUS
@@ -839,7 +863,12 @@ static void run(void)
         if(INDOOR){start(FALLS);return;}
         black();text(54,42,GOLD,"STAGE 3 CLEAR");text(46,60,WHITE,"WATERFALL  CLEAR");
 #endif
+#if BONUS
+        finish_card();
+        text(46,82,GRAY,"START / BASE 1");
+#else
         text(46,82,GRAY,"START / PLAY AGAIN");
+#endif
         while(!(pad&START))music();
         demo=weapon=rapid=0;lives=3;points=0;start(BASE);return;
     }
@@ -850,9 +879,12 @@ static void run(void)
         if(!--dying){
             if(!lives){
 #if BONUS
-                if(stage==SNOW)transfer((unsigned)envdata+1,(unsigned)normalEnv,POS(sizeof(normalEnv),1));
+                if(stage==SNOW)memcpy(envdata+1,normalEnv,sizeof(normalEnv));
 #endif
                 black();text(62,50,RED,"GAME OVER");songReq=SONG_OVER;
+#if BONUS
+                finish_card();
+#endif
                 wait_frames(160);lives=3;weapon=rapid=0;start(stage);return;
             }
 #if BONUS
@@ -869,7 +901,9 @@ static void run(void)
     if(invuln)invuln--;
     if(protect)protect--;
     if(hit)hit--;
+#if !BONUS
     jump=jumpSerial!=jseq;jseq=jumpSerial;
+#endif
     if(fireSerial!=fseq){keys|=FIRE;fseq=fireSerial;}
 #if BONUS
     if(stage==SNOW){

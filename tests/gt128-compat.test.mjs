@@ -32,6 +32,31 @@ test('GTB3 stages only the fourth bank and validates size before writing RAM',()
     assert(cpu.ram.subarray(0x18000).every(v=>v===37));
 });
 
+test('GTB3 replay requires both opt-ins and reuses the unmodified input',()=>{
+    const cpu=new Gigatron({ramAddressWidth:17});
+    const data=new Uint8Array(11+32768);
+    data.set([2,0,1,42,0,2,0,71,84,66,51]);
+    const boot=(allowReplay)=>loadGt1(cpu,new DataView(data.buffer),{allowReplay});
+    assert.equal(boot(true).replayRequested,undefined);
+    data.set([82,76,68,49],11+40);
+    const status=0x18000+44;
+    assert.equal(boot(false).replayRequested,undefined);
+    assert.equal(cpu.ram[status],0);
+    const {replayRequested}=boot(true);
+    assert.equal(cpu.ram[status],1);
+    assert.equal(replayRequested(),false);
+    cpu.ram[status]=2;
+    assert(replayRequested());
+    cpu.ram[512]=0;
+    cpu.ram[0x18300]=1;
+    assert.equal(data[11+44],0);
+    assert.equal(boot(true).replayRequested(),false);
+    assert.equal(cpu.ram[512],42);
+    assert.equal(cpu.ram[0x18300],0);
+    data[11+44]=2;
+    assert.equal(boot(true).replayRequested,undefined);
+});
+
 test('loaded ROM versions are derived from content hashes',()=>{
     assert.match(romVersion(ROM_UNPACK),/Unpack.*ABI 1/);
     assert(canProfile(ROM_UNPACK));

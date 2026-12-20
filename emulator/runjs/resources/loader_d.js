@@ -35,9 +35,11 @@ export class Loader {
 
     // Fetch both images before changing CPU state. Unsubscribing cancels
     // an obsolete selection. The current ROM is reused on GT1-only loads.
-    start(rom, program) {
-        this.gt1Tag = null;
-        return forkJoin([this.readImage(rom, 'ROM'), this.readImage(program, 'GT1')]).pipe(
+    start(rom, program, replay = false) {
+        const cached = replay ? this.replayImage : null;
+        this.replayImage = this.replayRequested = null;
+        if (!cached) this.gt1Tag = null;
+        return forkJoin([this.readImage(rom, 'ROM'), cached ? of(cached) : this.readImage(program, 'GT1')]).pipe(
             concatMap(([image, binary]) => {
                 if (image) {
                     const data = new DataView(image);
@@ -87,7 +89,9 @@ export class Loader {
      */
 
     loadGt1(data) {
-        const layout = loadGt1(this.cpu, data);
+        const layout = loadGt1(this.cpu, data, {allowReplay: true});
+        this.replayRequested = layout.replayRequested;
+        this.replayImage = layout.replayRequested ? data.buffer : null;
         this.onProgram?.(layout, data);
     }
 
