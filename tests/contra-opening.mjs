@@ -15,7 +15,7 @@ assert([1,2,3].includes(mode));
 const batch=process.argv.includes('--batch');
 const decks=process.argv.includes('--decks');
 const featureMasks={portable:1,window:5,tones:13,tiles:29,sustain:61,runs:125};
-const romFeatures={rim:1,scroll:3,rows3:3,window:7,tones:15,tiles:31,sustain:63,runs:127,unpack:255,pairs:255,place:255};
+const romFeatures={rim:1,scroll:3,rows3:3,window:7,tones:15,tiles:31,sustain:63,runs:127,unpack:255,pairs:255,place:255,compact:255};
 const variants=['batch','decks','strips','columns','optimized','preview5',...Object.keys(featureMasks)].filter(k=>process.argv.includes('--'+k));
 assert(variants.length<=1,'select one rendering experiment');
 const auditDrawing=process.argv.includes('--render-audit');

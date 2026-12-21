@@ -61,11 +61,15 @@ def check_climb(events):
     frames = [e for e in events if e[0] == 3]
     live, killed, escaped = {}, [], []
     count = 0
-    old = bytes(80)
+    # Only HP is cleared at loading. Age may still contain atlas bytes.
+    old = bytes(frames[0][14])
+    assert frames[0][9] == 0 and not any(old[5::8])
+    caves, drops, rearmed, broken = set(), set(), set(), []
+    heights, bounced = {}, set()
     start = points = frames[0][12]
     for frame in frames:
         slots = bytes(frame[14])
-        before = len(killed)
+        before = len(killed)+len(broken)
         for i in range(0, 80, 8):
             entry = slots[i:i+8]
             kind, hp, _, age = entry[4:]
@@ -73,22 +77,40 @@ def check_climb(events):
             if i not in live and (hp or (age == 1 and entry != old[i:i+8])):
                 live[i] = count
                 count += 1
+            if i in live and kind in (18, 19) and hp:
+                event = live[i]
+                caves.add(event)
+                y = int.from_bytes(entry[2:4], 'little')
+                if kind == 19:
+                    assert 72 <= age < 224 and y < 1152 and y <= frame[8]+112
+                    heights.setdefault(event,set()).add(y)
+                    if old[i+4]==19 and age>old[i+7] and y<int.from_bytes(old[i+2:i+4],'little'):
+                        bounced.add(event)
+                    if old[i+7] < 72 and event in drops:
+                        rearmed.add(event)
+                    drops.add(event)
+                elif age >= 72 and old[i+4] == 19 and y < 1152 and y <= frame[8]+112:
+                    broken.append(event)
             if i in live and not hp:
                 event = live.pop(i)
                 x = int.from_bytes(entry[:2], 'little')
                 y = int.from_bytes(entry[2:4], 'little')
                 if x >= 128 or y > frame[8]+112 or (kind == 3 and y <= frame[8]):
-                    if kind not in (16, 17, 18):
+                    if kind not in (16, 17, 18, 19):
                         escaped.append((event, kind))
                 else:
                     killed.append(event)
         assert min(frame[9], 45) == count, (frame[:14], count)
-        assert frame[12]-points == 10*(len(killed)-before), (frame[:14], killed)
+        assert frame[12]-points == 10*(len(killed)+len(broken)-before), (frame[:14], killed, broken)
         points, old = frame[12], slots
         if not frame[8]:
             break
     assert count == 45 and frame[9] == 48 and not escaped and not live, (count, escaped, live)
-    assert points-start == 360
+    assert drops == caves == rearmed == {1, 4, 7, 8, 10}
+    # The very lowest cave drops directly off the bottom of the level.
+    assert bounced == caves-{1} and all(len(rows)>=6 for rows in heights.values())
+    assert len(killed)==35 and points-start == 10*(35+len(broken))
+    print('Waterfall caves', sorted(caves), 'rearmed', sorted(rearmed), 'rocks shot', broken)
     print('Waterfall events cleared', killed)
 
 
@@ -112,7 +134,9 @@ def verify(rom, traces):
         sprites = trace['ordnance']
         print('Indoor shots and runners', [hex(i) for i in sprites])
         assert {30, 147, 148, 149}.issubset(sprites)
+        assert set(range(89, 93)).intersection(sprites)
         assert set(range(0x64, 0x68)).issubset(sprites)
+        assert set(range(0x6d, 0x73)).issubset(sprites)
         clears = []
         for song in trace['songs']:
             code = CODES[song['idx']]

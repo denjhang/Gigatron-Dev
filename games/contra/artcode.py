@@ -67,7 +67,7 @@ def compile_pose(data):
     return code,pixels,sha256(reference).hexdigest()
 
 
-def pack(title,raw):
+def pack(title,raw,*,campaign=False):
     # At boot the 48 rightmost columns of the atlas contain no live
     # underlays. Four 40x8 blocks stage the tails of pages F8 through FF.
     # The bridge cache owns only the first 96 columns of those pages.
@@ -99,10 +99,13 @@ def pack(title,raw):
         if p+len(data)<b:pools.append([p+len(data),b])
         put(p,data)
         return p
-    compiled={i:compile_pose(raw[i]) for i in BANKED}
+    compiled={i:compile_pose(raw[i]) for i in BANKED if not campaign or i in (8,9,24,25)}
+    # The firing strides are dispatched before the art-bank switch in
+    # paint(). Use distinct non-pointer tokens for the resident leaves.
+    resident={13,14,15} if campaign else set()
     jobs=[('code',i,c) for i,(c,_,_) in compiled.items()]
     jobs+= [('pixels',i,p) for i,(_,p,_) in compiled.items()]
-    jobs+= [('raw',i,d) for i,d in raw.items() if i not in compiled]
+    jobs+= [('raw',i,d) for i,d in raw.items() if i not in compiled and i not in resident]
     # Keep branchless routines within a page and fill their tails with
     # literals or small masks. The static title occupies the prefix.
     loc={}
@@ -113,6 +116,6 @@ def pack(title,raw):
         start=loc['code',i]
         put(start+2,loc['pixels',i].to_bytes(2,'big'))
         meta[i]=dict(start=start,end=start+len(c),sha256=digest)
-    addresses={i:loc['code' if i in compiled else 'raw',i] for i in raw}
+    addresses={i:i if i in resident else loc['code' if i in compiled else 'raw',i] for i in raw}
     print('Free art bytes',sum(b-a for a,b in pools))
     return image[:0x3900],image[0x7800:],addresses,meta

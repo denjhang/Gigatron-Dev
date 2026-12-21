@@ -102,12 +102,15 @@ def pack_tracks(commands,heads):
     return stream,[pos[pc] for pc in heads],entries
 
 
-def compile_music(rom,array,songs=None,overlay_song=None):
+def compile_music(rom,array,songs=None,overlay_song=None,gains=None,*,fortress=False):
     # Index bank 1 by the original CPU addresses.
     b=bytes(0x8000)+rom[0x4010:0x8010]
     def word(i):return b[i]+256*b[i+1]
     def entry(code):return word(0x88e9+3*code)
     def emit(name,data,ctype='byte'):
+        if gains is not None and name in ('pulseGain','volume'):
+            gains[name]=list(data)
+            return
         out.append(f'const {ctype} {name}[]='+array(data)+';')
 
     out=[]
@@ -203,7 +206,7 @@ def compile_music(rom,array,songs=None,overlay_song=None):
     # per frame, sampled before the final half-frame sweep clock.
     scales=[0]
     def sweep_scale(timer,length,sweep,attack):
-        assert sweep in (0,0x81,0x82,0x83,0x8b)
+        assert sweep in (0,0x81,0x82,0x83,0x8b,0x8e)
         shift=sweep&7
         def target(t):
             if not shift:return t
@@ -294,7 +297,9 @@ def compile_music(rom,array,songs=None,overlay_song=None):
                 fx.append(tones.index(item))
         raise ValueError('Unterminated effect')
     starts=[]
-    for code,name in EFFECTS.items():
+    sounds=EFFECTS if songs is None else {**EFFECTS,0x14:'PLATE',0x16:'METAL'}
+    if fortress:sounds={**EFFECTS,0x16:'METAL'}
+    for code,name in sounds.items():
         out.append(f'#define FX_{name} {len(starts)//2+1}')
         slots=[0,0]
         for k in range(code,code+1+(b[0x88e8+3*code]>>3)):

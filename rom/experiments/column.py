@@ -212,7 +212,9 @@ def main():
     variants.add_argument('--unpack',action='store_true',help='Add the linear LZ block decoder')
     variants.add_argument('--pairs',action='store_true',help='Unpack with paired SYS_Runs transfers')
     variants.add_argument('--place',action='store_true',help='Pairs with native sprite placement')
+    variants.add_argument('--compact',action='store_true',help='Place with extra BLIT widths and half-page copies')
     args=parser.parse_args()
+    if args.compact:args.place=True
     if args.place:args.pairs=True
     if args.pairs:args.unpack=True
     if args.unpack:args.runs=True
@@ -247,6 +249,10 @@ def main():
         text=add_blit(original,variant)
         if args.place:
             code=runpy.run_path(str(Path(__file__).with_name('place.py')))['PLACE']
+            if args.compact:
+                mod=runpy.run_path(str(Path(__file__).with_name('compact.py')))
+                text=mod['dispatch'](text)
+                code+=mod['COMPACT']
             text=text.replace('\nend()\n',code+'\nend()\n')
         if args.rim:
             text=runpy.run_path(str(Path(__file__).with_name('rim.py')))['extend'](text,args.scroll,args.rows3)
@@ -280,6 +286,8 @@ def main():
                 assert stamped[0x09f5*2:0x09f7*2]==bytes([2,0])*2
                 stamped[0x09f5*2:0x09f7*2]=assembled[0x09f5*2:0x09f7*2]
                 stamped[0xed00*2:0xee00*2]=assembled[0xed00*2:0xee00*2]
+                if args.compact:
+                    stamped[0xee00*2:0xf000*2]=assembled[0xee00*2:0xf000*2]
             limit=0xf300 if args.scroll else 0xf100
             if args.window:
                 assert stamped[0x2fb*2:0x2fe*2]==bytes([2,0])*3
@@ -304,6 +312,7 @@ def main():
         if args.unpack:variant='unpack'
         if args.pairs:variant='pairs'
         if args.place:variant='place'
+        if args.compact:variant='compact'
         target=OUT/(variant+'.rom')
         target.write_bytes(rom)
         (OUT/(variant+'.lst')).write_bytes((work/(name+'.lst')).read_bytes())

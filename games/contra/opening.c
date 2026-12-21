@@ -890,6 +890,9 @@ static void fight(byte delta)
                  y+15>=enemyY && y<=enemyY){
             shots[i]=0;
             if(!--enemyHP){kill_enemy();points+=10;fxReq=FX_KILL;}
+#ifdef FX_METAL
+            else fxReq=FX_METAL;
+#endif
         }
     }
 }

@@ -1,4 +1,4 @@
-"""Build the two Contra Plus download kits from the verified Mode 2 files."""
+"""Build the three Contra Plus download kits from the verified Mode 2 files."""
 from hashlib import sha256
 from pathlib import Path
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
@@ -9,6 +9,7 @@ BUILD = ROOT / 'build'
 OUT = BUILD / 'contra-release'
 WEB = ROOT / 'emulator/runjs'
 ROMS = {
+    'Compact': ('rom-lab/compact.rom', 'ac669cabd81e90c6c2ce458fbd039e9b1e70492a0d4bcfa65b90ab9c7804d3d6'),
     'Place': ('rom-lab/place.rom', '44a34be5ec0cd4335fe55904d1e6aaa6bc4111ce82a1fcd2c4bec96b0b46f0cb'),
     '128k7s8': ('emulator/resources/gigatron.rom', '3b3be025f31b1e9158d61b37ef7393e4fcd536f43ce89e707823c307e43c1e59'),
 }

@@ -371,12 +371,19 @@ static byte hit_object(byte x,byte y)
         byte i=x>=96;
         if(cannon[i]){
             if(!--cannon[i]){change(8+i,i?43:40);points+=100;}
-            explosion(x,y);return 1;
+            explosion(x,y);
+#ifdef FX_METAL
+            if(cannon[i])fxReq=FX_METAL;
+#endif
+            return 1;
         }
     }
     if(x>=89&&x<104&&y>=81&&y<95){
         gateHP--;
         explosion(x,y);
+#ifdef FX_METAL
+        if(gateHP)fxReq=FX_METAL;
+#endif
         if(!gateHP){finish=1;points+=500;enemyHP=0;shots[FOE]=0;}
         return 1;
     }

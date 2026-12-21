@@ -73,14 +73,15 @@ extern __near byte lastMusic;
 extern void audio(void);
 #define music audio
 #if BONUS
-extern const unsigned *pics,*sizes;
+extern const unsigned *pics;
+extern void measure_poses(void);
 #else
 const unsigned *pics,*sizes,*leaves;
 #endif
-unsigned ringTable[112];
+extern unsigned ringTable[112];
 static byte jseq,fseq,previous,panning;
-unsigned saved[COUNT],extent[COUNT],priorXY[COUNT],priorID[COUNT];
-unsigned changes[COUNT*8+2];
+extern unsigned saved[COUNT],extent[COUNT],priorXY[COUNT],priorID[COUNT];
+extern unsigned changes[COUNT*8+2];
 extern __near byte used,retained,shadow,origin;
 extern __near unsigned dirtyEnd;
 extern void flush(unsigned),erase(void),pose(unsigned,int,int);
@@ -142,7 +143,7 @@ static void backdrop(byte n)
     int i;
     unsigned row=INDOOR?14*n:cam>>3;
 #if BONUS
-    byte inset=0,count=16;
+    byte inset=0,count=16,bottom=128;
     unsigned at,span;
     if(stage==SNOW)row=14*n;
     if(INDOOR&&n<6&&(room||n)){
@@ -150,7 +151,11 @@ static void backdrop(byte n)
            The packer checks it against every non-boss screen. */
         used=0;
         if(retained)erase();
-        inset=16;count=12;
+        inset=16;count=12;bottom=112;
+        /* The third corridor frame changes only its central 10x8 tiles.
+           A return to a playable room leaves the last strip intact. */
+        if(n==3){count=10;bottom=96;}
+        else if(n!=1&&n!=2)bottom=104;
     }else
 #endif
     {
@@ -161,9 +166,11 @@ static void backdrop(byte n)
     if(shadow){videoTable[17]=240;*(volatile __near byte *)11=251;}
 #if BONUS
     at=0x8000+32*row;
-    if(inset)at+=68;
+    i=16+inset;
+    if(count==10){at+=70;inset=24;}
+    else if(inset)at+=68;
     span=POS(count<<3,8);
-    for(i=16+inset;i<128-inset;i+=8,at+=32){
+    for(;i<bottom;i+=8,at+=32){
         terrain_band(POS(origin+inset,i),at,0,0x808,count);
         if(shadow)transfer(POS(inset,i),POS(128+inset,i),span);
 #else
@@ -173,6 +180,9 @@ static void backdrop(byte n)
 #endif
         music();
     }
+#if BONUS
+    if(inset)return; /* A room change never touches the HUD. */
+#endif
     hud();
 }
 
@@ -209,6 +219,10 @@ static void prepare(byte level)
     card=gameFrame;
 #if EXTENDED
     stage_art(0x8010+6*(level-2));
+#if BONUS
+    pics=INDOOR?basePics:fallsPics;
+    measure_poses();
+#endif
 #else
     stage_art(level==BASE?0x8002:0x8004);
 #endif
@@ -217,7 +231,9 @@ static void prepare(byte level)
     rect_fill(0x800,0,0x78a0);
     for(i=0;i<120;i++)videoTable[i*2]=8+i;
 #if EXTENDED
+#if !BONUS
     pics=INDOOR?basePics:fallsPics;sizes=INDOOR?baseSize:fallsSize;
+#endif
     bossRoom=stage==SECOND?8:5;
 #else
     pics=level==BASE?basePics:fallsPics;sizes=level==BASE?baseSize:fallsSize;
@@ -247,11 +263,12 @@ static void prepare(byte level)
 /* A shot stores its own travel direction and weapon. Both players and
    enemy fire share the same world-space collision path in the climb. */
 typedef struct { int x,y; signed char dx,dy; byte ttl,kind; } Round;
-static Round shots[2],rounds[3];
+extern Round shots[2],rounds[3];
 static int bx,by;
 static byte burst,wait,stun,core,retreat,eye,walkTime,soldier,roller;
 static byte hps[7],wave,dragon,orb[2],protect,exitTime;
 static byte elapsed,panHalf,roomClock;
+static byte takeoff;
 #define ROLLER_ROOM (room==(stage==BASE?3:5))
 static int target,respawnX,respawnY;
 static int absd(int x){return x<0?-x:x;}
@@ -266,7 +283,7 @@ static void fire_at(int x,int y)
     for(i=0;i<3;i++)if(!rounds[i].ttl){
         Round *s=rounds+i;
         s->x=x;s->y=y;s->ttl=55;
-        s->kind=!INDOOR?0x79:!BOSS||!eye||y!=32?0x1e:stage==BASE?0x64:0x6d;
+        s->kind=!INDOOR?(cam?0x1e:0x79):!BOSS||!eye||y!=32?0x1e:stage==BASE?0x64:0x6d;
         s->dx=dir(px-x);s->dy=INDOOR?2:dir(py-7-y)*2;
         if(!s->dy)s->dx*=2;
         return;
@@ -291,6 +308,8 @@ static void shoot(byte keys)
     int d=face?-1:1;
     byte i;
     if(delay||!(keys&FIRE))return;
+    /* Do not refill the two halves of a spread independently. */
+    if(INDOOR&&weapon==3&&(shots[0].ttl||shots[1].ttl))return;
     for(i=0;i<2;i++)if(!shots[i].ttl){
         Round *s=shots+i;
         s->x=px;s->y=py-11;s->ttl=28;s->kind=weapon;
@@ -305,7 +324,7 @@ static void shoot(byte keys)
         }
         if(weapon==3&&!i&&!shots[1].ttl){
             shots[1]=*s;
-            if(s->dy){if(!INDOOR)s->dx--;shots[1].dx++;}else{s->dy--;shots[1].dy++;}
+            if(s->dy){s->dx--;shots[1].dx++;}else{s->dy--;shots[1].dy++;}
         }
         delay=weapon==1?3:rapid?4:6;
         if(!INDOOR||!(ticks&8))
@@ -319,7 +338,7 @@ static void shoot(byte keys)
 static void escort(void)
 {
     int x=px>62?px-14:px+14;
-    if(!(ticks&7)&&!shots[1].ttl){
+    if(!(ticks&7)&&!shots[1].ttl&&!(INDOOR&&(!core||(weapon==3&&shots[0].ttl)))){
         Round *s=shots+1;
         s->x=x;s->y=py-11;s->kind=0;s->ttl=28;
         s->dx=0;s->dy=-4;
@@ -340,7 +359,7 @@ static void escort(void)
 static const byte *wall,*hitX,*hitY;
 static byte liveTargets,wallCount,wallValid;
 #if EXTENDED
-static byte objectives;
+static byte objectives,aimMask,aimX;
 #endif
 static void room_start(void)
 {
@@ -349,11 +368,11 @@ static void room_start(void)
     byte index=room+(stage==SECOND?6:0);
     int j;
     /* Spare page between the last 24-row underlay and the C stack. */
-    byte *mask=(byte *)0xf800;
+    byte *mask=(byte *)0xfc00;
     wall=rooms+28*index;
     hitX=mask;hitY=mask+128;
-    objectives=0;
-    for(j=0;j<240;j++)mask[j]=0;
+    objectives=aimMask=0;
+    rect_fill(0xfc00,0,0x01f0);
 #else
     wall=rooms+28*room;
     hitX=wallMask+240*room;hitY=hitX+128;
@@ -384,33 +403,36 @@ static void room_start(void)
     if(BOSS)songReq=SONG_EYE;
     px=64;py=105;vy=0;grounded=1;wait=25;
 }
-static void base_hit(Round *s)
+void base_hit(Round *s)
 {
     byte mask,n;
     const byte *p;
     if(soldier&&BEFORE_BOSS&&(unsigned)(s->y-60)<11&&(unsigned)(s->x-soldier+4)<9){
-        boom(soldier,65);soldier=0;s->ttl=0;points+=5;return;
+        boom(soldier,65);fxReq=FX_KILL;soldier=0;s->ttl=0;points+=5;return;
     }
     mask=hitX[s->x]&hitY[s->y]&liveTargets;
 #if EXTENDED
-    if(!BOSS&&roomClock<240)mask&=~objectives;
+    if(!BOSS&&roomClock<(wall[3]==23?32:240))mask&=~objectives;
 #endif
     if(mask){
         n=0;
         while(!(mask&1)){n++;mask>>=1;}
         p=wall+4*n;
         s->ttl=0;
-        if(--hps[n]){hit=2;return;}
+        if(--hps[n]){
+            hit=2;fxReq=p[3]==23&&hps[n]>=8?FX_PLATE:FX_METAL;
+            return;
+        }
         liveTargets&=~(1<<n);wallValid=0;
         boom(p[0],p[1]);points+=20;
 #if EXTENDED
         objectives&=~(1<<n);
-        if(!objectives){core=0;retreat=16;}
+        if(!objectives){core=eye=0;retreat=16;}
         else if(BOSS&&!eye&&!(liveTargets&(stage==SECOND?56:116))){
             eye=1;liveTargets|=objectives;
         }
 #else
-        if(!n){core=0;retreat=16;}
+        if(!n){core=eye=0;retreat=16;}
         else if(BOSS&&!(hps[2]|hps[4]|hps[5]|hps[6])){eye=1;liveTargets|=1;}
 #endif
         return;
@@ -424,11 +446,16 @@ static byte base_ai(void)
     if(!core)return UP;
 #if EXTENDED
     byte threats=liveTargets&~objectives;
-    for(i=0;i<7;i++)if((threats?threats:objectives)&(1<<i)){t=wall[i*4];break;}
+    if(!threats)threats=objectives;
+    if(threats!=aimMask){
+        aimMask=threats;
+        for(i=0;i<7;i++)if(threats&(1<<i)){aimX=wall[i*4];break;}
+    }
+    t=aimX;
 #else
     if(BOSS&&!eye)for(i=1;i<7;i++)if(hps[i]){t=wall[i*4];break;}
 #endif
-    if(ROLLER_ROOM&&roller>76)return DOWN|(px<56||px>72?0:px<=64?LEFT:RIGHT);
+    if(ROLLER_ROOM&&roller>(BONUS?94:76))return DOWN|(px<56||px>72?0:px<=64?LEFT:RIGHT);
     return DOWN|(px<t?RIGHT:px>t?LEFT:FIRE);
 }
 
@@ -436,12 +463,24 @@ static void base_step(byte keys,byte jump)
 {
     byte i,hero;
     const byte *p=wall;
-    if(!core){
-        if(retreat){retreat--;return;}
-        if(BOSS){done=1;return;}
-        if(!walkTime&&!(keys&UP))return;
+    /* core 2 is the initial approach. Core 0 advances a cleared room. */
+    if(core!=1){
+        /* A cleared room still needs a full pose list. Keep the normal
+           landing and wall layers until the walk or lift actually starts. */
+        if(!core&&!walkTime&&(retreat||BOSS||!(keys&UP))){
+            if(retreat)retreat--;
+            else if(BOSS)done=1;
+            keys=jump=0;
+            goto player;
+        }
         if(!(walkTime%8))backdrop(1+walkTime/8);
-        if(++walkTime>=24){room++;room_start();return;}
+        if(++walkTime>=24){
+            /* Bank 7 sets INDOOR_PLAYER_JUMP_FLAG on the final scroll. */
+            if(!core)room++;
+            room_start();grounded=0;takeoff=frame=gameFrame;
+            pose(8,px,py);return;
+        }
+        if(partner)pose(151,78,106-walkTime);
         pose(87+((walkTime>>1)&1),64,106-walkTime);
         return;
     }
@@ -451,18 +490,20 @@ static void base_step(byte keys,byte jump)
         roomClock+=elapsed;
         if(roomClock>=240)wallValid=0;
     }
+player:
     if(stun){stun--;keys=0;}
     if((keys&UP)&&!(keys&FIRE)&&BEFORE_BOSS&&!stun){stun=8;fxReq=FX_KILL;}
     if(keys&LEFT&&px>15)px-=2;
     if(keys&RIGHT&&px<113)px+=2;
-    if(jump&&grounded){vy=-7;grounded=0;}
+    if(jump&&grounded){takeoff=frame;grounded=0;}
     if(!grounded){
-        py+=vy++;
-        if(py>=105){py=105;grounded=1;}
+        byte age=frame-takeoff;
+        if(age>=(BOSS?60:49)){py=105;grounded=1;fxReq=FX_LAND;}
+        else py=105-indoorY[age+(BOSS?49:0)];
     }
     shoot(keys);
     action=keys&DOWN;
-    if(!wait){
+    if(!wait&&core){
         for(i=1;i<7;i++)if(hps[i]&&(wall[4*i+2]==19||wall[4*i+2]==8)){
             fire_at(wall[4*i],wall[4*i+1]);
         }
@@ -483,13 +524,14 @@ static void base_step(byte keys,byte jump)
             if(!p[2])continue;
             if(!BOSS){
                 byte id=!hps[i]?131:p[2]==19?137:p[3]==16?138:roomClock<240?132:135;
-                if(hit&&hps[i]&&!i)id=130;
+                if(p[3]==23&&hps[i])id=hps[i]>18?129:hps[i]>13?130:hps[i]>8?135:132;
+                else if(hit&&hps[i]&&!i)id=130;
                 pose(id,p[0],p[1]+4);
-            }else if(i&&!hps[i])pose(0x37,p[0],p[1]+4);
+            }else if(!hps[i]&&(p[2]==8||p[2]==10))pose(99,p[0],p[1]+8);
         }
         wallCount=used;wallValid=BOSS||!hit;
     }
-    hero=stun?85:!grounded?8:keys&DOWN?84:keys&3?81+((ticks>>2)%3):80;
+    hero=stun?85:!grounded?indoorSpin[(byte)(frame-takeoff)]:keys&DOWN?84:keys&3?81+((ticks>>2)%3):80;
     if(grounded&&!ROLLER_ROOM&&!partner){pose(hero,px,py);hero=0;}
 #if EXTENDED
     if(stage==SECOND&&eye){
@@ -498,7 +540,7 @@ static void base_step(byte keys,byte jump)
     }else
 #endif
     if(eye)pose(0x5d+((ticks>>2)&3),64,42);
-    if(BEFORE_BOSS){
+    if(core&&BEFORE_BOSS){
         if(!soldier){if(roomClock>=128&&(roomClock<132||!(ticks&31)))soldier=10;}
         else if(++soldier>=118)soldier=0;
         if(soldier){
@@ -507,15 +549,20 @@ static void base_step(byte keys,byte jump)
             pose(0x93+((gameFrame>>2)%3),soldier,72);
         }
         if(ROLLER_ROOM){
-            if(!roller&&!(ticks&31))roller=60;
+            if(!roller&&!(ticks&31))roller=BONUS?1:60;
             if(roller){
-                if(roller>96&&grounded&&absd(px-64)<9)lose();
+                if(roller>(BONUS?116:96)&&grounded&&absd(px-64)<9)lose();
+#if BONUS
+                /* $72..$bb at half a NES pixel/tick. The four depths
+                   change at $7c, $8c, $9c. Use the local GT baseline. */
+                pose(roller<=20?153:roller<=52?154:roller<=84?155:156,64,65+((roller-1)>>2));
+                if((roller+=elapsed)>148)roller=0;
+#else
                 pose(0x4a,64,roller);
                 if((roller+=2)>108)roller=0;
+#endif
             }
         }
-    }
-    if(BEFORE_BOSS){
         rect_fill(POS(shadow?19:35,94),ticks&1?61:63,0x15a);
     }
     if(partner)escort();
@@ -524,13 +571,11 @@ static void base_step(byte keys,byte jump)
 
 typedef struct {int x,y;byte kind,hp,attr,age;} Enemy;
 #define FOES 10
-static Enemy foe[FOES];
-static byte power,foeCount;
+extern Enemy foe[FOES];
+static byte power;
+byte foeCount;
 static int ix,iy;
-static int floor_at(int x,int y)
-{
-    return y>=0&&y<1152&&(floors[y>>3]&(1u<<(x>>3)));
-}
+extern int floor_at(int,int);
 static void events(void)
 {
     int i;
@@ -554,7 +599,13 @@ static int hand_x(int i)
     if(t>=32)t=63-t;
     return i?90+t:38-t;
 }
-static void waterfall_hit(Round *s)
+#if BONUS
+/* fall_target supplies the first ordinary hit. Summit targets still
+   take priority, even if a projectile overlaps an enemy behind them. */
+void waterfall_hit(Round *s,Enemy *e)
+#else
+void waterfall_hit(Round *s)
+#endif
 {
     int i;
     if(cam==0){
@@ -569,15 +620,24 @@ static void waterfall_hit(Round *s)
             return;
         }
     }
+#if BONUS
+    if(e){
+#else
     for(i=0;i<foeCount;i++){
         Enemy *e=foe+i;
         if(!e->hp||e->kind==16||e->kind==17)continue;
         if((unsigned)(e->x-s->x+7)>=15||(unsigned)(e->y+1-s->y)>=15)continue;
+#endif
         s->ttl=0;
         if(!--e->hp){
             boom(e->x,e->y-4);points+=10;
+#if BONUS
+            /* Destroy the falling object, not the cave that owns it. */
+            if(e->kind==19){e->kind=18;e->hp=2;}
+#endif
+            if(e->kind==5||e->kind==6||e->kind==12)fxReq=FX_KILL;
             if((e->kind==2||e->kind==3)&&e->attr<6){power=e->attr+1;ix=e->x;iy=e->y;}
-        }
+        }else fxReq=FX_METAL;
         return;
     }
 }
@@ -589,36 +649,65 @@ static void enemy_step(void)
         Enemy *e=foe+i;
         int id=0x43;
         if(!e->hp)continue;
+#if BONUS
+        /* Cull by the cave mouth, not by the previous falling rock.
+           The next release can still be visible after a miss. */
+        if(e->kind>=18)e->y=1152-rockY[e->attr];
+#endif
         if((e->y>cam+112&&e->kind!=3)||e->x<0||e->x>=128){e->hp=0;continue;}
         e->age++;
         switch(e->kind){
-        case 2:id=0x4d;break;
+        case 2:id=(e->age&32)?98:96;break;
         case 3:
             id=0x4d;
             e->x+=capsuleDX[e->age-1];e->y-=1+(e->age&1);
             if(e->age==36)e->age=0;
             if(e->y<=cam){e->hp=0;continue;}
             break;
+        case 4:
+            id=py-e->y>32?110:px<e->x?101:107;
+            break;
         case 5:id=0x27+((ticks>>2)&1);if(!(ticks&1))e->x+=dir(px-e->x);break;
-        case 12:id=0x4c;break;
+        case 6:if(py>e->y+10)id=0x41;break;
+        case 7:id=py<e->y-12?115:113;break;
+        case 12:id=(e->age&32)?0x4c:0x4b;break;
         case 16:id=0x48;
             e->x+=(e->age&32)?-1:1;
             if(vy>=0&&absd(px-e->x)<10&&py>=e->y-8&&py<e->y){
                 py=e->y-8;grounded=1;vy=0;
             }
             break;
+#if BONUS
+        case 17:id=gameFrame&8?59:0x49;e->x+=(e->age&32)?-1:1;break;
+        case 18:case 19:
+            e->age+=elapsed-1;
+            if(e->age>=224){e->age-=224;e->kind=18;e->hp=2;}
+            if(e->age<8)continue;
+            if(e->age<72){
+                pose(74,e->x+((gameFrame>>2)&1),e->y-cam);
+                continue;
+            }
+            if(e->age-elapsed<72)e->kind=19;
+            if(e->kind==18)continue;
+            e->y=1152-rockY[e->attr+(e->age>>2)-17];
+            if(e->y>=1152||e->y>cam+112){e->kind=18;continue;}
+            id=(gameFrame>>2)&3;
+            id=id?55+id:74;
+            break;
+#else
         case 17:id=0x49;e->x+=(e->age&32)?-1:1;break;
         case 18:id=0x4a;e->y+=2;break;
+#endif
         }
         if(e->kind>=4&&e->kind<=12&&!(e->age&63))fire_at(e->x,e->y-6);
-        if((e->kind==17||e->kind==18||e->kind==5)&&
+        if((e->kind==17||e->kind>=18||e->kind==5)&&
            absd(px-e->x)<7&&absd(py-e->y)<9)lose();
         if(e->y>cam&&e->y<=cam+112)pose(id,e->x,e->y-cam);
     }
     if(power){
         if(iy>cam+112||ix<0||ix>=128)power=0;
         else{
-            if(!floor_at(ix,iy)||iy&7)iy++;
+            if((iy&7)||!floor_at(ix,iy))iy++;
             if(absd(px-ix)<9&&absd(py-iy)<14){
                 if(power==1)rapid=1;
                 else if(power==6)protect=160;
@@ -645,7 +734,7 @@ static void climb(int top)
         if(n>phase)n=phase;
         phase-=n;cam-=n;
 #if BONUS
-        terrain_band(POS(origin,16+phase),0x8000+((cam>>3)<<5),(cam&7)<<8,POS(8,n),16);
+        terrain_band(POS(origin,16+phase),0x8000+((cam&~7u)<<2),(cam&7)<<8,POS(8,n),16);
 #else
         terrain_band(POS(origin,16+phase),0x8000+((cam>>3)<<5),(cam&7)<<8,POS(8,n));
 #endif
@@ -664,10 +753,21 @@ static byte climb_ai(void)
     }
     if(grounded){
         if(py<=96)return FIRE|UP;
+#if BONUS
+        /* Turn back once more for the second overlapping rifleman. */
+        if(py==1120&&(ticks<=10||ticks+partner==14))return FIRE|(ticks<=5?RIGHT:LEFT);
+#else
         if(py==1120&&ticks<=10)return FIRE|(ticks<=5?RIGHT:LEFT);
-        while(*p>(py>>3))p+=4;
+#endif
+        {byte row=(unsigned)py>>3;while(*p>row)p+=4;}
         if(px!=p[1])return FIRE|(px<p[1]?RIGHT:LEFT);
+#if BONUS
+        /* With both shooters using the same slots, allow the escort's
+           last horizontal shot to clear before aiming up the first cliff. */
+        if(wait++<(p[3]&127)+(p==route?2*partner:0))return p[3]&128?FIRE:FIRE|UP;
+#else
         if(wait++<(p[3]&127))return p[3]&128?FIRE:FIRE|UP;
+#endif
         wait=0;
         action=p[2];target=action&126;
     }
@@ -738,7 +838,7 @@ static void snow_room(void)
     backdrop(room);
 }
 
-static void snow_hit(Round *s)
+void snow_hit(Round *s)
 {
     if(!armor)return;
     /* The lower pellet of a spread must stop at the ice. */
@@ -832,30 +932,45 @@ static void snow_step(byte keys,byte jump)
 #endif
 
 extern int move_round(Round *,unsigned,unsigned);
+extern void friendly(void);
 static void bullets(void)
 {
     Round *s;
     int y;
+#if BONUS
+    friendly();
+#else
     for(s=shots;s<shots+2;s++){
         if(!s->ttl)continue;
         y=move_round(s,cam,1);
         if(y<0)continue;
-        if(INDOOR)base_hit(s);
-#if BONUS
-        else if(stage==SNOW)snow_hit(s);
-#endif
+        if(INDOOR){
+            /* Keep the fan within the width of a distant wall core. */
+            if(s->kind==3&&s->ttl==23)s->dx=0;
+            base_hit(s);
+        }
         else waterfall_hit(s);
-        if(s->ttl)pose(s->kind==2?0x22:s->kind==3?0x20:s->kind==4?0x23:0x1f,s->x,y+1);
+        if(s->ttl){
+            byte id=s->kind==2?0x22:s->kind==3?0x20:0x1f;
+            if(s->kind==4)id=!s->dx?0x23:!s->dy?0x24:(s->dx<0)==(s->dy<0)?0x26:0x25;
+            pose(id,s->x,y+1);
+        }
     }
+#endif
     for(s=rounds;s<rounds+3;s++){
         if(!s->ttl)continue;
         y=move_round(s,cam,0);
         if(y<0)continue;
-        if((unsigned)(px-s->x+3)<7&&(unsigned)(py-4-s->y)<9&&!(INDOOR&&action)){
+        /* Let the last hostile rounds finish moving after the objective
+           falls. The player has no control during the clear animation. */
+        if((unsigned)(px-s->x+3)<7&&(unsigned)(py-4-s->y)<9&&!(INDOOR&&(action||!core))){
             lose();s->ttl=0;
         }else{
             byte id=INDOOR?s->kind:0x79;
-            if(id==0x64)id+=(gameFrame>>2)&3;
+#if BONUS
+            if(!INDOOR)id=stage==FALLS&&s->kind==121?(((gameFrame>>2)&3)?40+((gameFrame>>2)&3):121):30;
+#endif
+            if(id==0x64)id=(BONUS&&s->y<36?89:100)+((gameFrame>>2)&3);
             if(id==0x6d)id+=(gameFrame>>2)%6;
             pose(id,s->x,y+2);
         }
@@ -872,7 +987,7 @@ static void start(byte level)
     if(level==SNOW){protect=0;snow_room();}
     else
 #endif
-    if(INDOOR)room_start();
+    if(INDOOR){room_start();core=2;}
     else{
         wave=power=protect=face=wait=foeCount=0;
         for(i=0;i<FOES;i++)foe[i].hp=0;
@@ -900,7 +1015,7 @@ static void leave_stage(void)
     used=0;
     if(INDOOR){
         if(px>6)px-=2;
-        else py-=3;
+        else py--;
         if(partner)pose(px>6?151:146,128-px,py);
         pose(px>6?81+((exitTime>>2)%3):145,px,py);
     }else if(stage==FALLS){
@@ -945,6 +1060,7 @@ static void run(void)
         if(exitTime<74){
 #if EXTENDED
             leave_stage();
+            if(INDOOR&&py>0&&exitTime==73)return;
 #endif
             if(++exitTime==74)endingClock=gameFrame;
             return;

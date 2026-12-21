@@ -72,6 +72,12 @@ if('artTail' in layout){
     const offset=layout.artTailStart;
     assert(offset>256&&offset+layout.artTail<=3324&&art[offset-1]===0);
     expected.set(art.slice(offset,offset+layout.artTail),0x800+offset);
+    if(layout.atlasTail){
+        for(const [p,len] of [plus?[0x32b0,1872]:[0x3790,624],...Array.from({length:8},(_,k)=>[0x68f0+256*k,16]),...Array.from({length:8},(_,k)=>[0x70d0+256*k,48])]){
+            assert(!expected.slice(0x800+p,0x800+p+len).some(Boolean));
+            expected.set(art.slice(p,p+len),0x800+p);
+        }
+    }
     assert.deepEqual(art,expected.slice(0x800,0x8000));
 }
 const moreRooms=new Set();
@@ -160,6 +166,186 @@ function trackRow(scan){
         lastSong=0;
     }
 }
+// Take control at the first stable ledge, fire in six directions and
+// rewind the machine after each input so the regular route is unchanged.
+function checkLaser(){
+    const state={...cpu},before=r.slice(),s=late.shots;
+    for(const [keys,id,dx,dy] of [[1,36,5,0],[2,36,-5,0],[8,35,0,-5],
+            [9,37,4,-5],[10,38,-4,-5],[5,38,5,3]]){
+        Object.assign(cpu,state);r.set(before);
+        r[late.demo]=r[late.partner]=r[late.delay]=0;
+        r[late.weapon]=4;r.fill(0,s,s+16);
+        // Isolate the shot from the weapon box at (72,1120) and the
+        // moving soldiers. A hit can expire it before the first draw.
+        r[late.px]=64;r[late.foeCount]=0;
+        cpu.inReg=255^(64|keys);
+        let publishing=false,drawn=false;
+        for(let cycle=0;cycle<24*104200;cycle++){
+            cpu.tick();
+            if(cpu.pc!==0x307)continue;
+            if(w(22)===late.publish)publishing=true;
+            if(publishing&&w(22)===(late.audio??late.music)){
+                publishing=false;
+                if(r[s+6]){drawn=true;break;}
+            }
+        }
+        assert(drawn,'laser draw '+[keys,w(late.px),w(late.py),r[late.weapon],...r.slice(s,s+16)]);
+        assert.equal(r[s+7],4,'laser input '+keys);
+        assert.deepEqual([r[s+4],r[s+5]],[dx&255,dy&255],'laser velocity '+keys);
+        const ids=[];
+        for(let i=0;i<r[late.sprite_state];i+=2)ids.push(w(late.priorID+i));
+        assert(ids.includes(id),'laser sprite '+[keys,id,ids]);
+        capture('laser'+keys);
+    }
+    Object.assign(cpu,state);r.set(before);
+    console.log('Six Waterfall laser directions verified');
+}
+let testedLaser=false;
+const hitEntry=layout.overlay.find(f=>f.name==='waterfall_hit')?.start;
+let targetChecks=0,targetHits=0,expectedTarget=null;
+function predictTarget(){
+    assert.equal(expectedTarget,null,'missing Waterfall hit');
+    const s=w(late.flying),x=w(s),y=w(s+2);
+    targetChecks++;
+    for(let i=0;i<r[late.foeCount];i++){
+        const e=late.foe+i*8;
+        if(!r[e+5]||[16,17,18].includes(r[e+4]))continue;
+        if(Math.abs(w(e)-x)>7||y<w(e+2)-13||y>w(e+2)+1)continue;
+        expectedTarget=e;
+        return;
+    }
+    if(!w(late.cam))expectedTarget=0;
+}
+const jumpSamples=new Map(),damagePoses=new Set(),impacts=new Set();
+const clearHolds=new Map(),manualHolds=new Set();
+const rollerPictures=new Set(),rockPictures=new Set(),firePictures=new Set();
+const metalTargets=new Set(),smallRings=new Set();
+let metalPending=null;
+function checkMetalAttack(){
+    if(metalPending===null)return;
+    // Check both notes after mixing, before another trigger can replace
+    // the hit. checkAudioOutput already compares the physical registers.
+    for(const i of [0,1]){
+        const seq=w(first.fx_heads+40+2*i);
+        const note=first.fxnotes+2*r[seq+2];
+        assert.equal(w(first.fxTracks+16*i+10),w(note),'metal lane '+i);
+    }
+    assert(w(0x3fc)&&r[0x3fa]<127&&r[0x4fa]<127,'silent metal attack');
+    metalTargets.add(metalPending);
+    metalPending=null;
+}
+function checkClearPose(ids){
+    const slot=ids.findIndex(id=>id>=80&&id<=88||[8,9,24,25].includes(id));
+    assert(slot>=0,'invisible player after clear '+[r[late.stage],r[late.room],r[late.retreat],ids]);
+    if(mate)assert(ids.some(id=>id===150||id===151),'missing companion after clear');
+    // Compare the visible display, not the shadow buffer. A departing
+    // round can overlap the player, so allow partial occlusion.
+    const addr=w(late.saved+slot*2)-(name==='stock'?0:128);
+    let p=32768+w(w(late.pics)+2*ids[slot])+2,visible=0,total=0;
+    while(r[p+2]){
+        for(let k=0;k<r[p+2];k++){
+            if(r[addr+r[p]+256*r[p+1]+k]===r[p+3+k])visible++;
+            total++;
+        }
+        p+=3+r[p+2];
+    }
+    assert(total&&visible*2>=total,'cleared room player pixels '+[visible,total,ids]);
+}
+function waitForUp(level){
+    const state={...cpu},before=r.slice();
+    r[late.demo]=0;
+    let draw=false,held=0,walking=false;
+    for(let i=0;i<104200*120;i++){
+        cpu.inReg=held>=30?255^8:255;
+        cpu.tick();
+        if(cpu.pc!==0x307)continue;
+        if(w(22)===late.publish)draw=true;
+        if(!draw||w(22)!==(late.audio??late.music))continue;
+        draw=false;
+        const ids=[];
+        for(let i=0;i<r[late.sprite_state];i+=2)ids.push(w(late.priorID+i));
+        checkClearPose(ids);
+        if(r[late.walkTime]){walking=true;break;}
+        held++;
+    }
+    assert(held>=30&&walking,'manual wait and Up '+[level,held]);
+    Object.assign(cpu,state);r.set(before);manualHolds.add(level);
+}
+const approach=new Set(),jumps=new Set(),fans=new Set(),clipped=new Map(),waterArt=new Set();
+function checkActors(){
+    const level=r[late.stage], room=r[late.room], key=level+'/'+room;
+    const ids=[];
+    for(let i=0;i<r[late.sprite_state];i+=2)ids.push(w(late.priorID+i));
+    if(level===3){
+        if(w(late.cam)===1040&&[12,28,38,48,58,68].includes(r[late.ticks]))
+            capture('drop'+r[late.ticks]);
+        for(const id of ids){
+            if([74,56,57,58].includes(id)){rockPictures.add(id);capture('rock'+id);}
+            if([121,41,42,43].includes(id)){firePictures.add(id);capture('fire'+id);}
+        }
+        if(!testedLaser&&r[late.grounded]&&w(late.cam)===1040&&r[late.ticks]>2){
+            checkLaser();testedLaser=true;
+        }
+        for(const id of ids)waterArt.add(id);
+        if(ids.some(id=>[101,107,110].includes(id)))capture('gun'+ids.find(id=>[101,107,110].includes(id)));
+        return;
+    }
+    if(level!==2&&level!==4)return;
+    const boss=room===(level===2?5:8);
+    if(level===2&&boss)for(const id of ids)if(id>=89&&id<=92){
+        smallRings.add(id);capture('ring'+id);
+    }
+    for(const id of ids)if(id>=153&&id<=156){rollerPictures.add(id);capture('roller'+id);}
+    if(!r[late.core]&&!r[late.walkTime]&&!r[late.dying]&&r[late.exitTime]<=1){
+        checkClearPose(ids);
+        clearHolds.set(key,(clearHolds.get(key)||0)+1);
+        if(r[late.retreat]===12)capture('hold'+level+'-'+room);
+        if(room===0&&!r[late.retreat]&&!manualHolds.has(level))waitForUp(level);
+    }
+    if(ids.includes(99)){
+        assert(boss);
+        damagePoses.add(level);
+        if(!r[late.burst])capture('wreck'+level+'-'+ids.filter(id=>id===99).length);
+    }
+    if(!r[late.grounded]&&r[late.core]===1&&!r[late.done]){
+        const age=(r[late.frame]-r[late.takeoff])&255;
+        const y=w(late.py);
+        assert(age<(boss?60:49));
+        assert.equal(y,105-r[late.indoorY+(boss?49:0)+age]);
+        assert(ids.includes([8,9,24,25][Math.floor(age/5)%4]),'curl pose '+[age,ids]);
+        if(!jumpSamples.has(key))jumpSamples.set(key,[]);
+        jumpSamples.get(key).push([age,y]);
+        if(room===0)capture('arc'+level+'-'+Math.floor(age/6));
+    }
+    if(ids.includes(87)||ids.includes(88))approach.add(level);
+    if(!r[late.grounded]&&w(late.py)<85&&ids.some(id=>[8,9,24,25].includes(id))){
+        jumps.add(key);capture('entry'+level);
+    }
+    const s=late.shots;
+    if(ids.filter(id=>id===32).length===2&&r[s+7]===3&&r[s+15]===3&&w(s+8)-w(s)>=8){
+        fans.add(level);capture('fan'+level);
+    }
+    if(!r[late.done])return;
+    const j=ids.indexOf(145),y=w(late.py);
+    if(j<0||y>=18)return;
+    if(!clipped.has(level))clipped.set(level,new Set());
+    clipped.get(level).add(y);
+    if([17,12,8,4,1].includes(y))capture('lift'+level+'-'+y);
+    for(const id of mate?[145,146]:[145]){
+        const slot=ids.indexOf(id);
+        assert(slot>=0);
+        const pos=w(late.saved+slot*2);
+        assert.equal(pos>>8,16);
+        const x=(pos&255)-(name==='stock'?0:128);
+        let a=32768+w(w(late.pics)+2*id)+2;
+        while(r[a+2]){
+            const row=y-18+r[a+1];
+            if(row>=0)for(let k=0;k<r[a+2];k++)
+                assert.equal(r[(16+row)*256+x+r[a]+k],r[a+3+k],'elevator crop '+[level,id,y,row,k]);
+            a+=3+r[a+2];
+        }
+    }
+}
 function logPlay(scan){
     const lv=r[late.stage],t=r[late.ticks];
     if(lastStage===lv&&stepTick===t)return;
@@ -177,7 +363,7 @@ function logPlay(scan){
     if((lv===2||lv===4)&&!r[late.done]){
         for(let i=0;i<r[late.sprite_state];i+=2){
             const id=w(late.priorID+i);
-            if(id===30||id>=0x64&&id<=0x67||id>=0x6d&&id<=0x72||id>=147&&id<=149)
+            if(id===30||id>=89&&id<=92||id>=0x64&&id<=0x67||id>=0x6d&&id<=0x72||id>=147&&id<=149)
                 ordnance.add(id);
             if(r[late.room]<(lv===2?5:8))
                 assert(!(id>=0x64&&id<=0x67||id>=0x6d&&id<=0x72),'Boss shot in corridor');
@@ -363,7 +549,7 @@ function capture(id){
         if(r[11]===251&&y>=8&&(x<16||x>=144))continue;
         data[y*160+x]=r[r[256+2*y]*256+((x+(y>=8?r[273]:0))&255)];
     }
-    writeFileSync('build/'+folder+'campaign-'+name+'-'+id+'.bin',data);
+    writeFileSync('build/'+folder+'campaign-'+name+(mate?'-mate':'')+'-'+id+'.bin',data);
     captures.add(id);
 }
 const match=(offset,bytes)=>assert.equal(sha(r.subarray(offset,offset+bytes.length)),sha(bytes),'memory at '+offset);
@@ -464,6 +650,7 @@ function checkPreparedRuns(art){
     assert(partial>0);
     console.log('Prepared sprites',254-page,'with interpreted tails',partial);
 }
+let handoffAt=-1,quietScans=0,steadyDAC=-1;
 for(let f=0;f<36000;f++){
     if(mate&&starts===1){
         if(wait)wait--;
@@ -472,8 +659,13 @@ for(let f=0;f<36000;f++){
     }
     for(let i=0;i<104200;i++){
         cpu.tick();
+        if(handoffAt>=0&&f>=handoffAt+2&&starts===1){
+            const dac=cpu.outx&240;
+            if(steadyDAC<0)steadyDAC=dac;
+            if(dac!==steadyDAC)assert.fail('DAC changed during unpack '+[f,i,steadyDAC,dac,r[44]]);
+        }
         if(audit&&cpu.pc===0xed00&&starts===2){
-            assert.equal(name,'place','Unexpected extended ROM call');
+            assert(['place','compact'].includes(name),'Unexpected extended ROM call');
             const x=r[162],y=r[163],width=r[174],height=r[175],scroll=r[late.phase];
             assert(x<128&&y>0&&y<=112&&width>0&&width<=16&&height>0&&height<=24);
             placed=128+Math.max(0,Math.min(128-width,x-(width>>1)))+
@@ -482,8 +674,21 @@ for(let f=0;f<36000;f++){
         }
         if(auditRuns&&cpu.pc===0xfa00)predictRuns();
         if(cpu.pc!==0x307)continue;
-        if(detail&&starts===1&&w(22)===firstMixed)checkAudioOutput(f,first,1);
+        if(transitions&&starts===1&&w(22)===first.next_bank)handoffAt=f;
+        if(plus&&detail&&starts===1&&w(22)===first.play_tick&&r[first.fxReq]===11)
+            metalPending=r[first.room]===12?'fortress':r[first.enemyKind];
+        if(detail&&starts===1&&w(22)===firstMixed){
+            checkAudioOutput(f,first,1);
+            checkMetalAttack();
+        }
         if(detail&&starts===2){
+            if(plus&&w(22)===late.fall_target)predictTarget();
+            if(plus&&w(22)===hitEntry){
+                assert.equal(w(162),expectedTarget,'Waterfall target in R9');
+                if(expectedTarget)targetHits++;
+                expectedTarget=null;
+            }
+            if(w(22)===late.play_tick&&r[late.fxReq])impacts.add(r[late.fxReq]);
             if(w(22)===late.play_tick)trackMusic(f);
             if(w(22)===mixer)trackRow(f);
             if(w(22)===mixed)checkAudioOutput(f,late,r[late.stage]);
@@ -508,10 +713,12 @@ for(let f=0;f<36000;f++){
             runChecks++;
         }
         if(active)active[w(22)]++;
-        if(audit&&starts===2&&r[late.ready]&&!r[late.done]){
+        if(audit&&starts===2&&r[late.ready]){
             if(w(22)===late.publish)pending=true;
             if(pending&&w(22)===(late.audio??late.music)){
                 pending=false;
+                if(plus&&transitions)checkActors();
+                if(r[late.done])continue;
                 if(r[late.stage]===3)checkPlayfield();
                 if(r[late.stage]===5)checkPlayfield(true);
                 sample(label(r[late.stage]),name==='stock'?16:0);
@@ -530,6 +737,14 @@ for(let f=0;f<36000;f++){
             assert.deepEqual([...r.slice(layout.overlayMatch.address,layout.overlayMatch.address+16)],layout.overlayMatch.data);
             match(512,program.slice(0,1280));match(32768,program.slice(1280));
             console.log(name,'continuation unpacked at scan',f);
+            if(plus&&detail){
+                console.log('Jungle metal',...metalTargets);
+                for(const target of [4,7,'fortress'])assert(metalTargets.has(target));
+            }
+            if(transitions){
+                assert(handoffAt>=0&&quietScans>0&&steadyDAC>0);
+                console.log('Silent handoff',quietScans,'scans, DAC',steadyDAC,'timer',r[44]);
+            }
             if(rewards)reportRewards();
             if(timeline||rewards){
                 assert(!captureLogic,'Requested logic tick had no completed draw');
@@ -545,6 +760,11 @@ for(let f=0;f<36000;f++){
     active=null;
     if(!starts)continue;
     if(starts===1){
+        if(handoffAt>=0&&f>=handoffAt+2){
+            assert(r[44]>0,'soundTimer expired during unpack');
+            for(const p of [0x1fa,0x2fa,0x3fa,0x4fa])assert.equal(r[p],127,'unpack attenuation '+p);
+            quietScans++;
+        }
         if(!stages.size&&r[257]){
             if(r[257]===112&&!slide)slide=f;
             if(slide)count('Title slide',r[257]);
@@ -603,6 +823,7 @@ for(let f=0;f<36000;f++){
             const id=r[late.stage];cards.add(id);capture('card'+id);
             if(transitions){
                 for(const p of [0x1fa,0x2fa,0x3fa,0x4fa])assert.equal(r[p],127,'stage card sound '+id);
+                assert(r[44]>0,'soundTimer expired on card '+id);
                 if(id===4)for(let y=0;y<5;y++)for(let x=0;x<3;x++)
                     assert.equal(r[(96+y)*256+92+x],['101','101','111','001','001'][y][x]==='1'?63:0,'stage 4');
                 quiet.set(id,(quiet.get(id)||0)+1);
@@ -614,6 +835,12 @@ for(let f=0;f<36000;f++){
         stage=r[late.stage];
         const art=file(folder+'campaign-art'+(stage-2)+'.bin');
         match(65536,art);
+        if(plus&&late.measure_poses){
+            for(let id=0;id<160;id++){
+                const ptr=w(w(late.pics)+2*id);
+                if(ptr)assert.equal(w(0xfd00+2*id),art.readUInt16LE(ptr-0x8000),'size '+[stage,id]);
+            }
+        }
         if(plus&&late.prepare_runs&&!(r[late.romPath]&64))checkPreparedRuns(art);
         assert.equal(r[late.rowsPath],name==='stock'?0:2);
         assert.equal(r[late.demo],1);
@@ -636,7 +863,15 @@ for(let f=0;f<36000;f++){
         if(gameOver&&stage===2){
             r[late.demo]=0;
             const lives=r[late.lives];
-            for(let i=0;i<4500&&r[late.lives];i++)advance(1);
+            let fallen=false;
+            for(let i=0;i<4500&&r[late.lives];i++){
+                advance(1);
+                if(r[late.dying]){
+                    for(let slot=0;slot<r[late.sprite_state];slot+=2)
+                        if(w(late.priorID+slot)===86)fallen=true;
+                }
+            }
+            assert(fallen,'indoor death pose was never drawn');
             assert.equal(r[late.lives],0,'Enemy fire did not exhaust lives');
             advance(300);
             assert.equal(r[late.lives],0,'Manual Game Over must wait for Start');
@@ -739,6 +974,35 @@ if(detail){
     console.log('Pulse output checks',pulseChecks,bassChecks,'FX releases',restores);
 }
 if(transitions){
+    if(plus&&audit){
+        console.log('Indoor jump samples',...[...jumpSamples].map(([k,v])=>k+'='+v.length));
+        console.log('Destroyed wall poses',...damagePoses,'effect requests',...impacts);
+        if(detail){
+            assert.equal(expectedTarget,null);
+            assert(targetChecks>targetHits&&targetHits>=36);
+            console.log('Waterfall shot checks',targetChecks,'ordinary hits',targetHits);
+        }
+        assert(damagePoses.has(2)&&damagePoses.has(4));
+        if(detail)assert(impacts.has(11)&&impacts.has(12)&&impacts.has(2));
+        assert.equal(jumpSamples.size,15);
+        assert.equal(manualHolds.size,2);
+        assert.equal(clearHolds.size,15);
+        for(const [key,n] of clearHolds)assert(n>=17,'short clear '+key);
+        console.log('Visible through clear',Object.fromEntries(clearHolds));
+        console.log('Motion',...rollerPictures,'rocks',...rockPictures,'fire',...firePictures,'small ring',...smallRings);
+        for(const pictures of [rollerPictures,rockPictures,firePictures])assert.equal(pictures.size,4);
+        assert(smallRings.size>0);
+        console.log('Base approaches',...approach,'jump entries',...jumps,'spread',...fans,
+            'lift rows',...[...clipped.values()].map(s=>s.size),'Waterfall poses',...waterArt);
+        assert(testedLaser);
+        for(const id of [39,40,65,67,75,76,96,98,101,107,110,113])
+            assert(waterArt.has(id),'missing Waterfall pose '+id);
+        for(const level of [2,4]){
+            assert(approach.has(level)&&fans.has(level));
+            for(let n=0;n<(level===2?6:9);n++)assert(jumps.has(level+'/'+n),'missing entry '+[level,n]);
+            assert.equal(clipped.get(level)?.size,17,'elevator steps in '+level);
+        }
+    }
     console.log('Jungle exit columns',edgeColumns.map(s=>[...s]));
     assert(edgeColumns[0].size>=3&&(!mate||edgeColumns[1].size>=3));
     console.log('HUD',...headers,'exits',...exits,'muted scans',Object.fromEntries(quiet),'Jungle guns',loot);
@@ -746,7 +1010,7 @@ if(transitions){
     assert.deepEqual([...exits],[1,2,3,4,'snow0','snow1','snow2']);
     assert.deepEqual(loot,[0,1,17,3,2,3,19]);
 }
-if(audit&&plus&&name==='place'){
+if(audit&&plus&&['place','compact'].includes(name)){
     assert(placements>1000&&placed===null);
     console.log('Native sprite placements',placements);
 }

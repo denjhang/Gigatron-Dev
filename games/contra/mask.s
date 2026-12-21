@@ -114,7 +114,11 @@ def scope():
         else:
             MOVW(R9,R19);MOVIW(BURSTS[0],R9);CALLI('paint');MOVW(R19,R9)
         BRA('.skip')
-        label('.large');XORI(3);BNE('.last');CALLI('mask%d'%BURSTS[1]);BRA('.skip')
+        label('.large');XORI(3);BNE('.last')
+        if BURSTS[1] in HOT:CALLI('mask%d'%BURSTS[1])
+        else:
+            MOVW(R9,R19);MOVIW(BURSTS[1],R9);CALLI('paint');MOVW(R19,R9)
+        BRA('.skip')
         label('.last')
         if BURSTS[2] in HOT:CALLI('mask%d'%BURSTS[2])
         else:

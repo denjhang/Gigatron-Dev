@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {ROM_SCROLL,ROM_ROWS3,ROM_RUNS,ROM_UNPACK,ROM_PAIRS,ROM_PLACE} from '../../emulator/runjs/resources/profile.js';
+import {ROM_SCROLL,ROM_ROWS3,ROM_RUNS,ROM_UNPACK,ROM_PAIRS,ROM_PLACE,ROM_COMPACT} from '../../emulator/runjs/resources/profile.js';
 
 const hashes={
+    compact:ROM_COMPACT,
     place:ROM_PLACE,
     pairs:ROM_PAIRS,
     unpack:ROM_UNPACK,
@@ -38,14 +39,14 @@ export function compare(cpu,custom){
     const r=cpu.ram;
     const initial={...cpu},ram=r.slice(),stock=cpu.rom.slice();
     const candidate=stock.map((_,i)=>custom.readUInt16BE(2*i));
-    const p=0x2000,size=0x4000;
+    const p=0x2000,size=0x5000;
     const data=Uint8Array.from({length:size},(_,i)=>(i*57+(i>>8)*19+(i>>4))&255);
     let total=0;
     const costs={};
-    for (const w of [1,2,3,4,6,8,9,10,11,12,13,14,15,16,32]){
+    for (const w of [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,32]){
         const cycles=[0,0];
         for (const h of [1,2,8,16,24,32])for(const x of [0,43,254,255]){
-            for(const [dx,dy] of [[0,0],[1,0],[-1,0],[0,1],[0,-1],[127,4],[3,-3]]){
+            for(const [dx,dy] of [[0,0],[1,0],[-1,0],[0,1],[0,-1],[127,4],[3,-3],[128,0],[0,32]]){
                 const y=12,tx=(x+dx)&255,ty=y+dy;
                 const want=data.slice();
                 for(let j=0;j<h;j++)for(let i=0;i<w;i++)

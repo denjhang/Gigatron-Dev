@@ -2,9 +2,164 @@
 
 Mode 2, 2026-12-21, branch `codex/contra-rom`. The single-file build keeps the [four-stage campaign](contra-base2.md) and adds three playable encounters after Base 2. The title still advertises stages 1–4. A separate BONUS card introduces Snow Field.
 
+## Turret impacts, moving projectiles and Waterfall caves
+
+The current local build is 75,724 bytes with SHA-256 `164aa258010e3ec66377653850de7b0173e38287981a72c813467b22333617d5`. It runs on [Compact](http://127.0.0.1:8770/?gt1=contra-plus.gt1&rom=compact.rom&watch=1), [Place](http://127.0.0.1:8770/?gt1=contra-plus.gt1&rom=place.rom&watch=1) and [standard 128k7s8](http://127.0.0.1:8770/?gt1=contra-plus.gt1&rom=gigatron.rom&watch=1). The stock ROM and the released files are unchanged.
+
+### US cartridge comparison
+
+- **Jungle.** Bank 7's `bullet_hit_sound_tbl` selects $16 for ordinary metal hits. The opening program now includes both the pitched attack and its $17 noise part. A surviving turret, fortress gun or gate requests this effect. Destruction retains its own sound. The GT mixer assigns the pitched effect to oscillator three and keeps both music pulses running.
+- **Base corridors.** The old renderer moved one outdoor rock down the floor. Bank 0's `roller_routine_01` uses $99 through $9C as the object comes closer. The four GT masks measure 5×2, 8×4, 11×4 and 12×6. The original changes perspective at NES Y coordinates $7C, $8C and $9C. A timer advances by elapsed refreshes, with a collision window near the player. The cartridge has no additional axial spin for this object.
+- **Boss projectiles.** The first indoor eye now changes from $63 to $64 at GT Y 36. Each size uses the four attribute states from `eye_projectile_sprite_attr_tbl`. The summit's type 4 shots use $79 and the four flips in `bullet_04_palette_mirror_tbl`. The second indoor boss keeps its six distinct $6D–$72 poses. Ordinary rounds retain their own graphics. The summit still uses the GT firing pattern. These checks cover visible projectile animation, not every firing angle or attack interval.
+- **Waterfall.** The earlier implementation dropped one object per cave by two pixels per draw and removed its source when it left the screen. Five source events now remain active until their cave mouths scroll out. An eight-tick delay and 64-tick warning precede a fall. Each 224-tick cycle can release another object, even if the player shot the previous one. Only the falling phase accepts bullet hits or deals contact damage. Falling rocks rotate every four video ticks and the moving flame has two orientations.
+
+The builder integrates gravity and bounce velocity against the half-resolution platform grid. It stores 39 height samples per cave at four-tick intervals. This quantizes motion and collision heights. The first release starts with four visible cave mouths and the fifth enters during the climb. A ground-level demo turn clears the second overlapping soldier. The escort shares the two shot slots, so the turn comes one action earlier and the first jump waits two actions longer.
+
+### Space and checks
+
+The program reuses the resident Jungle firing poses, keeps the large blast mask in the existing atlas and stores part of the compressed continuation in the unused tail from $B2B0. A 14-page program dictionary and 41-page sprite dictionary fit the expanded assets. The saved backgrounds begin at $E200 with a checked maximum pose height of 23. Bank 3 has 275 bytes free.
+
+`tests/contra-plus.py` checks the attack against the bank 1 driver, reconstructs the streams, compares terrain with the four-stage reference and checks the distinct motion masks against the source graphics. The emulator records the visible poses and the first-stage sound triggers. The continuation checker follows the 35 destructible encounters separately from repeatable rocks. Otherwise a rock worth ten points could hide a missed soldier worth the same amount.
+
+The table uses measured Mode 2 gameplay time, counting the climb and summit once within Waterfall. Loading, the title and stage cards are excluded. Measurements use the emulator. No physical board or speaker was tested.
+
+| ROM and route | Jungle | Base 1 | Waterfall | Base 2 | Snow bonus | Draws | Video refreshes | Overall FPS | Changed images/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Compact solo | 26.77 | 28.10 | 23.30 | 28.45 | 29.55 | 9,519 | 21,209 | 26.92 | 26.50 |
+| Place solo | 26.79 | 27.69 | 22.43 | 28.26 | 29.55 | 9,517 | 21,474 | 26.58 | 26.17 |
+| Standard solo | 20.39 | 27.31 | 22.08 | 27.98 | 29.58 | 9,174 | 22,302 | 24.67 | 24.23 |
+| Compact escort | 20.14 | 25.66 | 19.90 | 25.76 | 29.16 | 9,311 | 23,923 | 23.34 | 23.00 |
+| Place escort | 20.11 | 25.05 | 18.99 | 25.25 | 28.86 | 9,313 | 24,443 | 22.85 | 22.52 |
+| Standard escort | 15.00 | 23.74 | 18.81 | 24.03 | 28.83 | 9,094 | 26,280 | 20.76 | 20.46 |
+
+All six replays reached the Snow Field exit with three lives and restarted Jungle. All five caves emitted more than once. Four showed upward travel after contact, while the lowest dropped straight off the map. Each route destroyed all 35 ordinary targets and two rocks. The active music durations and both pulse envelopes and duties matched the US driver before mixing. The escort runs also checked the two decoded metal notes and non-silent oscillator levels at both turret types and the fortress.
+
+The added work and route changes cost 0.33 FPS overall on Compact solo and 0.44 FPS on standard solo compared with the previous build. Compact solo Waterfall fell from 24.52 to 23.30 FPS. The tests do not isolate the cost of each effect. The 30 and 25 FPS targets remain open.
+
+## Visible room clears, quiet loading and Compact BLIT
+
+The December 21 local GT1 is 75,005 bytes. Its SHA-256 is `8b70055e5b5ec076142f91842ba4a43b8e66d3ff2c97405705f1c5d1e57e356a`. Bank 3 has 65 bytes left. This build uses the same file on [Compact](http://127.0.0.1:8770/?gt1=contra-plus.gt1&rom=compact.rom&watch=1), [Place](http://127.0.0.1:8770/?gt1=contra-plus.gt1&rom=place.rom&watch=1) and [standard 128k7s8](http://127.0.0.1:8770/?gt1=contra-plus.gt1&rom=gigatron.rom&watch=1) on the local test server.
+
+### Indoor transitions
+
+The old first corridor replay showed 16 consecutive draws without a player after the objective fell. Each update reset the sprite list, then the retreat timer returned before the player could be added back. Without Up the empty list could persist indefinitely. The same early return affected the interval before the lift.
+
+The clear state now runs the landing, wall and player code while holding new attacks. A shot already in flight may cross the screen but cannot take a life after the objective has fallen. The old code could kill the player with a final blue ring while input was locked. Once the retreat timer expires, manual play waits for Up. The boss room holds the player through the clearance jingle's opening and then hands over to the lift.
+
+The replay checks the player mask against visible pixels after each published clear, including the initial explosion. It allows partial occlusion by a passing shot. The Place solo run covered 17 draws per ordinary room and 34 per boss room. In the first room of each base the harness forks the machine state, releases the controls for 30 draws, presses Up, verifies the walk and restores the original replay. This measures completed draws. It cannot rule out tearing inside an in-progress transfer.
+
+### Audio across the memory switch
+
+Before replacing the Jungle interrupt routine the loader used to clear `soundTimer`. The next video refresh could then gate the DAC. The installer also copied zeroes over three attenuation registers. The loader now sets the timer to 255 and uses a 1 × 4 page-pitched FILL to write 127 to $01FA, $02FA, $03FA and $04FA. The incoming code pages carry that same value. A replay request uses the same mute routine. Once installed, the audio IRQ refreshes the timer again.
+
+After a two-refresh settling interval, the emulator checks the upper four XOUT bits on every CPU clock until the continuation starts. The observed code stayed at $F0 for 67 complete refreshes on Compact and Place and 127 on stock. The sound timers at entry were 187 and 127 respectively. The stage cards also check all four attenuation registers and a live timer. This is a direct volume mute. The test covers the steady digital output and does not measure the initial transient, an external loader reset or analogue speaker noise.
+
+### Compact ROM experiment
+
+Compact SHA-256 is `ac669cabd81e90c6c2ce458fbd039e9b1e70492a0d4bcfa65b90ab9c7804d3d6`. It keeps Place's ABI 1 and accelerates the existing vCPU7 BLIT opcode. Only pages $EA, $EE and $EF differ from Place. No GT1 opcode, game-specific object address or additional ROM capability is needed. The new paths handle 3–7 and 16 byte widths, plus disjoint half-page copies on matching rows. The latter include 8–15 byte transfers that previously took the overlap fallback. The reverse path remains available for overlapping destinations.
+
+The portable renderer draws directly into visible RAM. Place saves the background, draws into the second half of each page and copies dirty rectangles to the visible half. In Waterfall, faster position calculation and native span writes pay for much of that extra copy. Both ROMs already share the vCPU7 collision and movement code. The game also waits at least two video refreshes between updates, limiting the benefit in lighter rooms. Compact reduces the cost of the extra copy. Its microbenchmark still shows regressions at widths 5 and 6 across the mix of overlap cases, so timing the full game matters.
+
+The BLIT differential test passed 3,672 cases including page edges, overlap, half-page copies and non-overlapping vertical ranges. It verifies memory, register restoration and 200-clock horizontal sync intervals. The ROM regression also passed 28,928 placements, 3,315 transparent span streams and 4,096 tracker ticks.
+
+### Same GT1 across three ROMs
+
+Rates use active gameplay seconds across four stages and the three Snow Field encounters. Draws are counted separately from changes to the sampled playfield. The two Waterfall subsections are counted just once.
+
+| ROM and route | Jungle | Base 1 | Waterfall | Base 2 | Snow bonus | Draws | Video refreshes | Overall FPS | Changed images/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Compact solo | 26.77 | 28.07 | 24.52 | 28.51 | 29.54 | 9,618 | 21,171 | 27.25 | 26.80 |
+| Place solo | 26.74 | 27.70 | 23.60 | 28.33 | 29.53 | 9,616 | 21,436 | 26.91 | 26.45 |
+| Standard solo | 20.63 | 27.28 | 23.43 | 28.04 | 29.54 | 9,295 | 22,207 | 25.11 | 24.68 |
+| Compact companion | 19.97 | 25.53 | 21.11 | 25.87 | 28.78 | 9,329 | 23,716 | 23.59 | 23.26 |
+| Place companion | 19.94 | 24.76 | 20.11 | 25.18 | 28.22 | 9,356 | 24,396 | 23.00 | 22.65 |
+| Standard companion | 15.48 | 23.55 | 20.10 | 24.12 | 28.26 | 9,142 | 25,874 | 21.19 | 20.87 |
+
+Compact saved 181 refreshes over Place for the same 1,880 solo Waterfall draws. Reaching 30 FPS overall with the same draw count would require another 9.2% reduction in active time. These are emulated playthroughs, with some differences in timing and draw counts between runs. All six reached the ending with three lives and restarted Jungle. The score check matched both pulse envelopes and duties before mixing and the active lane durations. Compact also passed a standalone Jungle GT1 demo, a Game Over restart and an A-button demo exit. The older three- and four-stage targets still build.
+
+To build and check the experimental ROM from the research worktree, use the same source tree as Place.
+
+```sh
+python -I rom/experiments/column.py --source ../../../.local/rom/source --compact
+node tests/contra-opening.mjs build --blit-test --rom-lab=compact
+node rom/experiments/rows-test.mjs --compact
+node tests/contra-campaign.mjs compact --plus --reload --detail --pixels --transitions --rewards --capture
+```
+
+## Indoor jumps, destroyed cannons and impact sounds
+
+### Cartridge checks
+
+The US bank 7 routines `wall_cannon_routine_04` and `wall_plating_routine_03` both request background update $05. The previous GT code left the explosion on the screen. The new builder decodes the 16 tile indices and their palette selections from the first boss wall. It halves the resulting 32 × 32 image and installs it as pose $63. Both bases draw this hole at the damaged cell after the transient explosion. The second boss wall reuses the first wall's palette for the hole.
+
+The old indoor jump lasted about 15 game updates, so faster rendering shortened it. The builder executes $D6D3, $D9C8 and $D9A3 in the supplied cartridge to obtain height samples. A separate integer model checks both arcs and the four curled poses, which advance every five video ticks. The GT reads elapsed video ticks from takeoff for manual and room-entry jumps. It resets the time origin after drawing the new room. Landing is visible on the first game draw at or after the cutoff.
+
+| Room | Initial velocity in NES pixels per tick | Gravity per tick | Sample count | Nominal time | Peak GT pixels |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Corridor | −880/256 | 35/256 | 49 | 0.82 s | 21 |
+| Boss | −1040/256 | 35/256 | 60 | 1.00 s | 30 |
+
+Cartridge effect $14 covers strikes on armour. The exposed metal hit uses $16 with its $17 noise part. The compiler now accepts sweep $8E. A soldier kill uses $19 and destroyed hardware retains the explosion. Armoured cores have three five-hit layers over an eight-hit core. Their damage pictures change with the remaining health. The GT opens these targets after 32 room ticks. Other corridor objectives keep their 240-tick gate. This timing is a port choice. The collision sounds apply to interactive targets. Empty background tiles do not generate hits. The Jungle sound bank stays unchanged.
+
+The independent test starts the cartridge driver at $879B and advances it at $80D5. It compares the first attack's pitch, gain, duty and noise parameters with the packed score. The full replay also checks that the game actually requests all three sound types. These tests do not measure the analogue output or establish exact waveform equivalence.
+
+### Changes to the drawing and collision loops
+
+The vCPU7 code advances both friendly shots and tests Waterfall targets in their original slot order. The summit still checks the dragon and hands first. The test computes the expected target independently for each shot before checking the address passed to the damage routine. The ring renderer adds the two-byte span offset to the destination in one operation. A physical page of 128 or higher wraps by 112. The playfield test checks the result against a separate composition of map and sprite spans.
+
+Indoor transitions retain the HUD and trim unchanged tile rows and columns. The packer checks those omitted cells against the source screens. With identical draw counts for both bases, this saved 97 video scans on Place and 87 on the standard ROM in the comparison before the final Waterfall change. The builder also reconstructs 160 pose dimensions from the decompression buffer during loading, freeing space for code. Enemy and projectile slots occupy $FA84–$FAFB, outside the dirty rectangle list. The two effect records occupy $FBE0–$FBFF.
+
+### Mode 2 results after the indoor fixes
+
+The local Plus GT1 is 74,981 bytes with SHA-256 `4f0b5484be70bb8ad2cd8382584950366a29d306c511e81b56e611ee650ed1f1`. The third RAM bank uses 32,619 bytes and has 149 bytes free. The ROMs and Preview 8 remain unchanged. The same binary selected the available path at startup.
+
+| ROM and route | Jungle | Base 1 | Waterfall | Base 2 | Snow bonus | Draws | Video scans | Overall FPS | Changed images/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Place solo | 26.74 | 27.78 | 23.58 | 28.35 | 29.53 | 9,616 | 21,425 | 26.92 | 26.46 |
+| Standard solo | 20.63 | 27.31 | 23.44 | 28.04 | 29.54 | 9,295 | 22,201 | 25.11 | 24.69 |
+| Place companion | 19.94 | 24.83 | 20.11 | 25.23 | 28.17 | 9,356 | 24,378 | 23.02 | 22.62 |
+| Standard companion | 15.48 | 23.61 | 20.10 | 24.17 | 28.26 | 9,142 | 25,851 | 21.21 | 20.85 |
+
+Overall FPS divides total gameplay draws by active emulated seconds at 6,250,000 clocks per second and 104,200 clocks per video scan. The title, cards and post-clear time are excluded. Climb and Summit are already included in Waterfall. The last column counts playfield samples that differ from the preceding image. Identical pictures can occur on distinct game updates. The standard solo route clears the 25 FPS drawing target by a narrow margin. The Place route still needs about 10.3% less time for the same 9,616 draws to reach 30 FPS. Its Waterfall section used 4,783 scans for 1,880 draws, down from 4,857 before the collision and seam changes. A 30 FPS Waterfall alone would save roughly 1,024 of the 2,200 scans needed across the run. Jungle and both bases also need work.
+
+The four controller replays reached the Snow Field ending with three lives and re-entered Jungle through the emulator loader. They covered 15 indoor entrances per run, 7,416 Waterfall images and 10,684 projectile target checks in total. Each run destroyed all 36 breakable Waterfall targets. The demo collected F, L, B, R and S and left M behind. All active score durations and both pulse envelopes and duties matched the reference before mixing. Separate manual death fixtures verified Game Over and Start on both ROMs. These are emulator results. Physical board timing, audio and loader behaviour remain unverified.
+
+Both ROMs also passed the A-button demo exit test and started a fresh Jungle run from the title.
+
+## Base entrances, elevator exits and Waterfall
+
+[Preview 8](https://github.com/denjhang/Gigatron-Dev/releases/tag/contra-2026.12.21-preview.8) preserves commit `86ed154` from before these changes. The subsequent local GT1 occupies 74,976 bytes. Its SHA-256 is `4fb32b51f9d7bf3e1ee68032e0be0304edb9aefbcb4d37caaca44bbfc111c86d`. Both ROMs are unchanged.
+
+### What the player sees
+
+* The two bases begin with a run toward the entrance. The last step of each room transition requests a jump, following the US bank 7 routine that sets `INDOOR_PLAYER_JUMP_FLAG`. The GT movement uses 24 approach steps and a two-pose jump. The duration and trajectory have not been matched frame for frame against NES video.
+* At a base exit the lift moves one row per update. The renderer keeps a full save rectangle below the HUD and clips the mask as it passes the upper edge. The stage cannot advance while the player's feet are still visible.
+* The indoor spread gun waits for both friendly slots to become free. Each pair separates by two pixels per update for five updates, then travels straight toward the wall. Previously a vacant slot could be refilled with one straight shot. The two-slot limit also applies during companion play.
+* Waterfall and Snow select the laser picture from both velocity components. The old code always drew the upright image, even on a horizontal shot. The new pictures use US sprite IDs `$23`, `$24`, `$25` and a reflected diagonal.
+* Waterfall weapon boxes and turrets use seven 16 × 16 images decoded from the cartridge's background updates. Riflemen change aim and swimmers alternate between submerged and exposed poses. These are selected states of the original animations. Turrets stay mounted. Full NES activation timing, intermediate turns and enemy AI remain unverified.
+
+The Waterfall map also contained 17 half-raised turret pictures in the last rows of sections, six closed guns and four closed boxes. Leaving them in the GT background created stationary duplicates and partial images below active enemies. The builder uses the cartridge's rock and water updates (`$16` and `$17`) at those cells. It retains the live encounter list and the existing GT collision grid. The art test decodes the original bank 2 sections and checks the four tile pointers at each of the 27 locations.
+
+### Storage and regression checks
+
+The continuation decoder borrows 46 pages of Jungle art as a dictionary. A further 1,135 bytes of compressed program data fit into 1,136 bytes of mask padding and unused tile columns. The first layout overlapped the companion's background saves and failed after Jungle. The corrected layout uses only columns 240–255 on pages `$e8–$ef` and 208–255 on pages `$f0–$f7`. The packer checks the source padding and stops at token boundaries. The independent decoder compares the reconstructed continuation and sprite cache with the build outputs. Bank 3 uses 32,567 of 32,768 bytes.
+
+The replay checks the run, jump, spread and every remaining elevator height from 17 to 1. It compares visible mask runs against the framebuffer on each step. A separate snapshot test temporarily clears nearby actors, equips the laser, supplies six controller directions and checks the first completed draw. It restores CPU and RAM before the ordinary replay resumes. The full route retains all actors. The Waterfall check reconstructs every published playfield from the map and transparent spans, including those that cross the video ring seam. This checks the GT renderer against its own art. It cannot establish complete cartridge parity.
+
+### Local Mode 2 results
+
+| Route | Jungle | Base 1 | Waterfall | Base 2 | Snow | Weighted FPS |
+|---|---:|---:|---:|---:|---:|---:|
+| Place solo | 26.74 | 27.56 | 22.65 | 28.06 | 29.53 | 26.55 |
+| Standard solo | 20.63 | 27.15 | 22.36 | 27.78 | 29.54 | 24.72 |
+| Place with companion | 19.94 | 24.56 | 19.08 | 25.07 | 28.17 | 22.62 |
+| Standard with companion | 15.48 | 23.76 | 18.91 | 24.18 | 28.15 | 20.88 |
+
+These are completed gameplay draws divided by active gameplay time at 6.25 MHz. They exclude title, stage cards and post-clear waits. All four emulator routes kept three lives, cleared the Snow encounters and restarted Jungle through the replay-enabled loader. The checks covered 7,416 Waterfall images, all 15 room entries per route and all 36 destructible Waterfall events per route. The cartridge driver comparison passed for active lane lengths and both pulse envelopes and duties before mixing. A separate stationary controller test on each ROM exercised the indoor death pose, three deaths, Game Over and a Start restart. No physical board was tested.
+
 ## Pulse output and bass sharing
 
-The 2026-12-21 local GT1 occupies 73,845 bytes and leaves 119 bytes free in bank 3. SHA-256 is `97625cb7628757cd0dc7d4464ddf3bd13fca1421e2cb3cf1cc34cace2804b5b2`. It runs on both existing ROM images. The measurements in the next section document earlier builds.
+The Preview 8 GT1 occupies 73,845 bytes and leaves 119 bytes free in bank 3. SHA-256 is `97625cb7628757cd0dc7d4464ddf3bd13fca1421e2cb3cf1cc34cace2804b5b2`. It runs on both existing ROM images. The measurements in the next section document earlier builds.
 
 ### Silent first notes
 
@@ -346,6 +501,13 @@ python -I games/contra/opening.py --project ../../.. --modes 2 --runs --base2
 python -I games/contra/campaign.py --project ../../.. --base2
 python -I games/contra/campaign.py --project ../../.. --plus
 python -I tests/contra-plus.py --project ../../..
+for rom in place stock
+do
+    node tests/contra-campaign.mjs "$rom" --plus --reload --detail --pixels --transitions --rewards --capture
+    node tests/contra-campaign.mjs "$rom" --plus --reload --detail --pixels --transitions --rewards --capture --mate
+    node tests/contra-campaign.mjs "$rom" --plus --reload --game-over
+done
+python -I tests/contra-check-continuation.py --project ../../.. place stock place-mate stock-mate
 node tests/contra-campaign.mjs stock --plus --pixels --capture
 node tests/contra-campaign.mjs unpack --plus --pixels --capture
 node tests/contra-campaign.mjs stock --plus --pixels --mate

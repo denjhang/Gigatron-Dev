@@ -1,6 +1,8 @@
 # Contra Plus on Gigatron 128K
 
-**[Download Place](https://github.com/denjhang/Gigatron-Dev/releases/download/contra-2026.12.21-preview.8/Contra-Plus-Place.zip)** · **[Download standard 128k7s8](https://github.com/denjhang/Gigatron-Dev/releases/download/contra-2026.12.21-preview.8/Contra-Plus-128k7s8.zip)** · [GT1 only](https://github.com/denjhang/Gigatron-Dev/releases/download/contra-2026.12.21-preview.8/contra-plus.gt1) · [Preview 8 release notes](https://github.com/denjhang/Gigatron-Dev/releases/tag/contra-2026.12.21-preview.8)
+**[Download Compact](https://github.com/denjhang/Gigatron-Dev/releases/download/contra-2026.12.21-preview.9/Contra-Plus-Compact.zip)** · **[Download Place](https://github.com/denjhang/Gigatron-Dev/releases/download/contra-2026.12.21-preview.9/Contra-Plus-Place.zip)** · **[Download standard 128k7s8](https://github.com/denjhang/Gigatron-Dev/releases/download/contra-2026.12.21-preview.9/Contra-Plus-128k7s8.zip)** · [GT1 only](https://github.com/denjhang/Gigatron-Dev/releases/download/contra-2026.12.21-preview.9/contra-plus.gt1) · [Preview 9 release notes](https://github.com/denjhang/Gigatron-Dev/releases/tag/contra-2026.12.21-preview.9)
+
+Preview 9 adds the Compact ROM, restores repeatable falling rocks and turret impacts, and fixes indoor rollers, boss projectiles and the player disappearing during room clears. [See the cartridge checks and timings](docs/graphics/contra-plus.md#turret-impacts-moving-projectiles-and-waterfall-caves).
 
 Play **stages 1–4 and a Snow Field bonus** in one Mode 2 game. Each ZIP includes the same GT1, the selected Gigatron ROM and the 128K web emulator. Extract one ZIP and run `python -I play.py` from its directory with Python 3.10 or later. Keep the terminal open. The browser fetches interface libraries from the internet. The title reads **STAGE 1~4**.
 
@@ -10,9 +12,9 @@ Play **stages 1–4 and a Snow Field bonus** in one Mode 2 game. Each ZIP includ
 | **Stage 3 · Waterfall** | **Stage 4 · Base 2** | **Bonus · Snow Field** |
 | ![Waterfall summit battle](docs/screenshots/boss.png) | ![Gemini battle at the end of Base 2](docs/screenshots/gemini.png) | ![Snow Field tank](docs/screenshots/snow1.png) |
 
-The screenshots show Preview 7 running on Place at four times the native 160 × 120 resolution. That release shows GAME OVER in both corners during the demo. Preview 8 displays **DEMO PLAY** in blue. Manual play still shows reserve lives. See the [cartridge comparison](docs/graphics/contra-plus.md#cartridge-comparison) and the [audio report](docs/graphics/contra-plus.md#pulse-output-and-bass-sharing) for the changes since Preview 7.
+The screenshots show Preview 7 running on Place at four times the native 160 × 120 resolution. That release shows GAME OVER in both corners during the demo. Previews 8 and 9 display **DEMO PLAY** in blue. Manual play still shows reserve lives. See the [cartridge comparison](docs/graphics/contra-plus.md#cartridge-comparison) and the [audio report](docs/graphics/contra-plus.md#pulse-output-and-bass-sharing) for the changes since Preview 7.
 
-This branch, `codex/contra-rom`, explores how far a Gigatron can take a scrolling action game in **Mode 2**. The same GT1 runs on the standard **128k7s8** ROM and the experimental **Unpack**, **Pairs** and **Place** ROMs. The vCPU handles gameplay, scrolling, sprite composition, music and stage decompression. The loader supplies the initial image and can reload it when the game asks to return to the title.
+This branch, `codex/contra-rom`, explores how far a Gigatron can take a scrolling action game in **Mode 2**. The same GT1 runs on the standard **128k7s8** ROM and the experimental **Unpack**, **Pairs**, **Place** and **Compact** ROMs. The vCPU handles gameplay, scrolling, sprite composition, music and stage decompression. The loader supplies the initial image and can reload it when the game asks to return to the title.
 
 [Play locally](#play-locally) · [Build from source](#build-from-source) · [Performance and tests](#performance-and-tests) · [Technical report](docs/graphics/contra-plus.md) · [PT3 player and downloads](README-PT3.md)
 
@@ -36,10 +38,10 @@ Choose **2 Players** for an AI companion. In **Options**, Demo Mode lets the AI 
 After building the game and staging the ROMs, run this from the repository root.
 
 ```sh
-python -I emulator/runjs/serve.py --port 8769 contra-plus.gt1
+python -I emulator/runjs/serve.py --port 8770 contra-plus.gt1
 ```
 
-Open [Place](http://127.0.0.1:8769/?gt1=contra-plus.gt1&rom=place.rom&watch=1) for the latest experiment. Compare [standard 128k7s8](http://127.0.0.1:8769/?gt1=contra-plus.gt1&rom=gigatron.rom&watch=1), [Unpack](http://127.0.0.1:8769/?gt1=contra-plus.gt1&rom=unpack.rom&watch=1) and [Pairs](http://127.0.0.1:8769/?gt1=contra-plus.gt1&rom=pairs.rom&watch=1) using the same game file. Check the ROM name and version above the display. The links require a local server. Refresh the page after changing the frontend code.
+Open [Compact](http://127.0.0.1:8770/?gt1=contra-plus.gt1&rom=compact.rom&watch=1) for the latest experiment. Compare [Place](http://127.0.0.1:8770/?gt1=contra-plus.gt1&rom=place.rom&watch=1), [standard 128k7s8](http://127.0.0.1:8770/?gt1=contra-plus.gt1&rom=gigatron.rom&watch=1), [Unpack](http://127.0.0.1:8770/?gt1=contra-plus.gt1&rom=unpack.rom&watch=1) and [Pairs](http://127.0.0.1:8770/?gt1=contra-plus.gt1&rom=pairs.rom&watch=1) using the same game file. Check the ROM name and version above the display. The links require a local server. Refresh the page after changing the frontend code.
 
 **Loader requirement.** The GT1 carries a `GTB3` trailer for the fourth 32 KiB RAM bank. Use this branch's 128K frontend. A conventional uploader may discard the trailer. ROM feature detection selects compatible drawing and decompression routines, but cannot recover a missing bank.
 
@@ -59,25 +61,28 @@ export GLCC_ROOT="$(cygpath -am "$PROJECT/toolchain/glcc-20251127-2.6.37")"
 python -I rom/experiments/column.py --source "$PROJECT/.local/rom/source" --unpack
 python -I rom/experiments/column.py --source "$PROJECT/.local/rom/source" --pairs
 python -I rom/experiments/column.py --source "$PROJECT/.local/rom/source" --place
+python -I rom/experiments/column.py --source "$PROJECT/.local/rom/source" --compact
 python -I games/contra/opening.py --project "$PROJECT" --modes 2 --runs --base2
 python -I games/contra/campaign.py --project "$PROJECT" --base2
 python -I games/contra/campaign.py --project "$PROJECT" --plus
 ```
 
-The first game command builds the shared prefix, the second creates the four-stage comparison build, and the third produces `build/contra-plus.gt1` and its profiler map. Run `python -I games/contra/package.py` to assemble both download kits in `build/contra-release`. Keep the cartridge, extraction files and build outputs out of Git.
+The first game command builds the shared prefix, the second creates the four-stage comparison build, and the third produces `build/contra-plus.gt1` and its profiler map. Run `python -I games/contra/package.py` to assemble all three download kits in `build/contra-release`. Keep the cartridge, extraction files and build outputs out of Git.
 
 ## Performance and tests
 
 The goal is to approach **30 actual draws per second** without dropping actors or skipping render passes. Measure completed draws over active emulated time, excluding menus, stage cards and loading. The [benchmark report](docs/graphics/contra-plus.md) separates solo and companion results, stage costs and distinct playfield images.
 
-| Preview 8 | Jungle | Base 1 | Waterfall | Base 2 | Snow bonus | Overall FPS |
+| Preview 9 | Jungle | Base 1 | Waterfall | Base 2 | Snow bonus | Overall FPS |
 |---|---:|---:|---:|---:|---:|---:|
-| Place solo | 26.74 | 27.17 | 23.06 | 27.93 | 29.53 | **26.60** |
-| Standard solo | 20.63 | 26.63 | 22.79 | 27.37 | 29.54 | **24.72** |
-| Place companion | 19.94 | 23.97 | 19.44 | 24.46 | 28.26 | **22.51** |
-| Standard companion | 15.48 | 22.88 | 19.25 | 24.00 | 28.27 | **20.84** |
+| Compact solo | 26.77 | 28.10 | 23.30 | 28.45 | 29.55 | **26.92** |
+| Place solo | 26.79 | 27.69 | 22.43 | 28.26 | 29.55 | **26.58** |
+| Standard solo | 20.39 | 27.31 | 22.08 | 27.98 | 29.58 | **24.67** |
+| Compact escort | 20.14 | 25.66 | 19.90 | 25.76 | 29.16 | **23.34** |
+| Place escort | 20.11 | 25.05 | 18.99 | 25.25 | 28.86 | **22.85** |
+| Standard escort | 15.00 | 23.74 | 18.81 | 24.03 | 28.83 | **20.76** |
 
-[Preview 8 measurements](docs/graphics/contra-plus.md#pulse-output-and-bass-sharing) cover both ROMs, including audio checks.
+All six emulator runs cleared the campaign with three lives and restarted Jungle. [Preview 9 measurements](docs/graphics/contra-plus.md#turret-impacts-moving-projectiles-and-waterfall-caves) include the cost of the restored effects.
 
 <details>
 <summary>Earlier experiments at 9e73664</summary>
@@ -109,6 +114,9 @@ node tests/contra-campaign.mjs unpack --plus --reload --exit-demo
 node tests/contra-campaign.mjs unpack --plus --reload --game-over
 node rom/experiments/rows-test.mjs --pairs
 node rom/experiments/rows-test.mjs --place
+node rom/experiments/rows-test.mjs --compact
+node tests/contra-campaign.mjs compact --plus --reload --pixels --transitions --detail --rewards
+node tests/contra-campaign.mjs compact --plus --reload --pixels --transitions --detail --rewards --mate
 node tests/contra-campaign.mjs place --plus --reload --pixels
 node tests/contra-campaign.mjs place --plus --reload --pixels --mate
 node tests/contra-campaign.mjs pairs --plus --reload --pixels --check-spans

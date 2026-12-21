@@ -53,23 +53,33 @@ def scope():
             LD(T2);SUBI(3);BNE('.index')
             LD(T2+1);ADDI(120);XORW(R13);ANDI(255);BNE('.index');RET()
             label('.entry')
-        # The previous IRQ code is about to be replaced.
-        LDWI('vIRQ_v5');DOKEQ(0)
-        LDI(0);ST('soundTimer')
+        # The old IRQ is about to be overwritten. Keep the DAC enabled
+        # and mute all four voices at their normal resting level.
+        quiet_loader()
         MOVIW(0x7f00,T2);MOVQW(0,T3);LDWI(0x01a0);FILL()
         MOVIW(0x100,R12);MOVQB(120,R13)
         label('.dark');LDI(127);POKE(R12);ADDSV(2,R12);DBNE(R13,'.dark')
         MOVIW(0x8200,T3);MOVIW(0x500,T2);COPYN(128);COPYN(128)
-        if RECYCLE:
+        if EXTENDED:
             MOVIW(0x8040,T3);MOVIW(0x7d00,T2);COPYN(128);COPYN(64)
+            MOVIW(0x8030,T3);COPYN(16)
         if EXTENDED:CALLI('seed')
         MOVIW(0x8300,T3)
         if not RECYCLE:MOVIW(program_start,T2)
         CALLI('unpack')
+        # Restore the two verbatim pages from bank 3.
+        MOVIW(0x8100,T3)
+        for offset in (0x600,0x300):
+            MOVIW(program_start+offset,T2);COPYN(128);COPYN(128)
         MOVIW(program_start,T3);MOVIW(0x200,T2);MOVQB(5,R12)
         label('.low');COPYN(128);COPYN(128);DBNE(R12,'.low')
         LDWI(0x8006);PEEK();STW(R12)
         LDI(0);JEQ('install')
+
+    def quiet_loader():
+        LDWI('vIRQ_v5');DOKEQ(0)
+        LDI(255);ST('soundTimer')
+        MOVIW(0x1fa,T2);MOVQW(127,T3);LDWI(0x0401);FILL()
 
     def unpack():
         org(0x500);label('unpack')
@@ -102,8 +112,18 @@ def scope():
             MOVIW(start,T3);MOVQB(count,R12)
             tag='.seed'+str(start)
             label(tag);COPYN(128);COPYN(128);DBNE(R12,tag)
-        switch(2);MOVW('vLR',R22);MOVIW(0x8000+TITLE_END,T3);CALLI('unpack');MOVW(R22,'vLR')
+        switch(2);MOVW('vLR',R22);MOVIW(0x8000+TITLE_END,T3);CALLI('unpack');CALLI('gather');MOVW(R22,'vLR')
         switch(3);RET()
+
+    def gather():
+        # The partner underlay extends through $efdc. Leave its entire
+        # scratch area alone and take only the last 16 bytes until $f0.
+        org(0x7d90);label('gather')
+        MOVW(T2,R18);MOVIW(0xe8f0,T3);MOVIW(0xba00,T2);MOVQB(8,R12)
+        label('.short');COPYN(16);LDW(T3);ADDI(240);STW(T3);DBNE(R12,'.short')
+        MOVIW(0xf0d0,T3);MOVQB(8,R12)
+        label('.gather');COPYN(48);LDW(T3);ADDI(208);STW(T3);DBNE(R12,'.gather')
+        MOVW(R18,T2);MOVIW(0xb2b0 if RECYCLE else 0xb790,T3);LDI(0);JEQ('unpack')
 
     def install():
         nohop();label('install')
@@ -117,11 +137,11 @@ def scope():
         # after install. Borrow the former, then reuse the latter's space.
         org(0x7d00);label('recycle')
         switch(2)
-        MOVIW(0x8000,T3);MOVIW(0x800,T2);MOVQB(58,R12)
+        MOVIW(0x8000,T3);MOVIW(0x800,T2);MOVQB(41,R12)
         label('.borrow');COPYN(128);COPYN(128);DBNE(R12,'.borrow')
         switch(3)
         LDWI(0x8008);DEEK();STW(T3);CALLI('unpack')
-        MOVIW(0x4200,T3);MOVIW(0x8300,T2)
+        MOVIW(0x3100,T3);MOVIW(0x8300,T2)
         # Rebuild ordinary literal streams once. Both the ROM and portable
         # decoders can subsequently reload each stage in any order.
         for i,pages in enumerate(SPRITE_PAGES):
@@ -172,7 +192,7 @@ def scope():
         switch(3)
         LDWI(0x802c);PEEK();XORI(1);BNE('.absent')
         LD(R8);BEQ('.present')
-        LDWI('vIRQ_v5');DOKEQ(0);LDI(0);ST('soundTimer')
+        quiet_loader()
         LDWI(0x802c);POKEQ(2)
         label('.hold');BRA('.hold')
         label('.present');LDI(1);BRA('.return')
@@ -245,9 +265,9 @@ def scope():
         DEEK();BEQ('.skip')
         ADDI(2);STW(R18)
         LDW(R8);STXW(R16,'priorID');LDW(R9);STXW(R16,'priorXY')
-        if RECYCLE:LDW(R11);ADDW('sizes')
-        else:LDWI('sizes');DEEK();ADDW(R11)
-        DEEK();STW(R15);STXW(R16,'extent')
+        if RECYCLE:LDXW(R11,0xfd00)
+        else:LDWI('sizes');DEEK();ADDW(R11);DEEK()
+        STW(R15);STXW(R16,'extent')
         if RECYCLE:
             # The native placer still owns an in-bounds save rectangle.
             # Only an exiting Snow runner needs a shifted mask within it.
@@ -287,6 +307,13 @@ def scope():
         PUSH();CALLI('save_patch')
         if RECYCLE:
             LD(R21);SUBI(31);JEQ('pellet31');SUBI(1);JEQ('pellet32')
+            # Elevator poses $91/$92 are 18 lines tall. Keep their saved
+            # rectangle at row zero but offset the visible runs upwards.
+            LD('indoor');BEQ('.snowEdge')
+            LD(R21);SUBI(145);BLT('.snowEdge');SUBI(2);BGE('.snowEdge')
+            LD(R22+1);SUBI(18);BGE('.normalWidth');ST(R22+1)
+            MOVQB(0,R22);LD(R10);STW(R12);LDI(0);JEQ('draw_pose')
+            label('.snowEdge')
             LD(R22+1);XORI(80);BNE('.normalWidth')
             LD(R10);ADDWI('.ceil');PEEK();STW(R12)
             LD(R22);ADDW(R12);SUBI(128);BLE('.normalWidth')
@@ -337,10 +364,10 @@ def scope():
         # R14 physical address, R15 width/height, R16 slot offset.
         # Save and restore in bank 1. Only transparent runs need bank 2.
         nohop();label('restore_patch' if restore else 'save_patch')
-        LD(R16);LSLW(3);ADDHI(224);STW(R17)
+        LD(R16);LSLW(3);ADDHI(226 if RECYCLE else 225);STW(R17)
         tag='.restore' if restore else '.save'
         if RECYCLE:
-            # The builder caps height at 24. Earlier pages cannot wrap.
+            # The Plus builder caps height at 23. Earlier pages cannot wrap.
             LD(R14+1);SUBI(104);BLE(tag+'One')
         LD(R14+1);STW(R18);LD(R15+1);ADDW(R18);SUBI(128);BLE(tag+'One')
         ST(R19);LDI(128);SUBW(R18);ST(R15+1)
@@ -353,7 +380,7 @@ def scope():
             LDW('dirtyEnd');DOKEA(R14);ADDI(2);DOKEA(R15);ADDI(2);STW('dirtyEnd')
             label(tag+str(i))
             if not i:
-                LD(R15+1);ADDI(224);ST(R17+1);MOVQB(16,R14+1)
+                LD(R15+1);ADDI(226 if RECYCLE else 225);ST(R17+1);MOVQB(16,R14+1)
                 LD(R19);ST(R15+1)
         RET()
 
@@ -365,12 +392,13 @@ def scope():
         if RECYCLE:
             # R12 is the visible width, R22 the rightward displacement.
             # Advance past the complete source span even on partial copies.
-            LD(R22);BEQ('.whole')
+            LDW(R22);BEQ('.whole')
             MOVW(R9,T3);LDW(R8);ADDW(R22);STW(R8)
             label('.edge');DEEKV(T3);ADDW(R8);STW(T2)
             PEEKV(T3);STW(R13);ADDSV(2,T3)
             PEEKV(T3);BEQ('.painted');STW(R14);INCV(T3)
             LDW(T3);ADDW(R14);STW(R15)
+            LDSB(T2+1);SUBI(16);BLT('.next')
             LDW(R12);SUBW(R13);BLE('.next');SUBW(R14);BGE('.fullEdge')
             ADDW(R14);BRA('.edgeCopy')
             label('.fullEdge');LDW(R14)
@@ -394,10 +422,11 @@ def scope():
         label('.copySpan');COPY();BNE('.copySpan');BRA('.spanRow')
         label('.seam');MOVW(R9,T3)
         label('.row')
-        PEEKV(T3);ADDW(R8);ST(T2);INCV(T3)
-        PEEKV(T3);STW(R13);LD(R8+1);ADDW(R13);SUBI(128);BGE('.wrap')
-        ADDI(112)
-        label('.wrap');ADDI(16);ST(T2+1);INCV(T3)
+        # The clipped X plus span offset cannot carry into Y. Physical
+        # pages 128..151 wrap to 16..39 at the video seam.
+        DEEKV(T3);ADDW(R8);STW(T2);ADDSV(2,T3)
+        LDSB(T2+1);BGE('.readyRow');SUBI(112);ST(T2+1)
+        label('.readyRow')
         PEEKV(T3);BEQ('.painted');INCV(T3)
         label('.span');COPY();BNE('.span');BRA('.row')
         label('.painted');switch(1);POP();RET()
@@ -443,6 +472,17 @@ def scope():
         label('.prefix');COPY();BNE('.prefix')
         label('.end');RET()
 
+    def floor_at():
+        # Positive coordinates divided by eight in the high byte.
+        nohop();label('floor_at')
+        LDW(R9);BLT('.noFloor');ADDWI(65536-1152);BGE('.noFloor')
+        LD(R8);LSLW(5);STW(R10);LD(R10+1);LSLW();LDXW(vAC,'.floorBit');STW(R11)
+        LDW(R9);LSLW(5);STW(R10);LD(R10+1);LSLW();LDXW(vAC,'floors');ANDW(R11);RET()
+        label('.noFloor');LDI(0);RET()
+        if pc()&1:bytes(0)
+        label('.floorBit')
+        for n in range(16):bytes((1<<n)&255,(1<<n)>>8)
+
     def move_round():
         # R8 -> x,y,dx,dy,ttl,kind. Preserve the last live tick when
         # ttl becomes zero. Return a signed screen Y, or -1 if clipped.
@@ -463,6 +503,69 @@ def scope():
         LDW(R13);RET()
         label('.clipped');LDW(R8);ADDI(6);POKEQ(0);LDWI(65535);RET()
 
+    def measure_poses():
+        # Map bank-2 pose pointers into the unbanked LZ work buffer.
+        # Width and height can cross a page. Copy both bytes together.
+        nohop();label('measure_poses')
+        LDWI(0x800);PEEK();ST(R12)
+        LDWI(0x801);PEEK();STW(R13);LD(R12);SUBW(R13);ADDI(8);ST(R12+1)
+        MOVQB(3,R12);MOVW('pics',R8);MOVIW(0xfd00,T2);MOVQB(160,R9)
+        label('.measure');DEEKV(R8);BEQ('.unused')
+        ADDW(R12);STW(T3);COPYN(2);BRA('.nextSize')
+        label('.unused');ADDSV(2,T2)
+        label('.nextSize');ADDSV(2,R8);DBNE(R9,'.measure');RET()
+
+    def fall_target():
+        # R8 is the shot. Test eight-byte enemy records in slot order.
+        # Both deltas fit signed words, including clipped world Y.
+        nohop();label('fall_target')
+        LDWI('foeCount');PEEK();BEQ('.miss');STW(R10)
+        DEEKV(R8);SUBI(7);STW(R11);LDXW(R8,2);SUBI(1);STW(R12)
+        MOVIW('foe',R9)
+        label('.scan')
+        DEEKV(R9);SUBW(R11);BLT('.nextFoe');SUBI(15);BGE('.nextFoe')
+        LDXW(R9,2);SUBW(R12);BLT('.nextFoe');SUBI(15);BGE('.nextFoe')
+        LDXW(R9,4);STW(R13);LD(R13+1);BEQ('.nextFoe')
+        LD(R13);SUBI(16);BLT('.hit');SUBI(3);BGE('.hit')
+        label('.nextFoe');ADDSV(8,R9);DBNE(R10,'.scan')
+        label('.miss');LDW('cam');BNE('.missReturn');MOVQW(0,R9)
+        label('.hit');LDI(0);JEQ('waterfall_hit')
+        label('.missReturn');RET()
+
+    def friendly():
+        # Both friendly slots use the same eight-byte Round layout.
+        # Keep only the pointer across the C collision handlers.
+        nohop();label('friendly');PUSH()
+        MOVIW('shots',R8);CALLI('.friend');POP()
+        MOVIW(v('shots')+8,R8)
+        label('.friend');LDXW(R8,6);ANDI(255);BEQ('.idleShot')
+        PUSH();MOVW(R8,'flying');MOVW('cam',R9);MOVQW(1,R10)
+        CALLI('move_round');BLT('.endShot')
+        LD('indoor');BEQ('.outdoorShot')
+        LDWI(3*256+23);STW(R12);LDXW(R8,6);XORW(R12);BNE('.wallTest')
+        LDW(R8);ADDI(4);POKEQ(0)
+        label('.wallTest');LDXW(R8,2);SUBI(71);BGE('.showShot')
+        CALLI('base_hit');BRA('.showShot')
+        label('.outdoorShot');LD('stage');SUBI(5);BEQ('.iceShot')
+        CALLI('fall_target');BRA('.showShot')
+        label('.iceShot');CALLI('snow_hit')
+        label('.showShot');MOVW('flying',R11);LDXW(R11,6);STW(R12)
+        ANDI(255);BEQ('.endShot')
+        DEEKV(R11);STW(R9);LDXW(R11,2);SUBW('cam');ADDI(1);STW(R10)
+        LD(R12+1);SUBI(4);BEQ('.laser')
+        LD(R12+1);ADDWI('.roundIDs');PEEK();BRA('.emitShot')
+        label('.laser');LDXW(R11,4);STW(R13)
+        LD(R13);BEQ('.beamUp');LD(R13+1);BEQ('.beamAcross')
+        LD(R13);XORW(R13+1);ANDI(128);BEQ('.beamBack')
+        LDI(37);BRA('.emitShot')
+        label('.beamBack');LDI(38);BRA('.emitShot')
+        label('.beamUp');LDI(35);BRA('.emitShot')
+        label('.beamAcross');LDI(36)
+        label('.emitShot');STW(R8);POP();LDI(0);JEQ('pose')
+        label('.endShot');POP()
+        label('.idleShot');RET()
+        label('.roundIDs');bytes(31,31,34,32)
+
     def transfer():
         nohop();label('transfer')
         MOVW(R8,T2);MOVW(R9,T3);LDW(R10);BLIT();RET()
@@ -474,8 +577,30 @@ def scope():
         ADDSV(2,R8);BRA('.rect')
         label('.empty');RET()
 
-    code=[('IMPORT',key) for key in ['ringTable','priorXY','priorID','saved','extent']]
+    code=[]
+    for name,table in GAINS.items():
+        def gain(name=name,table=table):
+            label(name);bytes(*table)
+        code.extend([("EXPORT",name),("DATA",name,gain,16,16)])
+    def scratch(name,address,size):
+        def reserve():
+            label(name);space(size)
+        return [('BSS',name,reserve,size,2),('PLACE',name,address,address+size-1),('EXPORT',name)]
+    for i,key in enumerate(['saved','extent','priorXY','priorID']):
+        code.extend(scratch(key,0xf900+32*i,32))
+    code.extend(scratch('changes',0xf980,260))
+    # The last dirty rectangle ends at $fa84. The level starts with
+    # reset_rounds and clears enemy hp before any slots are examined.
+    code.extend(scratch('foe',0xfa84,80))
+    code.extend(scratch('rounds',0xfad4,24))
+    code.extend(scratch('shots',0xfaec,16))
+    code.extend(scratch('ringTable',0xfb00,224))
+    code.extend([('IMPORT','floors'),('EXPORT','floor_at'),('CODE','floor_at',floor_at)])
     if RECYCLE:
+        code.extend([('IMPORT','base_hit'),('IMPORT','waterfall_hit'),('IMPORT','snow_hit'),
+                     ('IMPORT','foeCount'),('EXPORT','fall_target'),('CODE','fall_target',fall_target),
+                     ('EXPORT','friendly'),('CODE','friendly',friendly),
+                     ('EXPORT','measure_poses'),('CODE','measure_poses',measure_poses)])
         for symbol in ['place_entry','place_done','place_native']:
             code.append(('EXPORT',symbol))
         code.extend([('EXPORT','replay'),('CODE','replay',replay),('PLACE','replay',0x200,0x6ff)])
@@ -484,19 +609,19 @@ def scope():
             sym='pellet'+str(index)
             code.extend([('EXPORT',sym),('CODE',sym,pellet(index,raw))])
         def hot(name):
-            size=2 if name in ('cam','px','py','vy','pics','sizes') else 1
+            size=2 if name in ('cam','px','py','vy','pics','flying') else 1
             def loc():
                 label(name);space(size)
             return [('BSS',name,loc,size,size),('PLACE',name,0,255),('EXPORT',name)]
-        for key in ('cam','px','py','vy','pics','sizes','stage','room','demo','partner','weapon','phase','romPath',
-                    'frame','ticks','hit','done','indoor','face','grounded','delay'):
+        for key in ('cam','px','py','vy','pics','stage','room','demo','partner','weapon','phase','romPath',
+                    'frame','ticks','hit','done','indoor','face','grounded','delay','flying'):
             code.extend(hot(key))
     else:code.extend(('IMPORT',key) for key in ('romPath','phase','pics','sizes','leaves'))
-    if EXTENDED:code.extend([('EXPORT','seed'),('CODE','seed',seed)])
+    if EXTENDED:code.extend([('EXPORT','seed'),('CODE','seed',seed),('EXPORT','gather'),('CODE','gather',gather)])
     code.extend([('EXPORT','title_expand'),('CODE','title_expand',title_expand)])
     if RECYCLE:code.extend([('EXPORT','recycle'),('CODE','recycle',recycle)])
     code.extend([('BSS','sprite_state',actors,7,2),('PLACE','sprite_state',0,255),('EXPORT','lastMusic')])
-    code.extend([('EXPORT','fxTracks'),('BSS','fxTracks',effects,32,32)])
+    code.extend([('EXPORT','fxTracks'),('BSS','fxTracks',effects,32,32),('PLACE','fxTracks',0xfbe0,0xfbff)])
     for key in ['used','retained','shadow','origin','dirtyEnd']:code.append(('EXPORT',key))
     for key,fn in [('pose',pose),('save_and_draw',paint),('erase',erase),('move_round',move_round),('save_patch',lambda:patch(False)),('restore_patch',lambda:patch(True))]:
         code.extend([('EXPORT',key),('CODE',key,fn)])

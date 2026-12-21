@@ -349,7 +349,7 @@ def make(archive,prefix,parts,decks=False,columns=False,optimized=False,campaign
         index,boxes=art['smoke_boxes'](smoke,offsets,raw)
         out+=['const byte plumeIndex[]='+array(index)+';',
               'const unsigned plumeBounds[]='+array(boxes)+';']
-        packed,tail,addresses,meta=art['pack'](packed[:title_size],raw)
+        packed,tail,addresses,meta=art['pack'](packed[:title_size],raw,campaign=campaign==4)
         for i,address in addresses.items():sprites[i]=str(address)
     if len(packed)>0x3a00:raise ValueError(f'Sprite bank overflow {len(packed)}')
     print('Title and masks',len(packed))
@@ -444,7 +444,7 @@ def main():
         integrated=not any((args.preview5,args.columns,args.decks,args.batch,args.strips))
         header,raw,packed,meta=make(z,prefix,parts,args.decks,args.columns or integrated,integrated,args.campaign)
         bolts=bullet_shapes(z,prefix)
-        header+=runpy.run_path(str(HERE/'music.py'))['compile_music'](rom,array)
+        header+=runpy.run_path(str(HERE/'music.py'))['compile_music'](rom,array,fortress=args.campaign==4)
     for mode in args.modes:
         name='contra' if mode==2 else f'contra-m{mode}'
         if args.preview5:name+='-preview5'
@@ -491,7 +491,11 @@ def build(out,header,raw,packed,bolts,cc,compile_gt1,mode,name,meta,campaign=Fal
             # Free program space for the pickup compositor. The capsule
             # and the small burst already have identical art-bank spans.
             if native_runs and i in (108,109) or campaign and i==107:continue
+            # The full campaign needs the large blast's duplicate code
+            # space for the metal hit. Its mask remains in the atlas.
+            if campaign==4 and i==120:continue
             if i in meta:continue
+            if campaign==4 and i in (13,14,15):assert int(pics[i])==i
             address=int(pics[i])
             data=raw[i]
             k=0
