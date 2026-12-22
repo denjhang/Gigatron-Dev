@@ -130,6 +130,87 @@ def field(img):
     return scaled(img)
 
 
+glyphs = {
+    '0':(31,17,31),'1':(18,31,16),'2':(29,21,23),'3':(17,21,31),
+    '4':(7,4,31),'5':(23,21,29),'6':(31,21,29),'7':(1,1,31),
+    '8':(31,21,31),'9':(23,21,31),'A':(30,5,30),'C':(14,17,17),
+    'D':(31,17,14),'E':(31,21,17),'F':(31,5,1),'G':(14,17,29),
+    'H':(31,4,31),'I':(17,31,17),'L':(31,16,16),'M':(31,2,31),
+    'O':(14,17,14),'P':(31,5,2),'R':(31,5,26),'S':(18,21,9),
+    'T':(1,31,1),'U':(15,16,15),'V':(7,24,7),'W':(31,8,31),'B':(31,21,10),'N':(31,6,31),'X':(27,4,27),'K':(31,4,27),'Y':(3,28,3),
+    'Z':(25,21,19),'Q':(15,25,31),'J':(8,16,15),'!':(0,23,0),
+    '-':(4,4,4),'.':(0,16,0),'/':(24,4,3),':':(0,10,0),
+    '>':(17,10,4),'<':(4,10,17),'#':(10,31,10),'+':(4,14,4)
+}
+
+# The same native 64x9 Gigatron grid as Contra P9 graphics.py.
+WORDMARK=(
+    '........ # ........ ........ #....... ........ ........ ........',
+    '........ . ........ ........ #....... ........ ........ ........',
+    '######## # ######## ######## ######## ######## ######## ########',
+    '#......# # #......# .......# #....... #....... #......# #......#',
+    '#......# # #......# ######## #....... #....... #......# #......#',
+    '#......# # #......# #......# #....... #....... #......# #......#',
+    '######## # ######## ######## ######## #....... ######## #......#',
+    '.......# . .......# ........ ........ ........ ........ ........',
+    '######## . ######## ........ ........ ........ ........ ........',
+)
+
+
+def title_sheet(img):
+    # jsSMS frames 139,147,155,163,171,179. Only the palette changes.
+    # Keep the Nokia outlines, lettering and highlights. Rows 32..88 are
+    # read from clean bank 3, never shown behind the menu.
+    def rgb(c):return tuple(((c>>s)&3)*85 for s in (0,2,4))+(255,)
+    # Leave six clear scan rows between the wordmark and the title.
+    # Translate the scaled pixels together so the lettering is unchanged.
+    img.paste(img.crop((0,0,112,26)),(0,4))
+    img.paste(rgb(0),(0,31,112,112))
+    img.paste(rgb(41),(0,89,112,90))
+    for y,line in enumerate(WORDMARK):
+        for x,c in enumerate(line):
+            if c=='#':img.putpixel((24+x,80+y),rgb(63))
+    # Bake the three lines into the title so the menu needs no text redraw.
+    for y,text,ink in [(91,'1988 COMPILE',63),(98,'2003  SQUARE ENIX',63),(105,'2026 DENJHANG & CODEX',60)]:
+        x=57-2*len(text)-text.count('&')
+        for c in text:
+            columns=(10,21,21,10,16) if c=='&' else glyphs.get(c,(0,0,0))
+            for i,bits in enumerate(columns):
+                for j in range(5):
+                    if bits&(1<<j):img.putpixel((x+i,y+j),rgb(ink))
+            x+=len(columns)+1
+    return img
+
+
+def bank_pose(src,left):
+    # Roll around the longitudinal axis between columns 6 and 7.
+    # Keep the nose fixed. Compress the span, expose the high wing's
+    # light edge and lower the shaded outboard engine on the other side.
+    rows=(
+        '......WW......',
+        '......WW......',
+        '.....SWWL.....',
+        '.....LDDW.....',
+        '.....LMDW..W..',
+        '....SLWML..W..',
+        '....MLLWLS.LW.',
+        '....SDWLDWLWW.',
+        '...SMLLDLLSWL.',
+        '..SDMWLMWLSWL.',
+        '.SMSDMWMDMLWL.',
+        '.SLMDDMMDDDRD.',
+        '.DMDRRDDRR....',
+        '..RDFF..FF....',
+    )
+    ink=dict(zip('WLSMDRF',[(6,0),(8,2),(5,2),(6,4),(6,3),(4,12),(4,13)]))
+    img=Image.new('RGBA',src.size)
+    for y,row in enumerate(rows):
+        assert len(row)==src.width==14
+        for x,c in enumerate(row):
+            if c!='.':img.putpixel((x if left else 13-x,y),src.getpixel(ink[c]))
+    return img
+
+
 def pack():
     source = Path(__file__).resolve().parent
     if Path.cwd() == source:
@@ -185,7 +266,7 @@ def pack():
     title.alpha_composite(image('logo1'),(10,7))
     title.paste((0,0,0,255),(0,35,128,103))
     for y in (34,103):title.paste((85,170,255,255),(0,y,128,y+1))
-    add(field(title))
+    add(title_sheet(field(title)))
     assert len(archive)<=28672
     # Move the last 10 KiB at boot. The hidden columns of the screen
     # then stay available for vCPU code during play and scene changes.
@@ -193,6 +274,10 @@ def pack():
     with open('assets.h','w',encoding='ascii') as out:
 
         emit(out,'scenes',scenes,'unsigned')
+        # Keep the background, shadows and white outlines outside the cycle.
+        for i,colors in enumerate(((0,1,2,3,7,11),(2,3,7,11,15,31),(3,7,11,15,31,47))):
+            lut=dict(zip((1,2,3,7,11,27),colors))
+            emit(out,'heat'+str(i),[lut.get(c,c) for c in range(32)])
         emit(out,'targets',[b for group in parts for pair in (group+[(0,0)]*(9-len(group))) for b in (24+scale(pair[0]),scale(pair[1]))])
         emit(out,'waves',art['round.map'])
         runs={}
@@ -210,15 +295,7 @@ def pack():
                 jet=scaled(image('shot01_m')).crop((4,0,9,14))
                 for x in ((0,11) if name=='twin' else (0,6,11)):img.alpha_composite(jet,(x,0))
             elif name in ('player_left','player_right'):
-                # Bank within the same 14px bounds as the straight pose.
-                src=scaled(image('player_0'))
-                img=Image.new('RGBA',src.size)
-                for y in range(14):
-                    for x in range(14):
-                        if x<2 and y==13 or x>=12 and y<6:continue
-                        dx=x+(y<5 and 4<=x<=9)-(x>=12 and y>=6)
-                        img.putpixel((dx,y),src.getpixel((x,y)))
-                if name=='player_left':img=img.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+                img=bank_pose(scaled(image('player_0')),name=='player_left')
             else:
                 img=scaled(image(name))
             if name in ('pow_1','pow_c','shot01_m','arm1_0'):
@@ -299,18 +376,6 @@ def pack():
         emit(out,'testFx',test_fx,'unsigned')
         for name,ids in [('musicIds',ALL_SONGS),('soundIds',ALL_FX)]:
             emit(out,name,[ord(c) for n in ids for c in f'{n:02X}'])
-        glyphs = {
-            '0':(31,17,31),'1':(18,31,16),'2':(29,21,23),'3':(17,21,31),
-            '4':(7,4,31),'5':(23,21,29),'6':(31,21,29),'7':(1,1,31),
-            '8':(31,21,31),'9':(23,21,31),'A':(30,5,30),'C':(14,17,17),
-            'D':(31,17,14),'E':(31,21,17),'F':(31,5,1),'G':(14,17,29),
-            'H':(31,4,31),'I':(17,31,17),'L':(31,16,16),'M':(31,2,31),
-            'O':(14,17,14),'P':(31,5,2),'R':(31,5,26),'S':(18,21,9),
-            'T':(1,31,1),'U':(15,16,15),'V':(7,24,7),'W':(31,8,31),'B':(31,21,10),'N':(31,6,31),'X':(27,4,27),'K':(31,4,27),'Y':(3,28,3),
-            'Z':(25,21,19),'Q':(15,25,31),'J':(8,16,15),'!':(0,23,0),
-            '-':(4,4,4),'.':(0,16,0),'/':(24,4,3),':':(0,10,0),
-            '>':(17,10,4),'<':(4,10,17),'#':(10,31,10),'+':(4,14,4)
-        }
         emit(out,'font',[int(f"{v:05b}"[::-1],2)<<2 for c in range(32,91) for v in glyphs.get(chr(c),(0,0,0))])
 
 

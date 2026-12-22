@@ -23,7 +23,7 @@ const sms = new JSSMS({ui:JSSMS.NodeUI, ENABLE_COMPILER:false});
 sms.readRomDirectly(cart.toString('latin1'),'PowerStrike.sms');
 sms.reset();
 
-const rows=[];
+const rows=[],flames=[];
 const {vdp}=sms;
 for(let f=0;f<=689;++f){
     const key=(f%90<6 ? 16 : 0) | (f>=550 && f<580 ? 4 : f>=594 && f<650 ? 8 : 0);
@@ -33,6 +33,10 @@ for(let f=0;f<=689;++f){
     for(let i=0;i<64 && v[sat+i]!==208;i++){
         const a=sat+128+2*i;
         sprites.push([v[a],v[sat+i]+1,v[a+1]+((vdp.vdpreg[6]&4)<<6)]);
+    }
+    if(f>=131 && f<=179){
+        const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
+        flames.push([digest(v),digest(Buffer.from(vdp.display).subarray(24*1024,56*1024))]);
     }
     const pilot=sprites.filter(([x,y,id])=>y===153 && (id===20 || id===22));
     let digest;
@@ -49,6 +53,16 @@ for(let f=0;f<=689;++f){
 
     }
 }
+// The title is palette animation, with six steps and four distinct images.
+assert.equal(new Set(flames.map(([v])=>v)).size,1);
+const cycle=flames.map(([,img])=>img);
+assert.equal(new Set(cycle).size,4);
+for(let i=0;i<cycle.length;i++)assert.equal(cycle[i],cycle[[0,8,0,24,32,24,0][i>>3]]);
+const pilotX=f=>rows[f].sprites.find(([,y,id])=>y===153 && id===20)[0];
+for(const [start,stop,sign] of [[550,580,-1],[594,650,1]]){
+    for(let f=start;f<stop;f++)assert.ok([2,3].includes(sign*(pilotX(f+1)-pilotX(f))));
+}
+console.log('SMS flame palette: 8 frames per step, 48 frames per cycle. Pilot: 86 consecutive 2/3px steps.');
 assert.equal(new Set(rows.slice(545).map(r=>r.digest)).size,1);
 console.log('145 frames: left, neutral, right. SAT 20/22, same sprite bytes and palette.');
 writeFileSync(dir+'poses.json', JSON.stringify(rows));

@@ -20,15 +20,14 @@ byte origin;
 byte phase, top, draws, px, py, lives, power, paused, cleared, hits;
 byte lastMusic, level, boss;
 extern __near byte pending,songReq,ticks;
-extern void stage(void), scene(unsigned), refill(unsigned,unsigned,unsigned,unsigned), play_tick(void);
+extern void stage(void), scene(unsigned,unsigned), refill(unsigned,unsigned,unsigned,unsigned), play_tick(void);
 byte grace,turn;
 static byte cooldown, sequence, spawn, autoFire, lastStart, lastFire, lastToggle;
 static unsigned points;
 static byte scrollFrac;
 static int shipX,shipY;
-/* redraw is 0 on a camera-only step, 1 after simulation and 2 if
-   preparing the pilot also displaced a higher layer. */
-byte paired,redraw,parity;
+/* An overlapping pilot patch may displace a pellet before scrolling. */
+byte paired,redraw;
 static byte gunPhase;
 static byte rng, shotFraction, drawSeed, slots;
 static signed char drift[BULLETS];
@@ -82,11 +81,13 @@ static void background(byte n,byte song)
     blank();
     phase=top=used=keep=shift=ground=0;
     memset(saved,0,sizeof saved);
-    scene(scenes[n]);
+    scene(scenes[n],n);
+
     SYS_Fill(0x1000,0,0x70a0);
     /* Match the road across the join without stretching its width. */
     seam=n==0?30*112:n==1?15*112:n<4?0:65535u;
     refill(POS(24,127),0xec90,112,seam);
+    if(n==7)SYS_Fill(POS(24,48),0,0x3970);
     publish();
     pending=0;songReq=song;lastMusic=gameFrame;
 }
@@ -631,20 +632,18 @@ static void draw_arm(Arm *a)
 }
 static byte deadline,submitted;
 #define BEAM_Y (*(volatile __near byte *)9)
-static const unsigned step2[]={0,23,46,68,91,114,137,159,182,205,228,250,273};
-static const unsigned step3[]={0,34,68,102,137,171,205,239,273,307,341,375,410};
-static void render(byte elapsed)
+static const unsigned scrollStep[]={0,34,68,102,137,171,205,239,273,307,341,375,410};
+static void render(void)
 {
     byte j;
     /* Upper poses have to be ready ahead of the next scan. Lower poses
        can be replaced just after the new rows arrive. */
     byte early=py<44;
     used=0;
-    if(!saved[0])redraw=1;
     if(!boss){
         byte n=0;
-        /* Fractional pixels in 1/60 s, p(1) = .65 at 20 Hz. */
-        unsigned fraction=scrollFrac+(elapsed==2?step2[speed]:step3[speed]);
+        /* Apply one Nokia displacement per simulation step to the camera too. */
+        unsigned fraction=scrollFrac+scrollStep[speed];
         if(fraction>=180){n=3;scrollFrac=fraction>=240?59:fraction-180;}
         else if(fraction>=120){n=2;scrollFrac=fraction-120;}
         else if(fraction>=60){n=1;scrollFrac=fraction-60;}
@@ -706,12 +705,7 @@ static void render(byte elapsed)
     if(!early){
         pilot();
     }
-    /* Physical pages still contain all sixteen layers. A removed patch
-       sets redraw in overlap(), even on steps between logic ticks. */
-    if(!redraw && !boss && (!item.y || saved[1])){used=32;++draws;return;}
     if(redraw==2)mend();
-    /* On automatic fire, move the previous volley before the next launch. */
-    parity=cooldown?cooldown&1:parity^1;
     if(capsule && ground && saved[1])used=4;
     else if(item.y)pose(capsule?shot1a:number?pow_1:pow_c,item.x+(capsule?1:4),item.y+1);
     else absent();
@@ -723,11 +717,9 @@ static void render(byte elapsed)
         const byte *p=py-orb[0].y<=19?muzzle:forward;
         if(p==muzzle && y>=4 && py-y<10)y-=4;
         else if(p==muzzle && py==93)y+=2;
-        if(!parity && saved[6] && p==forward && lastShape[6]==(unsigned)p)used=14;
-        else{lastShape[6]=(unsigned)p;pose(p,orb[0].x+3,y);}
+        pose(p,orb[0].x+3,y);
     }else for(j=0;j<slots;++j){
         if(orb[j].y){
-            lastShape[6]=0;
             if(j==1)patches[7]=weapon==3?0x10f4:0x48a0;
             draw_arm(orb+j);
         }
@@ -744,7 +736,7 @@ static void render(byte elapsed)
 
 int main(void)
 {
-    byte i,frame,logic,elapsed,late;
+    byte i,frame,elapsed,late;
     signed char credit;
     SYS_SetMode(2);
     sound_enable_all_channels();
@@ -764,14 +756,14 @@ int main(void)
     }
     test_archive(1);
     audio_start();
-    reset_scores();home();
-    logic=credit=late=0;frame=gameFrame;
+    reset_scores();volume();home();
+    credit=late=0;frame=gameFrame;
     for(;;){
         audio();
         if(page){
             menu_tick();
             if(page)continue;
-            logic=credit=late=0;frame=gameFrame;
+            credit=late=0;frame=gameFrame;
         }
         if(demo){
             byte now=gameFrame;
@@ -785,7 +777,7 @@ int main(void)
             }
             else if(cleared){if(level<3)++level;start();}
             else {pause_game();continue;}
-            logic=credit=late=0;frame=gameFrame;
+            credit=late=0;frame=gameFrame;
         }
         if(!lives || cleared){
             if(lastToggle!=toggleSerial)home();
@@ -796,24 +788,17 @@ int main(void)
             continue;
         }
         /* Charge missed retraces against the next stock 12:5 period.
-           Prefer the third retrace on frames doing a 20 Hz update. */
+           Every submitted frame includes a full game update. */
         elapsed=2;
         if(!shadow){
             credit+=2-5*late;
             if(credit<-40)credit=-40;
-            if(credit>=5 && logic){credit-=5;++elapsed;}
+            if(credit>=5){credit-=5;++elapsed;}
         }
         deadline=frame+elapsed;
-        /* Limit catch-up to the middle of a logic cycle. A moving
-           pickup needs the extra compositing time on these frames. */
-        if(late && elapsed==2 && logic==1 && !item.y)++elapsed;
-        logic+=elapsed;
-        redraw=logic>=3;
-        if(redraw){
-            logic-=3;
-            update(demo?steer():pad);
-        }
-        render(elapsed);
+        redraw=1;
+        update(demo?steer():pad);
+        render();
         if(!lives && !demo)finish();
         late=submitted-deadline;
         if(late>2)late=0;

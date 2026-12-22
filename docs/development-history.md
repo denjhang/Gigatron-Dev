@@ -629,3 +629,14 @@ PLAY 右侧按 50 Hz 乐曲拍数显示当前时间、总时间和进度，循�
 
 - 以用户确认的 `6384fcf1` 构建为基线，发布标记为 `aleste-2026.12.22-preview.1`。保留当前 Mode 2 游戏程序及两种固件。新增 [打包脚本](../games/aleste-1/package.py)，生成标准与 Compact 浏览器启动包、独立 GT1、SHA256SUMS.txt。
 - `python -I tests/verify.py` 四项通过，`node tests/aleste-host.mjs` 通过。逐包解压并验证文件清单、校验和及本地启动器的游戏、ROM、前端和空排行榜响应。未附带原始 JAR、SMS 镜像或开发工具。实测帧率、逻辑速度与短时弹丸缺失见 [基线测量](../games/aleste-1/README.md)，严格验收仍有未通过项。
+
+### 2026-12-23 · Aleste 1 片头、音量与同步绘制
+
+- 在 `codex/aleste-1` 保留 Preview 1，开发构建 `9a0db148`，标准和 Compact ROM 均未修改。片头复用 P9 Gigatron 字标，留 6 行空白。ALESTE 每 8 次刷新更新火焰，取自本地 jsSMS 的调色节奏。底部改为三行大写，前两行纯白。左右滚转固定机头中线。
+- 采用 P9 增益曲线，新增 4 档总音量，兼容旧存档。标准 ROM 从第一次音频更新起采样 240 次刷新，OUTX 高四位去直流有效值约从 2.83 到 3.62。模拟器网页音量保留 33%，未做扬声器试听。
+- `python -I scripts/build.py aleste` 及 jsSMS 参考检查完成。双 ROM 完成菜单与演示循环、正常开舱拾取、八武器、边界、敌机编队和弹道测试，39 项 Sound Test 快测通过。内置浏览器核对两套 ROM 的标题及标准版演示画面。旧版标准横移敌机 225 个样本中 151 个位置滞后，本版 191 个样本中为零。取消跳画后全画面帧率下降，横移约 15.13 / 16 FPS，纵向约 18.38 / 19 FPS。子弹仍偶发未匹配，严格 25 / 30 FPS 与无闪烁验收未通过。详见 [Aleste 1 实测](../games/aleste-1/README.md)。
+
+### 2026-12-23 · Aleste 1 Preview 2 图文版
+
+- 分支首页与游戏说明使用标准 128k7s8 运行 Preview 2 的四张截图，说明片头、飞行、音量与试听。发布说明引用同一提交的图片。构建散列 `9a0db148`，两份启动包保存到单独的 Preview 2 目录。
+- `python -I tests/verify.py` 四项通过。逐一解压两份 ZIP，核对内外 SHA-256，启动 play.py 并经本机 HTTP 检查首页、存档脚本、GT1 和相应 ROM。保留 Preview 1。两版的完整帧率与弹体可见性限制仍见游戏说明。

@@ -5,14 +5,14 @@ export function alesteHost(cpu, data) {
     const tag = 'ALESTE01';
     if (data.byteLength < 32772 || ![...tag].every((c,i) =>
         data.getUint8(data.byteLength-tag.length+i)===c.charCodeAt(0))) return;
-    const mem = cpu.ram, ctl = 0xec00, save = 0xed00, size = 232;
+    const mem = cpu.ram, ctl = 0xec00, save = 0xed00, size = 233;
     const key = 'gigatron.aleste.v1';
     const valid = (name, score) => /^[A-Z ]{1,11}$/.test(name) && /^[0-9]{6}$/.test(score);
     const field = (src, offset, n) => String.fromCharCode(...src.slice(offset,offset+n)).split('\0')[0];
     mem.fill(0, ctl, save+size);
     try {
         const bytes = JSON.parse(localStorage.getItem(key));
-        if (Array.isArray(bytes) && bytes.length===size && bytes[0]===161 &&
+        if (Array.isArray(bytes) && (bytes.length===232 || (bytes.length===size && bytes[232]<=3)) && bytes[0]===161 &&
             bytes.every(v=>Number.isInteger(v) && v>=0 && v<=255) &&
             bytes.slice(1,4).every(v=>v===0 || v===1) &&
             Array.from({length:12},(_,i)=>4+19*i).every(p=>

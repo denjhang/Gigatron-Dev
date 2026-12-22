@@ -39,6 +39,9 @@ def scope():
         label('.seed');COPYN(128);COPYN(128);DBNE(R12,'.seed')
         switch(1);RET()
 
+        label('unpacked');LD(R9);XORI(7);JNE('cacheSheet')
+        switch(1);PUSH();CALLI('prepare_flames');POP();LDI(0);JEQ('cacheSheet')
+
     def bank_copy():
         # Called from bank 1 with a common-RAM source or destination.
         nohop();label('bank_copy')
@@ -73,10 +76,28 @@ def scope():
         nohop();label('copyMatch');MOVW(T3,R16);LDW(T2);SUBW(R15);STW(T3);LDW(R14)
         label('.ref');COPY();BNE('.ref')
         MOVW(R16,T3);LDI(0);JEQ('.token')
-        label('unpacked');switch(3)
+        label('cacheSheet');switch(3)
         MOVIW(0x1000,T3);MOVIW(0xbc00,T2);MOVQB(53,R12)
         label('.cache');COPYN(128);COPYN(128);DBNE(R12,'.cache')
         switch(1);RET()
+
+    def flames():
+        # Expand the title palette once before publishing the menu.
+        # The decoded clean sheet in bank 3 is 112 bytes per row.
+        nohop();label('prepare_flames')
+        MOVIW(0x1000+12*112,R8);MOVIW(0x1000+34*112,R9)
+        MOVIW(0x1000+48*112,R10)
+        label('.heat')
+        PEEKV(R8);STW(R11);BEQ('.staticColor');SUBI(32);BGE('.staticColor')
+        for i in range(3):
+            LDW(R11);ADDWI('heat'+str(i));PEEK();ST(R12)
+            LDW(R9)
+            if i:ADDHI(i*7)
+            POKEA(R12)
+        BRA('.advanceHeat')
+        label('.staticColor');LDW(R9);POKEA(R11);ADDHI(7);POKEA(R11);ADDHI(7);POKEA(R11)
+        label('.advanceHeat');INCV(R8);INCV(R9);LDW(R9);SUBW(R10)
+        BNE('.heat');RET()
 
     def wings():
         # T3 is just past the 112-pixel centre. Continue the phone tile
@@ -97,9 +118,7 @@ def scope():
         MOVW(R8,T2);MOVW(R9,T3)
         label('.in');COPYN(112)
         LDW(R15);BLT('.narrow');CALLI('wings')
-        label('.narrow');MOVQB(24,T2);LDW(T2);ADDHI(255);STW(T2);LD(T2+1);SUBI(16);BGE('.front')
-        MOVQB(127,T2+1)
-        label('.front')
+        label('.narrow');MOVQB(24,T2);LDW(T2);ADDHI(255);STW(T2)
         LDW(T3);SUBI(224);STW(T3);ADDWI(0x4400);BGE('.more')
         MOVIW(0xefa0,T3)
         label('.more');DBNE(R10,'.in')
@@ -239,9 +258,24 @@ def scope():
         LDWI('saved');DEEK();BEQ('.clean');STW(R12);MOVIW(0x0e0e,R11)
         LDI(0);JEQ('.blitOld')
         label('.ordinary')
-        MOVW(R8,R12);DEEKV(R9);STW(R11);CALLI('uncover')
-        LDXW(R16,'saved');BEQ('.clean')
-        CALLI('retire')
+        MOVW(R8,R12);DEEKV(R9);STW(R11)
+        LDXW(R16,'saved');BEQ('.first')
+        STW(R14);SUBW(R8);STW(R15)
+        # Small translations of an unchanged box need one layer scan.
+        ADDWI(0x100c);STW(R17);LDWI(0xe0e0);ANDW(R17);BNE('.twice')
+        LDXW(R16,'extent');XORW(R11);BNE('.twice')
+        LDSB(R15);BGE('.width');INC(R15+1);LD(R14);ST(R12)
+        LDI(0);SUBW(R15);ANDI(255)
+        label('.width');ADDW(R11);ST(R11)
+        LDSB(R15+1);BGE('.height');LD(R14+1);ST(R12+1);LDI(0);SUBW(R15+1);ANDI(255)
+        label('.height');ADDW(R11+1);ST(R11+1)
+        LD(R11);SUBI(32);BGT('.wideMove')
+        CALLI('uncover')
+        LDXW(R16,'saved');STW(R12);LDXW(R16,'extent');STW(R11)
+        LDI(0);JEQ('.blitOld')
+        label('.wideMove');MOVW(R8,R12);DEEKV(R9);STW(R11)
+        label('.twice');CALLI('uncover');CALLI('retire');POP();RET()
+        label('.first');CALLI('uncover')
         label('.clean');POP();RET()
 
     def retire():
@@ -263,16 +297,16 @@ def scope():
         LD('videoY');SUBW(R17);BLT('.lastLook');BRA('.safe')
         label('.replaceNow');LD(R16);SUBI(20);BLT('.spriteWait')
         SUBI(6);BGE('.downWait')
-        MOVIW(111+256*141,R18);BRA('.hold')
-        label('.downWait');MOVIW(36+256*52,R18);BRA('.hold')
+        MOVIW(101+256*131,R18);BRA('.hold')
+        label('.downWait');MOVIW(50+256*68,R18);BRA('.hold')
         label('.spriteWait');LD(R16);SUBI(4);BLT('.guard')
         SUBI(8);BGE('.guard')
         LD(R11+1);SUBI(16);BGT('.largeWait')
         LD(R12+1);SUBI(108);BGT('.seamWait')
-        MOVIW(108+256*142,R18);BRA('.hold')
+        MOVIW(99+256*133,R18);BRA('.hold')
         label('.seamWait');MOVIW(150+256*184,R18);BRA('.hold')
         label('.largeWait');MOVIW(158+256*214,R18);BRA('.hold')
-        label('.guard');MOVIW(108+256*140,R18)
+        label('.guard');MOVIW(100+256*132,R18)
         label('.hold');CALLI('watch_beam')
         label('.safe')
         MOVW(R12,T2);LDI(0);STXW(R16,'saved')
@@ -463,8 +497,7 @@ def scope():
         label('.moving');LD(R16);SUBI(2);BLT('.force')
         SUBI(10);BGE('.force')
         LDXW(R16,'lastShape');XORW(R9);BNE('.record')
-        LDXW(R16,'saved');SUBW(R8);ADDWI(0x200);STW(R14);ANDI(255);BNE('.record')
-        LD(R14+1);SUBI(5);BGE('.record')
+        LDXW(R16,'saved');XORW(R8);BNE('.record')
         label('.same');LD(R16);ADDI(2);ST('used');RET()
         label('.record');LDW(R9);STXW(R16,'lastShape')
         label('.force');PUSH();CALLI('swap')
@@ -540,10 +573,7 @@ def scope():
         nohop();label('rivals');PUSH()
         for i in range(4):
             LDWI(v('foe')+8*i+3);PEEK();BEQ('.absent'+str(i))
-            LDWI('parity');PEEK();ANDI(1);BEQ('.refresh'+str(i))
-            LDWI(v('saved')+4+2*i);DEEK();BEQ('.refresh'+str(i))
-            MOVQB(6+2*i,'used');BRA('.nextFoe'+str(i))
-            label('.refresh'+str(i));MOVIW(v('foe')+8*i,R11);CALLI('rival')
+            MOVIW(v('foe')+8*i,R11);CALLI('rival')
             BRA('.nextFoe'+str(i))
             label('.absent'+str(i));CALLI('absent')
             label('.nextFoe'+str(i))
@@ -551,7 +581,6 @@ def scope():
         # Refresh just the opaque spans after an enemy draw. This does not
         # take another background save or expose a hole in the landscape.
         LDWI('ground');PEEK();BEQ('.clear')
-        LDWI('parity');PEEK();ANDI(1);BNE('.clear')
         LDWI(v('saved')+2);DEEK();BEQ('.clear');STW(R8)
         MOVIW(v('shot1a')+2,R9)
         LD(R8+1);SUBI(114);BGT('.wrapBadge')
@@ -609,15 +638,6 @@ def scope():
             if n<3:LDWI('paired');PEEK();XORI(n+1);BEQ(tag)
             LDWI(v('fire' if n<3 else 'balls')+2*(n%3));DEEK();STW(R8)
             LD(R8+1);BEQ(tag)
-            LDWI('parity');PEEK();ANDI(1)
-            (BNE if n<3 else BEQ)('.fresh'+str(n))
-            LDWI(v('saved')+20+2*n);DEEK();BEQ('.fresh'+str(n))
-            if n<3:
-                # The cropped launch sprite has to clear the pilot before
-                # the next roll, regardless of the regular bolt cadence.
-                LDWI(v('extent')+21+2*n);PEEK();XORI(7);BEQ('.fresh'+str(n))
-            MOVQB(22+2*n,'used');BRA('.nextBolt'+str(n))
-            label('.fresh'+str(n))
             if n<3:CALLI('bullet')
             else:CALLI('pellet')
             BRA('.nextBolt'+str(n));label(tag);CALLI('absent')
@@ -673,9 +693,9 @@ def scope():
         code.append(('DATA','seamTable' if seam else 'leafTable',table(seam),2*(FORWARD-129),2))
     for page,raw in RUNS.items():
         code.append(('CODE','leaf'+str(page),leaf(page,raw)))
-    for name in ('lastMusic','turn','grace','lives','player_left','player_right','player_0','player_1','tip','paired','ground','shot1a','patches','fire','balls','ships','blast','foe','parity','redraw','px','py','orb','arm1_0','weapon','power','shot01_m','tekidan0','twin','triple','saved','lastShape','extent','ringTable','origin','phase'):
+    for name in ('heat0','heat1','heat2','lastMusic','turn','grace','lives','player_left','player_right','player_0','player_1','tip','paired','ground','shot1a','patches','fire','balls','ships','blast','foe','redraw','px','py','orb','arm1_0','weapon','power','shot01_m','tekidan0','twin','triple','saved','lastShape','extent','ringTable','origin','phase'):
         code.append(('IMPORT',name))
-    for name,fn in [('fly_shots',fly_shots),('pilot',pilot),('absent',absent),('ready',ready),('swap',swap),('retire',retire),('watch_beam',watch_beam),('uncover',uncover),('overlap',overlap),('cascade',cascade),('hit_shot',hit_shot),('rivals',rivals),('rival',rival),('object',obj),('behind',behind),('lift',lift),('bolts',bolts),('mend',mend),('bullet',lambda:pellet(True)),('pellet',lambda:pellet(False)),('dispatch',dispatch),('features',features),('audio_start',install),('music_irq',irq),
+    for name,fn in [('prepare_flames',flames),('fly_shots',fly_shots),('pilot',pilot),('absent',absent),('ready',ready),('swap',swap),('retire',retire),('watch_beam',watch_beam),('uncover',uncover),('overlap',overlap),('cascade',cascade),('hit_shot',hit_shot),('rivals',rivals),('rival',rival),('object',obj),('behind',behind),('lift',lift),('bolts',bolts),('mend',mend),('bullet',lambda:pellet(True)),('pellet',lambda:pellet(False)),('dispatch',dispatch),('features',features),('audio_start',install),('music_irq',irq),
                     ('map_rows',rotate),('erase',erase),('stamp',stamp),('pose',pose),
                     ('save_patch',lambda:patch(False)),('restore_patch',lambda:patch(True))]:
         code.extend([('EXPORT',name),('CODE',name,fn)])

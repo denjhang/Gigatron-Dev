@@ -94,6 +94,31 @@ function soundTest(){
     tap(DOWN);tap(DOWN);at(1);
 }
 until(()=>get('page')===1,115);scan(0,8);at(1);snap('start');
+// Only the interior of the title changes. Check the six SMS palette steps
+// in VRAM after each completed paint, including the logo and credits.
+const panels=new Set();
+const ribbon=(first,h)=>Array.from({length:h},(_,j)=>{
+    const p=ram[256+2*(first+j)]*256;
+    return Buffer.from(ram.slice(p,p+160)).toString('hex');
+}).join('');
+const logo=ribbon(3,9),credits=ribbon(99,21);
+assert.ok(!/^0+$/.test(logo) && !/^0+$/.test(credits));
+assert.match(ribbon(12,6),/^0+$/,'gap between Gigatron and ALESTE');
+for(const row of [99,106]){
+    const pixels=Buffer.from(ribbon(row,5),'hex');
+    assert.ok(pixels.includes(63) && pixels.every(p=>!p || p===63),'white copyright');
+}
+const flames=[];
+for(let i=0;i<12;i++){
+    const old=get('flame');
+    until(()=>old!==get('flame'),12);
+    const mask=ribbon(20,14);
+    flames.push(mask);panels.add(mask);
+    assert.equal(ribbon(3,9),logo);assert.equal(ribbon(99,21),credits);
+    snap('flame'+i);
+}
+assert.equal(panels.size,4);
+assert.deepEqual(flames.slice(0,6),flames.slice(6));
 soundTest();
 tap(UP);at(1,6);tap(A);at(6);tap(START,90);at(1);
 tap(DOWN);tap(A);at(2);tap(A);at(7);snap('scores');
@@ -101,6 +126,15 @@ for(let j=0;j<6;j++)tap(DOWN);
 at(7,6);snap('last');tap(B);tap(DOWN);tap(A,145);at(9,1);assert.equal(ram[0xec00],0);
 tap(B);at(2,1);tap(DOWN);tap(A);at(9);assert.equal(ram[0xec00],2);
 tap(B);tap(B);at(1,1);tap(DOWN);tap(A);at(3);snap('options');
+for(const [key,value] of [[2,1],[2,2],[2,3],[2,3],[1,2],[1,1],[1,0],[1,0]]){
+    tap(key);at(3);assert.equal(ram[0xede8],value);
+    for(let i=0;i<64;++i){
+        const wave=0x700+4*i;
+        assert.ok([8*value,63].includes(ram[wave]));
+        assert.equal(ram[wave+2],i<32?63:8*value);
+    }
+    if(value===2)snap('volume2');
+}
 tap(A);assert.equal(ram[0xed01],1);
 for(let i=1;i<=4;i++)assert.equal(ram[i*256+250],127);
 tap(A);tap(DOWN);tap(A);assert.equal(ram[0xed02],1);

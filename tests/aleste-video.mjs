@@ -47,6 +47,16 @@ function mask(name){
     return shape;
 }
 const pilots=['player_0','player_left','player_right','player_1'].map(mask);
+// Roll leaves the nose on the longitudinal axis and lowers one wing.
+const silhouette=points=>points.map(([p])=>p).sort((a,b)=>a-b);
+const nose=points=>silhouette(points).filter(p=>p<2*160);
+const [neutral,left,right]=pilots;
+assert.deepEqual(nose(left),nose(neutral));
+assert.deepEqual(nose(right),nose(neutral));
+assert.deepEqual(silhouette(right),silhouette(left.map(([p])=>[p-p%160+13-p%160])));
+const lowWing=left.filter(([p])=>p%160<=2);
+const highWing=left.filter(([p])=>p%160>=11);
+assert.ok(lowWing.length && highWing.length && Math.min(...silhouette(lowWing))>Math.min(...silhouette(highWing))+160);
 const terrain=ram.subarray(0x1bc00,0x20000);
 const out=new Uint8Array(112*160);
 const frames=[], moves=[];
@@ -86,9 +96,8 @@ function camera(){
     }
     return top;
 }
-// The four pools share a single video page ring. An actor can remain on
-// its last painted page while the logic advances. Search both logical
-// and still resident positions, but score only actual VGA pixels.
+// Observe what reached VGA during partial paints, then independently
+// compare every finished frame's slots to the simulated positions.
 const sprites=['','zako1','zako2','zako3','zako4','zako5_0','zako6','zako7','zako8','zako9_0','hodai_base'];
 let masks;
 function loadMasks(){
@@ -131,6 +140,60 @@ function objects(){
         if(ram[p+1])o.push(ram[p]+(linked?2:0),(ram[p+1]-16-get("phase")+112)%112);
     }
     return a;
+}
+const motion={};
+let priorX,priorTurn;
+const lateral={checks:0,stall:0};
+function auditPoses(){
+    const py=get('py');
+    const check=(kind,i,x,y)=>{
+        const p=symbols.saved+2*i;
+        const r=motion[kind]??={samples:0,stale:0};
+        ++r.samples;
+        if(x!==ram[p] || 16+(get('phase')+y)%112!==ram[p+1]){
+            if(process.env.TRACE && !r.stale)console.log('stale',get('draws'),kind,i,x,y,ram[p],(ram[p+1]-16-get('phase')+112)%112);
+            ++r.stale;
+        }
+    };
+    check('pilot',0,get('px')+1,py+1);
+    // jsSMS moves by two or three pixels on every held lateral step.
+    // Compare displacements per submission separately from wall-clock FPS.
+    const turn=get('turn'),px=get('px');
+    if(turn===priorTurn && (turn===1 || turn===2) && priorX>=3 && priorX<=141){
+        ++lateral.checks;
+        if(![2,3].includes((px-priorX)*(turn===1?1:-1)))++lateral.stall;
+    }
+    priorX=px;priorTurn=turn;
+    if(ram[symbols.item+1])check('item',1,get('item')+(get('capsule')?1:4),ram[symbols.item+1]+1);
+    for(const [kind,j,x,y] of objects()){
+        if(kind==='enemy')check(kind,2+j,x,y);
+        if(kind==='balls')check(kind,13+j,x,y);
+        if(kind==='fire' && get('paired')!==j+1){
+            let top=y;
+            if(get('power')<4 && py-y<19){
+                if(py-y<10){if(y>=4)top-=4;}
+                else if(py===93)top+=2;
+            }
+            check(kind,10+j,x,top);
+        }
+    }
+    for(let j=0;j<get('slots');j++){
+        const p=symbols.orb+5*j;
+        if(!ram[p+1])continue;
+        if(!j && get('paired')){
+            let y=ram[p+1]+1;
+            if(py-ram[p+1]<=19){
+                if(y>=4 && py-y<10)y-=4;
+                else if(py===93)y+=2;
+            }
+            check('orb',6,ram[p]+3,y);
+        }else{
+            const w=ram[symbols.extent+12+j*2],h=ram[symbols.extent+13+j*2];
+            let x=ram[p]+8-(w>>1),y=ram[p+1]+8-(h>>1);
+            if(get('shape')+256*ram[symbols.shape+1]===symbols.arm1_0 && ram[p+3] && ram[p+2]<=1)x+=ram[p+3]>127?-6:6;
+            check('orb',6+j,Math.max(0,Math.min(160-w,x)),Math.max(0,Math.min(107-h,y)));
+        }
+    }
 }
 let snapshots=[];
 const reports={};
@@ -251,7 +314,7 @@ for(let n=-200;n<count;n++){
         clocks++;
         if(ram[symbols.draws]!==lastDraw){
             lastDraw=ram[symbols.draws];
-            snapshots.push(objects());if(snapshots.length>2)snapshots.shift();if(n>=0)frames.push(n);
+            snapshots.push(objects());if(snapshots.length>2)snapshots.shift();if(n>=0){frames.push(n);auditPoses();}
         }
         if(end)break;
     }while(clocks<=104200);
@@ -279,7 +342,10 @@ const target=ram[symbols.soundZp+14]?30:25;
 const fps=60*frames.length/count;
 console.log(JSON.stringify({vertical,target,count,fps,draws:frames.length,drawGaps:gaps(frames),
     moves:moves.length,scrollGaps:gaps(moves),steps,logicTicks,logicHz:60*logicTicks/count,
-    pixelsPerSecond:60*steps/count,margin,dark,stats,reports}));
+    motion,lateral,pixelsPerSecond:60*steps/count,margin,dark,stats,reports}));
+for(const [kind,r] of Object.entries(motion))assert.equal(r.stale,0,'stale '+kind);
+assert.ok(Math.abs(logicTicks-frames.length)<=1,'every draw must advance simulation');
+assert.ok(lateral.checks && !lateral.stall,'continuous lateral motion');
 assert.equal(margin+dark,0);
 assert.ok(moves.length && frames.length && steps>0);
 for(const s of stats){
@@ -292,7 +358,7 @@ for(const type of ['enemy','fire','orb','balls'])assert.ok(reports[type]?.sites>
 assert.equal(reports.enemy.lost,0,'unmatched enemy');
 if(process.argv.includes('--target')){
     const failures=[];
-    if(fps<target || moves.length+1<count*target/60)failures.push('FPS');
+    if(fps<target || logicTicks+1<count*target/60 || moves.length+1<count*target/60)failures.push('FPS');
     if(gaps(moves).max>Math.ceil(60/target) || gaps(moves).short)failures.push('cadence');
     for(const [name,r] of Object.entries(reports))if(r.lost)failures.push(name);
     assert.deepEqual(failures,[],'strict video acceptance');

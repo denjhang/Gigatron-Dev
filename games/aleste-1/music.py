@@ -20,7 +20,9 @@ def gtkey(p):
     return (k&127)+((k>>7)<<8) if k<16384 else 0
 
 def volume(g):
-    return 127-(13+round(43*(10**((g-15)/10)-.04)/.96)) if g else 127
+    # Contra P9's DAC curve. Preserve PSG rests and the first audible step.
+    def pulse(v):return v/(8128+100*v)
+    return 127-(13+round(50*(pulse(g)-pulse(1))/(pulse(15)-pulse(1)))) if g else 127
 
 def binary(n):
     return pack('<H',n)

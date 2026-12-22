@@ -17,12 +17,14 @@ for(let i=0;i<12;i++){
     const start=save+4+i*19;
     ram.set(Buffer.from('GT'),start);ram.set(Buffer.from('021000'),start+12);
 }
+ram[save+232]=2;
 ram[ctl+2]++;
 service();
 ram.fill(0);
 service=alesteHost(cpu,data);
 assert.deepEqual([...ram.slice(save,save+4)],[161,1,0,1]);
 assert.equal(ram[save+240],65);
+assert.equal(ram[save+232],2);
 let calls=0;
 globalThis.location={hostname:'localhost'};
 globalThis.fetch=async (url,options)=>{

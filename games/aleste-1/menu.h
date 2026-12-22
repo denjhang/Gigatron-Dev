@@ -29,7 +29,7 @@ static char *about[]={"ALESTE / POWER STRIKE","1988  2003  AIKY","2003  SQUARE E
     "MACROSPACE","NOKIA  1.02","JOYES  MUYEN","GT  MODE 2"};
 static const byte options[]={0,7,3,2,0,0,0,0,0,0,4,0,5};
 typedef struct {char name[12],score[7];} Entry;
-typedef struct {byte magic,mute,noVibe,fresh;Entry best[10],last,upload;} Records;
+typedef struct {byte magic,mute,noVibe,fresh;Entry best[10],last,upload;byte attenuation;} Records;
 #define records (*(Records *)0xed00)
 #define remote ((Entry *)0xec10)
 #define status (*(volatile byte *)0xec00)
@@ -63,6 +63,17 @@ static void banner(const char *s)
     SYS_Fill(0x0800,0,0x08a0);
     print(81-2*strlen(s),8,60,s);
 }
+/* The ROM adds wavA then saturates at 63. Raise only the low half
+   of each pulse and the low noise samples. No per-note mixing cost. */
+static void volume(void)
+{
+    byte i,low=records.attenuation<<3;
+    for(i=0;i<64;i++){
+        byte *wave=(byte *)(0x700+4*i);
+        if(wave[0]!=63)wave[0]=low;
+        if(i>=32)wave[2]=low;
+    }
+}
 static void row(byte n,byte i)
 {
     byte k=0;
@@ -74,7 +85,10 @@ static void row(byte n,byte i)
             print(41,base+n,63,menu[13+i]);
             print(105,base+n,15,v==0?"0":v==1?"1":"2");return;
         }
-    }else k=i==0?9+records.mute:i==1?11+records.noVibe:i==2?3:13;
+    }else if(!i && !records.mute){
+        center(n,n==16?63:42,"VOLUME  ");
+        print(92,base+n,15,"4\0003\0002\0001"+2*records.attenuation);return;
+    }else k=i==0?10:i==1?11+records.noVibe:i==2?3:13;
     center(n,n==16?63:42,menu[k]);
 }
 static byte limit;
@@ -123,9 +137,13 @@ static void panel(void)
 static void open_page(byte p,byte index)
 {
     page=p;cursor=index;idle=0;
+    if(title)SYS_Fill(0x1000,0,0x04a0);
     if(p==PAUSE)banner("PAUSED    START TO RESUME");
     else if(p==NAME)banner("EDIT NAME    A SAVE    B SKIP");
-    else if(p==HOME)banner("POWER STRIKE");
+    else if(p==HOME){
+        SYS_Fill(0x0800,0,0x08a0);
+        refill(POS(24,19),0xbc00+112*88,9,65535u);
+    }
     else if(p==LOCAL && records.last.score[0])banner(records.last.score);
     else banner(p==SCORES?menu[1]:p==OPTIONS?menu[2]:p==HELP?menu[3]:p==ABOUT?menu[4]:
                 p==LOCAL?menu[6]:p==ONLINE?menu[7]:p==UPLOAD?menu[8]:p==SPECIAL?"SPECIAL":"ALESTE");
@@ -141,9 +159,6 @@ static void home(void)
     demo=paused=0;title=1;validHud=0;
     background(7,1);
     base=56;
-    SYS_Fill(POS(16,109),0,0x1380);
-    print(51,111,60,"A OK     B BACK");
-    print(47,119,63,"2003  SQUARE ENIX");
     open_page(HOME,0);
     sync_keys();
 }
@@ -345,7 +360,7 @@ static void test_open(void)
     byte i;
     blank();page=SOUND_TEST;cursor=0;
     test_archive(0);
-    scene(0);
+    scene(0,0);
     test_tail(1);
     for(i=0;i<30;i++)bank_copy(0xf100+128*i,0x4500+128*i,128,192);
     SYS_Fill(0x1000,0,0x70a0);
@@ -392,6 +407,11 @@ static void choose(byte k)
     }
     if(!(k&(OK|BACK|buttonLeft|buttonRight)))return;
     if(page==EXIT){home();return;}
+    if((page==OPTIONS || page==PAUSE) && !cursor && (k&(buttonLeft|buttonRight))){
+        if(k&buttonLeft){if(records.attenuation<3)++records.attenuation;}
+        else if(records.attenuation)--records.attenuation;
+        records.mute=0;volume();++dirty;panel();return;
+    }
     if(!n || (k&(BACK|buttonLeft))){
         if(page==HOME)return;
         if(page==PAUSE)resume();
@@ -477,6 +497,7 @@ static void crawl(byte k)
         grow+=8;pending=6;fruit();
     }
 }
+static byte flame,flameTime;
 static void menu_tick(void)
 {
     byte now=gameFrame,dt=now-menuTime,k=edges;
@@ -500,6 +521,13 @@ static void menu_tick(void)
     if(k || held)idle=0;
     else if(page==HOME && (idle+=dt)>=idleLimit){begin(1);return;}
     if(k)choose(k);
+    else if(page==HOME && (byte)(now-flameTime)>=8){
+        static const unsigned frames[]={0xbc00+112*25,0xbc00+112*47,0xbc00+112*25,
+            0xbc00+112*63,0xbc00+112*79,0xbc00+112*63};
+        flameTime=now;
+        refill(POS(24,41),frames[flame],14,65535u);
+        if(++flame==6)flame=0;
+    }
 }
 /* Predict incoming fire six logic ticks ahead. Use the same directional
    input and cooldowns as a human, including during recovery. */
