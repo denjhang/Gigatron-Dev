@@ -683,3 +683,11 @@ Applied [LB3361's stack recommendation](https://forum.gigatron.io/viewtopic.php?
 Built upstream gigatron-lcc bc2964fa with MSYS2 UCRT64. On Windows, set LCCDIR to the absolute compiler build directory for make and materialize the four map512k assembly symlinks if Git checked them out as text. The 2.7 linker could place fan_result at $0600 below its $a839 bound and fail an assertion. Splitting earlier segments at page boundaries in the game overlay kept fan_result at $a839 with both linkers. No compiler patch was needed.
 
 Rebuilt Mode 1, Mode 2 and the reference target with both toolchains. Forcing a $7ffc default before the Mode 1 overlay reproduced the same linked bytes for each compiler. The 650-refresh stack tests saw banks 1, 2 and 3 and minima of $ff34 in Mode 1 and $ff44 in Mode 2. The 2.7 demo tests each ran for 9,800 refreshes with six damage-free wins, a perfect bonus, no scanout or audio clock failures, no projectile trails and a silent PERFECT tail. The Chen reference replay reported zero pixel differences. The 2.6.37 builds still match Preview 5. The 2.7 builds remain separate test artifacts. No physical hardware test was performed.
+
+## 2026-12-23 - GT Kung Fu Preview 6
+
+Rebuilt the two playable GT1 files with GLCC 2.7 at bc2964fa and checked the browser downloads against the binaries in the release. Mode 2 is 64,167 bytes and Mode 1 is 65,192 bytes. Captured ten Mode 1 screenshots over 8,740 refreshes. The Wang and bonus frames changed.
+
+Both modes completed 101 wins with no damage and 20 perfect bonus rounds each. The controller tests checked the 99 to 00 to 01 transition and exit on Start. The ten-minute Mode 1 scanout test recorded 35,988 refreshes, 6,755 monitored transfers and 1,882 complete grounded score samples. It found no split transfers, missed audio updates or residual pulse tones. The chain, projectile, title and wall checks also passed. These are emulator results.
+
+The release archive contains both GT1 files, source, build scripts, the web frontend, ten PNGs and nine JSON reports keyed to the released binaries. The game ROM, development ROM and toolchain are external dependencies.
