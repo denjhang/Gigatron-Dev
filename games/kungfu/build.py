@@ -1,6 +1,6 @@
 from pathlib import Path
 from functools import lru_cache
-import hashlib, zipfile, json, runpy, shutil, subprocess
+import hashlib, zipfile, json, os, runpy, shutil, subprocess
 from PIL import Image
 import sample
 import menu
@@ -15,6 +15,12 @@ mode=2 if opts.reference else opts.mode
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 PROJECT = ROOT.parents[2]
+glcc_root = Path(os.environ.get('GLCC_ROOT', PROJECT/'toolchain/glcc-20251127-2.6.37')).resolve()
+cc = glcc_root/'lib/gigatron-lcc/glcc'
+if not cc.is_file():
+    raise SystemExit(f'GLCC driver not found at {cc}. Set GLCC_ROOT to the installation prefix.')
+# The Python driver can otherwise pick up another installation's tools.
+os.environ['LCCDIR'] = str(cc.parent)
 OUT = ROOT / 'build/kungfu'
 OUT.mkdir(parents=True, exist_ok=True)
 MATCH = OUT / 'match'
@@ -759,22 +765,43 @@ if not opts.reference:
 (OUT/'game.c').write_text(f'#define VIDEO_MODE {mode}\n#define REFERENCE {int(opts.reference)}\n'+(HERE/'game.c').read_text())
 (OUT/'audio.s').write_text(f'REFERENCE={opts.reference};VIDEO_MODE={mode}\n'+(HERE/'audio.s').read_text())
 (OUT/'draw.s').write_text(f'REFERENCE={opts.reference};VIDEO_MODE={mode}\nORIGINS={origins!r}\nMASKS={masks!r}\nMIRRORS={mirrors!r}\nSPARKS={sparks!r}\nINLINE={inline!r}\n'+(HERE/'draw.s').read_text())
-shutil.copy(ROOT/'games/block-shooter/game.ovl',OUT)
+# Keep the shared 64K segments. Only Kung Fu owns this stack override.
+# GLCC 2.6 reads initsp, while the newer linker reads args.initsp.
+overlay = OUT/'game.ovl'
+shared_map = (ROOT/'games/block-shooter/game.ovl').read_text()
+overlay.write_text(shared_map + """
+# GLCC 2.7 can round a PLACE lower bound down to the next page of
+# an earlier segment. Split those segments up to the IRQ mirror so
+# a page crossing cannot satisfy a request for a later address.
+if hasattr(args, 'initsp'):
+    base_segments = map_segments
+    def map_segments():
+        for start, end, flags in base_segments():
+            while start < end and start < 0xc800:
+                stop = min(end, (start | 255) + 1)
+                yield start, stop, flags
+                start = stop
+            if start < end:
+                yield start, min(end, 0xff00), flags
+
+args.initsp = initsp = 0xfffc
+""")
 if not opts.reference:
-    with (OUT/'game.ovl').open('a') as ovl:
-        print("""
+    mirrored = ('pulse0','pulse1','pulseGain','song13','song14','song15','song16','effects',
+                'fx1','fx2','fx3','fx4','fx5','fx7','fx9','fx10','fx11','fx12','song20','song21','fx22')
+    with overlay.open('a') as ovl:
+        print(f"""
 def map_place(module,names):
     # Preserve the Mode 2 combat loop's page boundaries. Moving a
     # page hop can alter which pad edge reaches an attack window.
     fixed=[('PLACE','fan_result',0xa839,0xbfff)] if 'fan_result' in names else []
     return fixed+[('PLACE',name,0xc800,0xdfff) for name in names
-            if name in ('pulse0','pulse1','pulseGain','song13','song14','song15','song16','effects','fx1','fx2','fx3','fx4','fx5','fx7','fx9','fx10','fx11','fx12','song20','song21','fx22')]
+            if name in {mirrored!r}]
 """,file=ovl)
 compile_gt1 = runpy.run_path(str(ROOT/'scripts/build.py'))['compile_gt1']
 staging=OUT/'assembled'
 staging.mkdir(exist_ok=True)
 compile_gt1.__globals__['BUILD'] = staging
-cc = PROJECT/'toolchain/glcc-20251127-2.6.37/lib/gigatron-lcc/glcc'
 compile_gt1(cc,OUT,'kungfu','game.ovl',['game.c','draw.s','audio.s'])
 
 target=staging/'kungfu.gt1'
@@ -810,16 +837,34 @@ print('With atlas:',target.stat().st_size)
 
 sidecar=target.with_suffix('.gt1.map.json')
 layout=json.loads(sidecar.read_text())
-if mode==1:
-    # The compiler shares upper RAM with the downward-growing stack.
-    # Crossing $ff00 can corrupt stage selection on a deep call.
-    assert max(f['end'] for f in layout['fragments'])<=0xff00,'Mode 1 stack reserve'
+# Check the emitted startup stub before replacing any working binary.
+# The map64k entry starts with LDWI $fffc followed by STW SP ($1c).
+entry = int.from_bytes(gt[-2:], 'big')
+pos = 0
+while pos < len(gt)-3:
+    start = int.from_bytes(gt[pos:pos+2], 'big')
+    size = gt[pos+2] or 256
+    pos += 3
+    if start <= entry < start+size:
+        ip = pos+entry-start
+        if gt[ip:ip+5] != bytes.fromhex('11 fc ff 2b 1c'):
+            raise SystemExit('Unexpected GLCC startup code. Expected LDWI $fffc and STW SP.')
+        break
+    pos += size
+else:
+    raise SystemExit('Missing GT1 entry point')
+if any(f['end']>0xff00 for f in layout['fragments']):
+    raise SystemExit('GLCC placed a fragment inside the reserved stack page $ff00-$ffff')
 if not opts.reference:
     # init_masks shadows the IRQ's banked code and data in bank 3.
-    by_name={v['name']:v for v in layout['fragments']}
-    for key in ('pulse0','pulse1','pulseGain','song13','song14','song15','song16','effects','fx1','fx2','fx3','fx4','fx5','fx7','fx9','fx10','fx11','fx12','song20','song21','fx22'):
-        v=by_name[key]
-        assert 0xc800<=v['start']<v['end']<=0xe000,(key,v)
+    missing = set(mirrored)
+    for frag in layout['fragments']:
+        if frag['name'] in mirrored:
+            if not 0xc800 <= frag['start'] < frag['end'] <= 0xe000:
+                raise SystemExit(f'Audio fragment outside bank 3 mirror: {frag}')
+            missing.discard(frag['name'])
+    if missing:
+        raise SystemExit(f'Missing audio fragments: {sorted(missing)}')
 layout['sha256']=hashlib.sha256(target.read_bytes()).hexdigest()
 sidecar.write_text(json.dumps(layout,indent=2)+'\n')
 name='kungfu-ref.gt1' if opts.reference else f'kungfu-m{mode}.gt1'

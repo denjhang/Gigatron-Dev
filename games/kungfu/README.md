@@ -49,6 +49,35 @@ The first build uses WebNES to capture source frames, audio events and character
 | `--trial` | `kungfu-m2.gt1` | Test changes without replacing the watched `kungfu.gt1` |
 | `--reference` | `kungfu-ref.gt1` | Mode 2 comparison build with the original 40 demo instructions and audio lead-in |
 
+### GLCC and the 128K memory map
+
+Use GLCC 2.6.37 to reproduce the Preview 5 checksums. The current branch also builds with [GLCC 2.7 at bc2964fa](https://github.com/lb3361/gigatron-lcc/commit/bc2964fa0c8db2c4ee850400c102c26c059e4e5b). To select a second installation, set `GLCC_ROOT` to the directory that contains `lib/gigatron-lcc/glcc`. The game build sets `LCCDIR` for the compiler process so the Python driver finds the matching tools on Windows.
+
+For example, in PowerShell with GLCC 2.7 installed under `build/glcc-current`, run these commands from this branch.
+
+```powershell
+$env:GLCC_ROOT = (Resolve-Path ./build/glcc-current).Path
+python games/kungfu/build.py --trial
+python games/kungfu/build.py --mode 1
+node tests/kungfu-controls.mjs --stack
+node tests/kungfu-controls.mjs --mode1 --stack
+```
+
+**The game requires 128K7.** The linker uses `-map=64k` for the address space visible to the CPU. The drawing routines switch the upper 32 KiB explicitly. Bank numbers below refer to the two bank select bits of the expander.
+
+| Memory | Contents |
+| --- | --- |
+| Common RAM below `$8000` | Startup, bank switching routines, interrupt entry and video memory. The linker leaves `$0800-$7fff` to the game. |
+| Bank 1 | Main program, game state and C stack. The stack grows down from `$fffc`. |
+| Bank 2 | Title and arena rows, opponent graphics and saved sprite cells. |
+| Bank 3 | Poses, reflected sprites, masks and demo inputs. The playable builds also copy the audio code and data at `$c800-$dfff` here for interrupt access. |
+
+Following [LB3361's advice](https://forum.gigatron.io/viewtopic.php?p=4889#p4889), the generated `game.ovl` sets both `initsp` and `args.initsp` to `0xfffc`. GLCC 2.7's separate `128k` map starts the stack at `0x7ffc`, inside this game's video allocation. The routines in [draw.s](draw.s) save the bank selection in R23, use no C stack while another bank is active and restore the selection before returning.
+
+The build checks the startup instructions, reserves `$ff00-$ffff` and checks every fragment of the mirrored audio symbols. The two stack tests sample the stack pointer at vCPU instruction boundaries for 650 refreshes from boot. They cover the title, both expansion banks and the start of the demo.
+
+The 2.7 builds produce different GT1 checksums. In the 9,800-refresh opening test, both modes cleared six fights without damage and scored 10/10 in the bonus round. Mode 2 showed 27.82 distinct arena frames per second outside hit pauses and Mode 1 showed 18.39. The longer results below apply to Preview 5.
+
 ### Source map
 
 | File | Responsibility |

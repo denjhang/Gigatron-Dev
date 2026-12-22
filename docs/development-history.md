@@ -675,3 +675,11 @@ Ten emulated minutes in Mode 1 covered 35,988 refreshes and 1,882 grounded score
 Added eight inline Mode 1 screenshots to the existing Preview 4 notes and prepared the Preview 5 gallery using fresh emulator output. Both galleries link to the PNG files at their respective commits so future captures cannot change earlier release pages. The unattended capture covered 8,740 VGA refreshes. Only Wang's frame changed among the ten files. Each capture retains the original 640 x 480 output and the blank fourth scanline.
 
 The Preview 5 package includes both GT1 files, source, build scripts, ten screenshots and nine reports. The two wrap reports summarize the accelerated 101-fight recordings. The other seven cover the opening demo, Chen, bonus weapons and the ten-minute Mode 1 test. Physical hardware remains untested.
+
+## 2026-12-23 - Kung Fu stack placement and GLCC 2.7
+
+Applied [LB3361's stack recommendation](https://forum.gigatron.io/viewtopic.php?p=4889#p4889) to the Kung Fu overlay. Kept the 64K link map and manual 128K bank switches. The build reads GLCC_ROOT, sets LCCDIR for the selected driver, verifies the startup instructions and rejects fragments in the stack page or outside the audio mirror.
+
+Built upstream gigatron-lcc bc2964fa with MSYS2 UCRT64. On Windows, set LCCDIR to the absolute compiler build directory for make and materialize the four map512k assembly symlinks if Git checked them out as text. The 2.7 linker could place fan_result at $0600 below its $a839 bound and fail an assertion. Splitting earlier segments at page boundaries in the game overlay kept fan_result at $a839 with both linkers. No compiler patch was needed.
+
+Rebuilt Mode 1, Mode 2 and the reference target with both toolchains. Forcing a $7ffc default before the Mode 1 overlay reproduced the same linked bytes for each compiler. The 650-refresh stack tests saw banks 1, 2 and 3 and minima of $ff34 in Mode 1 and $ff44 in Mode 2. The 2.7 demo tests each ran for 9,800 refreshes with six damage-free wins, a perfect bonus, no scanout or audio clock failures, no projectile trails and a silent PERFECT tail. The Chen reference replay reported zero pixel differences. The 2.6.37 builds still match Preview 5. The 2.7 builds remain separate test artifacts. No physical hardware test was performed.

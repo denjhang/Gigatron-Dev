@@ -24,6 +24,29 @@ function input(cpu,n,key=0){
  cpu.inReg=255^key;
  for(let i=n*frame;i>0;i--)cpu.tick();
 }
+function stack(){
+ const cpu=boot(),r=cpu.ram,word=p=>r[p]+256*r[p+1];
+ const banks=new Set();
+ let low=0xfffc,previous;
+ for(let i=0;i<650*frame;i++){
+  cpu.tick();
+  if(cpu.pc!==0x307)continue; // vCPU instruction boundary in 128K7
+  const sp=word(0x1c),bank=(cpu.ctrl>>>6)&3;
+  if(previous===undefined){
+   if(word(0x16)!==vars._gt1exec+5)continue; // LDWI and STW SP
+   assert.equal(sp,0xfffc,'unexpected initial stack pointer');
+  }
+  assert.ok(sp>=0xff00&&sp<=0xfffc,'stack outside reserved page at $'+sp.toString(16));
+  if(bank!==1)assert.equal(sp,previous,'stack moved outside the program bank');
+  previous=sp;
+  low=Math.min(low,sp);
+  banks.add(bank);
+ }
+ assert.deepEqual(banks,new Set([1,2,3]));
+ assert.ok(low<0xfffc);
+ assert.equal(r[vars.autoPlay],1,'demo did not start');
+ console.log(file,'stack low $'+low.toString(16),'banks 1/2/3 OK');
+}
 function fight(route){
  const cpu=boot(),r=cpu.ram;
  // A second CPU receives identical input. Briefly mute its FX mixer
@@ -198,7 +221,8 @@ function cycle(){
  assert.equal(v('autoPlay'),0);
  console.log('Continuous demo',file,wins.length,'wins',hits.length,'perfect bonuses, damage',damage.reduce((a,b)=>a+b,0),'exit OK');
 }
-if(process.argv.includes('--cycle')||process.argv.includes('--wrap'))cycle();
+if(process.argv.includes('--stack'))stack();
+else if(process.argv.includes('--cycle')||process.argv.includes('--wrap'))cycle();
 else if(process.argv.includes('--cancel-bonus'))cancelBonus();
 else if(process.argv.includes('--interrupt'))interrupt();
 else {fight('hit');fight('match');}
