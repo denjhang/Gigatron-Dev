@@ -9,6 +9,7 @@ export function findSysExec(cpu) {
 }
 
 export function loadGt1(cpu, data) {
+    let bank3;
     let channels = 3;
     let offset = 0;
     let entry = 0x200;
@@ -17,6 +18,13 @@ export function loadGt1(cpu, data) {
         if (data.byteLength - offset < 3) throw new Error('Truncated GT1 header');
         if (offset && !data.getUint8(offset)) {
             entry = data.getUint16(offset + 1);
+            // Same optional bank-3 trailer as the Contra P9 loader.
+            const tail = offset + 3;
+            if (data.byteLength >= tail + 4 && data.getUint32(tail) === 0x47544233) {
+                if (cpu.ram.length < 131072 || data.byteLength !== tail + 4 + 32768)
+                    throw new Error('GTB3 requires 128 KiB RAM and one complete 32 KiB bank');
+                bank3 = new Uint8Array(data.buffer, data.byteOffset + tail + 4, 32768);
+            }
             break;
         }
         const start = data.getUint16(offset);
@@ -33,6 +41,7 @@ export function loadGt1(cpu, data) {
     for (const { start, end, offset } of segments) {
         cpu.ram.set(new Uint8Array(data.buffer, data.byteOffset + offset, end - start), start);
     }
+    if (bank3) cpu.ram.set(bank3, 0x18000);
     cpu.ram[0x21] |= channels;
     // vPC and vLR point two bytes before the entry, wrapping within its page.
     for (const reg of [0x16, 0x1a]) {

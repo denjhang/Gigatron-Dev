@@ -1,3 +1,4 @@
+import { alesteHost } from './aleste.js';
 import { attachLibrary } from './library.js';
 import { attachMonitor } from './monitor.js';
 import {
@@ -202,6 +203,13 @@ $(function() {
     let programName = gt1;
     const monitor = attachMonitor(cpu, vga, loader, () => programName, audio);
 
+    const onProgram = loader.onProgram;
+    let cartridge;
+    loader.onProgram = (layout, data) => {
+        cartridge?.dispose();
+        cartridge = alesteHost(cpu, data);
+        return onProgram(layout, data);
+    };
     let spi = new Spi(cpu, 0);
     if (params.get('sd') === '0') {
         spi.vhdmounted = false;
@@ -272,6 +280,8 @@ $(function() {
         stopProgramLoad();
         watch = false;
         highlight(null);
+        cartridge?.dispose();
+        cartridge = null;
         programName = null;
         document.title = 'Gigatron 128K';
         gamepad.stop();
@@ -417,6 +427,7 @@ $(function() {
                 spi.tick();
                 loader.tick();
             }
+            cartridge?.();
             monitor.update(executed);
             blinkenLights.tick(); // don't need realtime update
             gamepad.tick();

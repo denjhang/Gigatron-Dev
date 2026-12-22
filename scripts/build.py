@@ -96,7 +96,7 @@ def prepare_music(work, song, seconds, piano_accuracy):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('target', choices=['game', 'music', 'scrolling', 'harbor', 'pt3', 'pator', 'mmcm'])
+    parser.add_argument('target', choices=['game', 'aleste', 'music', 'scrolling', 'harbor', 'pt3', 'pator', 'mmcm'])
     parser.add_argument('--library', type=Path, help='MmcM or Pator year-folder root')
     parser.add_argument('--song', type=Path, help='trusted local .mid, .gbas or generated .gbas.c')
     parser.add_argument('--time', type=float, help='pass a positive time limit to the MIDI converter')
@@ -152,6 +152,13 @@ def main():
             # All 256 columns are pixels, just like the scrolling game's reserved pages.
             shutil.copyfile(ROOT / 'games/block-shooter/game.ovl', work / 'game.ovl')
             name, overlay = 'tide-harbor', 'game.ovl'
+        elif args.target == 'aleste':
+            game = ROOT / 'games/aleste-1'
+            sources = ['main.c', 'engine.s']
+            for src in ['main.c', 'menu.h', 'aleste.ovl']:
+                shutil.copyfile(game / src, work / src)
+            run([sys.executable, '-I', game / 'pack.py'], work)
+            name, overlay = 'aleste-1', 'aleste.ovl'
         elif args.target == 'game':
             game = ROOT / 'games/block-shooter'
             shutil.copyfile(game / 'src/main.c', work / 'main.c')
@@ -319,6 +326,9 @@ def compile_gt1(cc, work, name, overlay, sources, music=False, tracks=None):
     diagnostics, _, report = result.stdout.partition(b'\nFragment map')
     if diagnostics.strip():
         sys.stdout.buffer.write(diagnostics.rstrip() + b'\n')
+    if name == 'aleste-1':
+        with gt1.open('ab') as stream:
+            stream.write((work / 'music.bank').read_bytes())
     digest = hashlib.sha256(gt1.read_bytes()).hexdigest()
     layout = dict(sha256=digest, fragments=parse_fragments(report))
     if tracks is not None:
