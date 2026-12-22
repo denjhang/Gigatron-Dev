@@ -675,7 +675,7 @@ static void render(void)
                 else{lift();early=0;}
             }
             /* Spend spare visible time on the current PSG tick. */
-            else if(BEAM_Y<153 && lastMusic!=gameFrame && !muted){
+            else if(lastMusic!=gameFrame && !muted && (BEAM_Y<153 || (BEAM_Y&1))){
                 ++lastMusic;play_tick();
             }
             scroll(POS(24,16+phase),0xbc00+112*top,n,seam);

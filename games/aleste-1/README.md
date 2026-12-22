@@ -14,7 +14,7 @@
 | ![音量调至 2 档](../../docs/images/aleste-1/preview-2/volume.png) | ![正在播放第 14 首曲目](../../docs/images/aleste-1/preview-2/music.png) |
 | 方向键左右调节四档总音量，A 切换静音。 | 上下切换类型，左右选曲，A 播放，Start 停止。 |
 
-两套启动包共用 87,143 字节的 GT1，SHA-256 为 `9a0db14828c6a1b0a02ed23258614ce15e1a55eefeadebfc5ad9103a1a3b4fe5`。构建后运行 `python -I games/aleste-1/package.py --compact-rom PATH`，将 PATH 换为 Compact 固件路径。打包器校验固件、程序和映射，输出到 `build/aleste-release-preview2`。本版仍未达到 25 / 30 FPS，具体见下方同步绘制实测。
+两套启动包共用 87,143 字节的 GT1，SHA-256 为 `9a0db14828c6a1b0a02ed23258614ce15e1a55eefeadebfc5ad9103a1a3b4fe5`。在 Preview 2 标签对应的检出目录中构建后运行 `python -I games/aleste-1/package.py --compact-rom PATH`，将 PATH 换为 Compact 固件路径。打包器校验固件、程序和映射，输出到 `build/aleste-release-preview2`。本版仍未达到 25 / 30 FPS，具体见下方同步绘制实测。
 
 ## Preview 1 基线
 
@@ -136,6 +136,7 @@ python -I tests/aleste-reference.py --nokia --pilot --seed 41 --frames 325
 node tests/aleste-replay.mjs build/emulator/resources/gigatron.rom build/aleste-formation --formation
 node tests/aleste-replay.mjs build/emulator/resources/gigatron.rom build/aleste-ordnance --ordnance
 node tests/aleste-replay.mjs build/emulator/resources/gigatron.rom build/aleste-edges --edges
+node tests/aleste-replay.mjs build/emulator/resources/gigatron.rom build/aleste-seam --seam
 node tests/aleste-replay.mjs build/emulator/resources/gigatron.rom build/aleste-pickup --pickup --delay=0
 node tests/aleste-campaign.mjs build/emulator/resources/gigatron.rom build/aleste-final-0 --shield
 ```
@@ -144,9 +145,15 @@ node tests/aleste-campaign.mjs build/emulator/resources/gigatron.rom build/alest
 
 --edges 用手柄移动到两侧并开火，检查敌人是否进入新增区域。仅边界道具和受伤用例会注入对象。--pickup 用手柄完成开舱、拾取和发射，--delay=0 至 7 改变开始时机。--weapons 另以注入方式隔离八种道具。每帧逆序撤销精灵，并对 160×112 全部背景像素做核对。
 
+### Preview 2 之后的滚动接缝修复（2026-12-23）
+
+`--seam` 在第一关注入两发同列主炮，使它们分别落在第 118、16 页，然后每帧撤销所有精灵，逐像素比较底图。Preview 2 在两套 ROM 的第 28 帧均残留了错误像素。分支修正版限制快速排除遮挡的范围，让跨页弹丸走完整检查。两套 ROM 均通过。
+
+横移回放中标准与 Compact 的完整帧率分别为 15.375 和 16.0625，最长滚动间隔为 6 和 5 次刷新。纵向分别为 18.5 和 19 FPS。部分弹丸仍有短暂缺失，横移测试中标准版未匹配次数有所增加。以上为分支结果，下载页仍保留 Preview 2 的程序与实测数据。
+
 ### 标题、音量与同步绘制（2026-12-23）
 
-当前开发构建 `9a0db148`。标题沿用 Nokia 字形，上方使用《魂斗罗》P9 的 64×9 Gigatron 字标，两个图案之间留 6 行。用本地 jsSMS 开机检查第 131 至 179 帧，图块内容保持不变，火焰颜色每 8 帧切换一次，6 步内出现 4 种配色。GT 在进入菜单时展开色阶，主菜单仅替换字标内部的 14 行。片头曲和音效使用 P9 的 13 至 63 增益曲线。P9 的两路脉冲音乐另乘 0.82，当前移植保留三路 SMS 音乐的全幅增益。
+Preview 2 构建 `9a0db148`。标题沿用 Nokia 字形，上方使用《魂斗罗》P9 的 64×9 Gigatron 字标，两个图案之间留 6 行。用本地 jsSMS 开机检查第 131 至 179 帧，图块内容保持不变，火焰颜色每 8 帧切换一次，6 步内出现 4 种配色。GT 在进入菜单时展开色阶，主菜单仅替换字标内部的 14 行。片头曲和音效使用 P9 的 13 至 63 增益曲线。P9 的两路脉冲音乐另乘 0.82，当前移植保留三路 SMS 音乐的全幅增益。
 
 取消单独滚动地图的帧、奇偶帧跳画和敌机位置的两像素容差。相邻同尺寸精灵的旧位置和新位置合并检查遮挡。逻辑位移沿用 Nokia 每拍数值，实际速度随完成帧率变化。jsSMS 上连续横移的 86 次位移均为 2 或 3 像素。GT 测试按完成帧检查连续横移，并核对自机、敌机、道具、主炮、副武器和敌弹的实际保存位置。独立的 VGA 扫描测试继续检查呈现过程中的缺失。
 

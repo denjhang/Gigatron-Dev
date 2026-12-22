@@ -135,6 +135,31 @@ for(let n=-200;n<0;n++){
     }
     scan(n===-105+startDelay?16:0,n);
 }
+if(process.argv.includes('--seam')){
+    // Two main shots overlap across the 127 -> 16 page boundary. One
+    // frame later the lower slot's swept box straddles the seam, even
+    // though its new sprite fits entirely before the end of the ring.
+    let stage=0;
+    function watch(){
+        atDraw=watch;
+        if(!stage){
+            if(get('phase')>68 || get('phase')<46 || get('autoFire'))return;
+            const delta=get('gunPhase')===9?10:9;
+            const shift=get('phase')-Math.floor((get('scrollFrac')+102)/60);
+            const y=102-shift+delta;
+            ram.set([22,y,22,y+10],symbols.fire);
+            ++stage;
+        }else if(stage===1){
+            assert.deepEqual([...ram.slice(symbols.saved+20,symbols.saved+24)],[21,118,21,16]);
+            ++stage;
+        }else ++stage;
+    }
+    atDraw=watch;
+    for(let n=0;n<200 && stage<5;n++)scan(n===0?64:0,n);
+    assert.equal(stage,5);
+    console.log('OK: overlapping main shots across the page seam');
+    process.exit(0);
+}
 if(levelTest){
     assert.equal(get('level'),area);
     for(let n=0;n<630 && wraps<3;n++){

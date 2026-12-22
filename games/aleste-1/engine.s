@@ -251,7 +251,7 @@ def scope():
     def swap():
         nohop();label('swap')
         PUSH()
-        LD('used');STW(R16);ADDI(2);ST('used')
+        LD(R16);ADDI(2);ST('used')
         # Find patches covering the new position. The old position is
         # handled by retire, including transitive overlaps.
         LD(R16);BNE('.ordinary')
@@ -345,14 +345,19 @@ def scope():
         label('.gone');RET()
 
     def uncover():
-        # Use X only. A 70-row laser can reach either end of the ring.
+        # A 70-row laser can reach either end of the ring. Use X only for those masks.
         nohop();label('uncover');PUSH()
         LDW(R12);ADDWI(0xdfe0);STW(R18)
         MOVIW(0x00c0,R19)
-        LD(R16);SUBI(20);BGE('.narrowCheck')
         LD(R16);SUBI(12);BLT('.wideCheck')
+        SUBI(8);BGE('.bulletCheck')
         LD(R11+1);SUBI(17);BGE('.wideCheck')
         LDWI('weapon');PEEK();XORI(1);BNE('.wideCheck')
+        BRA('.narrowCheck')
+        # The bit test wraps at 128 pages. Our ring wraps after 112.
+        # A moving shot can sweep over 16 rows. Above page 95
+        # its far end may touch a projectile at the beginning of the ring.
+        label('.bulletCheck');LD(R12+1);SUBI(96);BGE('.wideCheck')
         label('.narrowCheck')
         MOVQB(64,R19+1)
         label('.wideCheck')

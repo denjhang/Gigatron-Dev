@@ -31,6 +31,10 @@ Both kits run the same GT1. The standalone file needs a 128K loader that reads t
 | ![Volume set to level 2 on the Settings page](docs/images/aleste-1/preview-2/volume.png) | ![Sound Test playing Bonus Track 4, the last of 14 music tracks](docs/images/aleste-1/preview-2/music.png) |
 | On **VOLUME**, use Left or Right to choose 1–4. Level 4 is the default. Press A to mute or restore sound. The emulator has a separate volume control. | Choose **MUSIC** or **SFX** with Up or Down. Left and Right browse 14 tracks or 25 effects. The SMS number identifies the source command. |
 
+## Branch update after Preview 2
+
+The branch fixes a trail left by overlapping shots as they crossed the scrolling seam. The new replay reproduces the same bad pixel on both Preview 2 kits and passes on the patched branch. The downloads, screenshots and table below refer to the tagged Preview 2 build.
+
 ## Preview 2 performance
 
 Every completed frame now advances the camera and game logic together. Preview 1 sometimes scrolled the map while reusing enemy or projectile positions. Removing those skipped updates costs more drawing time, so the background refreshes less often in this preview.
