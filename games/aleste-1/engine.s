@@ -12,7 +12,7 @@ def scope():
         label('irqBank');space(1)
         label('irqKey');space(2)
         label('irqGain');space(1)
-        space(1)
+        label('extraArms');space(1)
 
     def install():
         nohop();label('audio_start')
@@ -241,8 +241,13 @@ def scope():
         LDWI(0x09f4);LUP(0);XORI(255);BEQ('.compact')
         XORI(249);BNE('.stock')
         for i,b in enumerate([70,2]+FLIGHT_TAG):
-            LDWI(0x09f5+i);LUP(0);XORI(b);BNE('.stock')
-        MOVQB(6,'romPath');RET()
+            LDWI(0x09f5+i);LUP(0)
+            if i==1: ANDI(254)
+            XORI(b);BNE('.stock')
+        MOVQB(6,'romPath')
+        # Patch only the CALLI operand at startup. ABI 2 keeps its own blitter.
+        LDWI(0x09f6);LUP(0);XORI(3);BNE('.noMove');LDWI(v('.swapCall')+1);DOKEI('fastSwap')
+        label('.noMove');RET()
         label('.compact');MOVQB(255,'romPath');RET()
         label('.stock');MOVQB(0,'romPath');RET()
 
@@ -293,9 +298,16 @@ def scope():
         label('.armed');POP();RET()
 
     def swap():
-        nohop();label('swap')
-        PUSH()
-        LD(R16);ADDI(2);ST('used')
+        # Only ABI 3 redirects the CALLI in stamp, once at boot.
+        nohop();label('fastSwap')
+        LD(R16);ADDI(2);ST('used');PUSH()
+        LDXW(R16,'patches');STW(T3);LD('shift');ST(R10)
+        MOVIW(0xfa00,'sysFn');SYS(36);BEQ('.classic');BLT('.sweep')
+        SUBI(1);JEQ('.hold');SUBI(1);JEQ('.safe')
+        POP();MOVW(T3,T2);MOVW(R8,T3);ADDSV(2,R9)
+        LDI(0);JEQ('.nativePaint')
+        label('swap');LD(R16);ADDI(2);ST('used');PUSH()
+        label('.classic')
         # Find patches covering the new position. The old position is
         # handled by retire, including transitive overlaps.
         LD(R16);BNE('.ordinary')
@@ -325,12 +337,12 @@ def scope():
         LDXW(R16,'saved');STW(R12);LDXW(R16,'extent');STW(R11)
         LDI(0);JEQ('.blitOld')
         label('.wideMove');MOVW(R8,R12);DEEKV(R9);STW(R11)
-        label('.twice');CALLI('uncover');CALLI('retire');POP();RET()
+        label('.twice');CALLI('uncover');LDI(0);JEQ('.retireOld')
         label('.first');CALLI('uncover')
         label('.clean');POP();RET()
 
     def retire():
-        nohop();label('retire');PUSH()
+        nohop();label('retire');PUSH();label('.retireOld')
         LDXW(R16,'saved');STW(R12);LDXW(R16,'extent');STW(R11);CALLI('uncover')
         label('.blitOld')
         LD(R16);BEQ('.safe')
@@ -342,30 +354,54 @@ def scope():
         # table will be scanned once more before we can switch it. Keep
         # intersecting actors alive for that scan.
         LD('used');BNE('.replaceNow')
-        LD(R17);SUBI(176);BLT('.belowCap');LDI(0)
+        # Near the bottom let the outgoing scan reach Y=210 before
+        # uncovering. Flight can still start its row switch at Y=232.
+        # Stock defers this case until after the row switch.
+        LD(R17);SUBI(176);BLT('.belowCap');LDI(210-184)
         label('.belowCap');ADDI(184);STW(R17)
         label('.lastLook');LD('videoY');ANDI(1);BNE('.lastLook')
         LD('videoY');SUBW(R17);BLT('.lastLook');BRA('.safe')
         label('.replaceNow');LD(R16);SUBI(20);BLT('.spriteWait')
         SUBI(6);BGE('.downWait')
+        # A shot removed by a lower layer cannot be repainted until
+        # the painter reaches its slot. Give it an extra scan margin.
+        MOVIW(106+256*134,R18);LD('used');SUBW(R16);BLE('.hold')
+        MOVIW(37+256*65,R18);LD('romPath');XORI(6);BEQ('.hold')
         MOVIW(51+256*81,R18);BRA('.hold')
-        label('.downWait');MOVIW(28+256*46,R18);BRA('.hold')
+        label('.downWait')
+        # A pellet uncovered by another sprite waits for its own pass.
+        MOVIW(76+256*88,R18);LD('used');SUBW(R16);BLE('.hold')
+        MOVIW(26+256*40,R18);BRA('.hold')
         label('.spriteWait');LD(R16);SUBI(4);BLT('.guard')
         SUBI(8);BGE('.guard')
+        LD('used');SUBW(R16);JLE('wait_upper')
         LD(R11+1);SUBI(16);BGT('.largeWait')
-        LD(R12+1);SUBI(108);BGT('.seamWait')
-        MOVIW(55+256*89,R18);BRA('.hold')
-        label('.seamWait');MOVIW(128+256*162,R18);BRA('.hold')
-        label('.largeWait');MOVIW(128+256*184,R18);BRA('.hold')
-        label('.guard');MOVIW(61+256*93,R18)
+        LD(R12+1);SUBI(111);BGT('.seamWait')
+        LDI(0);JEQ('small_ship')
+        # Flight ABI 2 and 3 draw across the wrap in one pass.
+        # Legacy Compact uses the portable window.
+        label('.seamWait');MOVIW(72+256*106,R18);LD('romPath');XORI(6);BEQ('.hold')
+        MOVIW(105+256*139,R18);BRA('.hold')
+        label('.largeWait');MOVIW(80+256*136,R18);LD('romPath');XORI(6);BEQ('.hold')
+        MOVIW(110+256*166,R18);BRA('.hold')
+        label('.guard');MOVIW(64+256*96,R18)
         label('.hold');CALLI('watch_beam')
         label('.safe')
         MOVW(R12,T2);LDI(0);STXW(R16,'saved')
         LD(T2+1);ADDW(R11+1);ANDI(255);SUBI(128);BGT('.restoreSeam')
         LDXW(R16,'patches');STW(T3)
         LDW(R11);BLIT();POP();RET()
-        label('.restoreSeam');MOVW(T2,R14);LDXW(R16,'extent');STW(R15)
+        label('.restoreSeam');MOVW(T2,R14);MOVW(R11,R15)
         CALLI('restore_patch');POP();RET()
+
+    def wait_upper():
+        # An enemy removed by another enemy must wait for both draws.
+        nohop();label('wait_upper')
+        MOVIW(162+256*218,R18);LDI(0);JEQ('.hold')
+        label('small_ship');LD('shadow');BEQ('.stock_ship')
+        MOVIW(52+256*86,R18);LDI(0);JEQ('.hold')
+        label('.stock_ship')
+        MOVIW(88+256*122,R18);LDI(0);JEQ('.hold')
 
     def watch_beam():
         # R18 describes the exclusion window measured from the old
@@ -400,16 +436,17 @@ def scope():
         nohop();label('uncover');PUSH()
         LD('romPath');XORI(6);BNE('.scanLayers')
         label('.nextCover');MOVIW(0xee00,'sysFn');LD(R16);SYS(36);BEQ('.uncovered')
-        STW(R13);CALLI('overlap');BRA('.nextCover')
+        # SYS_Cover already checked both axes, including a ring seam.
+        STW(R13);CALLI('.touch');BRA('.nextCover')
         label('.uncovered');POP();RET()
         label('.scanLayers')
         LDW(R12);ADDWI(0xdfe0);STW(R18)
         MOVIW(0x00c0,R19)
         LD(R16);SUBI(12);BLT('.midBox')
         SUBI(8);BGE('.bulletCheck')
-        LD(R11+1);SUBI(17);BGE('.wideCheck')
-        LDWI('weapon');PEEK();XORI(1);BNE('.wideCheck')
-        BRA('.narrowCheck')
+        LD(R11+1);SUBI(32);BGE('.wideCheck')
+        LD('extraArms');BNE('.wideCheck')
+        BRA('.bulletCheck')
         # The bit test wraps at 128 pages. Our ring wraps after 112.
         # A moving shot can sweep over 16 rows. Above page 95
         # its far end may touch a projectile at the beginning of the ring.
@@ -417,7 +454,6 @@ def scope():
         LD(R12+1);SUBI(44);BLT('.wideCheck')
         LD(R11+1);SUBI(32);BGE('.wideCheck')
         label('.bulletCheck');LD(R12+1);SUBI(96);BGE('.wideCheck')
-        label('.narrowCheck')
         MOVQB(64,R19+1)
         label('.wideCheck')
         LDXW(R16,'startAt');STW('vLR');RET()
@@ -425,8 +461,11 @@ def scope():
     def cascade():
         label('cascade')
         for j in range(1,16):
-            tryhop(32)
+            tryhop(36)
             label('.above'+str(j))
+            # Skip absent layers, specialized for the optional arm slots.
+            if j==7:
+                LD('extraArms');JEQ('.above10')
             skip='.nextLayer'+str(j)
             LDWI(v('saved')+j*2);DEEK();BEQ(skip);SUBW(R18);ANDW(R19);BNE(skip)
             MOVQW(j*2,R13);CALLI('overlap')
@@ -447,7 +486,14 @@ def scope():
         label('.checkY');LDSB(R14+1);BGE('.positiveY');ADDI(112)
         label('.positiveY');STW(R17);LD(R11+1);SUBW(R17);BGT('.touch')
         LD(R15+1);ADDW(R17);SUBI(112);BLE('.miss')
-        label('.touch');PUSH();LDWI('redraw');POKEQ(2)
+        label('.touch');PUSH()
+        # Bit 1 requests a pellet repair, bit 2 an enemy repair.
+        LD(R13);SUBI(26);BLT('.lostShip')
+        LDWI('redraw');PEEK();ORI(2);BRA('.request')
+        label('.lostShip');ADDI(18);ANDI(252);BNE('.noPellet')
+        LDWI('redraw');PEEK();ORI(4)
+        label('.request');ST(R14);LDWI('redraw');POKEA(R14)
+        label('.noPellet')
         MOVW(R11,'vLR');PUSH()
         MOVW(R12,'vLR');PUSH();MOVW(R16,'vLR');PUSH();MOVW(R13,R16)
         CALLI('retire')
@@ -473,11 +519,34 @@ def scope():
                 MOVQB(16,R14+1);LD(R19);ST(R15+1)
         RET()
 
+    def advance_camera():
+        # Same fixed-point step as the simulation. Saturate at three
+        # incoming rows and preserve the 0..59 remainder in scrollFrac.
+        nohop();label('advance_camera')
+        LDWI('speed');PEEK();LSLW();STW(R11)
+        LDWI('scrollFrac');PEEK();STW(R12)
+        MOVQW(0,R8);LDXW(R11,'scrollStep');ADDW(R12)
+        for i in range(3):
+            SUBI(60);BLT('.fraction');INC(R8)
+        SUBI(60);BLT('.fraction');LDWI(65535)
+        label('.fraction');ADDI(60);ST(R11);LDWI('scrollFrac');POKEA(R11)
+        LD(R8);BEQ('.still')
+        LD('shift');SUBW(R8);BGE('.p');ADDI(112)
+        label('.p');ST('shift');LDWI('phase');POKEA('shift')
+        LDWI('top');PEEK();SUBW(R8);BGE('.t');ADDI(119)
+        label('.t');ST(R11);LDWI('top');POKEA(R11)
+        label('.still');LD(R8);RET()
+
+    def row_source():
+        nohop();label('row_source')
+        MOVQB(24,R11);LD('shift');ADDI(16);ST(R11+1)
+        LDWI('top');PEEK();LSLW(4);STW(R12);LSLW(3);SUBW(R12);ADDHI(188);STW(R12);RET()
+
     def scroll():
         nohop();label('scroll')
         # Publish behind the beam, then refill during blanking in scan order.
         PUSH()
-        MOVW(R11,R15);MOVW(R8,R11);MOVW(R9,R12);MOVW(R10,R13)
+        MOVW(R9,R15);MOVW(R8,R13);CALLI('row_source')
         # Turn the table over behind the beam. Even the native mapper
         # needs more time than the last two rows to reach the bottom.
         LD('romPath');ANDI(2);BNE('.native')
@@ -511,7 +580,10 @@ def scope():
         # lift() can start the restore immediately, without a pose/swap.
         # Include the old tail when the player moved three rows upward.
         # The full repaint and lift-only paths have different deadlines.
-        MOVQW(105,R19);SUBI(100);BLT('.pass');LD(R18);ADDI(18);STW(R18);MOVQW(162,R19)
+        LD('romPath');XORI(6);BNE('.oldWindow')
+        LD(R18);ADDI(20);STW(R18);MOVQW(162,R19);BRA('.pass')
+        label('.oldWindow')
+        LD(R18);MOVQW(105,R19);SUBI(100);BLT('.pass');LD(R18);ADDI(18);STW(R18);MOVQW(162,R19)
         label('.pass');LD('videoY');ST(R14);ANDI(1);BNE('.pass')
         LD(R14);SUBW(R18);BLT('.pass');LD(R14);SUBW(R19);BGE('.pass');RET()
 
@@ -539,12 +611,16 @@ def scope():
                     tag='.fullShot'+str(page)+'_'+str(pos)
                     LD(R9);SUBI(160);BLT(tag);POP();RET();label(tag)
                 LDWI(x+256*y);ADDW(R8)
-                if page in wrap_pages:
+                if page in wrap_pages and y:
                     tag='.wrap'+str(page)+'_'+str(pos)
                     BGE(tag);ADDHI(144);label(tag)
-                if n==5 and page in (SHOT,139):
-                    DOKEI(raw[pos+3]+256*raw[pos+4]);ADDI(2)
-                    DOKEI(raw[pos+5]+256*raw[pos+6]);ADDI(2);POKEQ(raw[pos+7])
+                # Literal stores avoid setting up a span copy for the
+                # short fixed runs. Numbered badges change in RAM.
+                if 4<=n<=6 and page not in (149,153):
+                    for j in range(0,n,2):
+                        if j:ADDI(2)
+                        if j+1<n:DOKEI(raw[pos+3+j]+256*raw[pos+4+j])
+                        else:POKEQ(raw[pos+3+j])
                 elif n<=3:
                     if n==1:POKEQ(raw[pos+3])
                     else:
@@ -559,26 +635,25 @@ def scope():
     def stamp():
         # R8 = physical origin, R9 = width, height, then spans.
         nohop();label('stamp')
-        LD('used');STW(R16);SUBI(26);BLT('.moving')
+        LD('used');STW(R16);BEQ('.force');SUBI(26);BLT('.moving')
         LDXW(R16,'saved');XORW(R8);BEQ('.same');BRA('.force')
-        label('.moving');LD(R16);SUBI(2);BLT('.force')
-        SUBI(10);BGE('.force')
+        label('.moving');ADDI(14);BGE('.force')
         LDXW(R16,'lastShape');XORW(R9);BNE('.record')
         LDXW(R16,'saved');XORW(R8);BNE('.record')
         label('.same');LD(R16);ADDI(2);ST('used');RET()
         label('.record');LDW(R9);STXW(R16,'lastShape')
-        label('.force');PUSH();CALLI('swap')
-        LDW(R8);STW(R14);STXW(R16,'saved')
+        label('.force');PUSH();label('.swapCall');CALLI('swap')
+        LDW(R8);STXW(R16,'saved')
         DEEKV(R9);STW(R15);STXW(R16,'extent');ADDSV(2,R9)
         LDXW(R16,'patches');STW(T2);MOVW(R8,T3)
         LD('romPath');XORI(6);BNE('.save')
-        LD(R9+1);XORI(130);BEQ('.save')
+        label('.nativePaint');LD(R9+1);XORI(130);BEQ('.save')
         MOVIW(0x6400,'sysFn');SYS(36);BNE('.painted')
         label('.save')
         LD(R8+1);ADDW(R15+1);ANDI(255);SUBI(128);BGT('.seamSave')
         LDW(R15);BLIT()
         BRA('.normal')
-        label('.seamSave');CALLI('save_patch');BRA('.portable')
+        label('.seamSave');MOVW(R8,R14);CALLI('save_patch');BRA('.portable')
         label('.normal')
         LD(R9+1);XORI(130);BEQ('.bank')
         LD('romPath');ANDI(64);BEQ('.leaf')
@@ -606,15 +681,75 @@ def scope():
         label('.paint');COPY();BNE('.paint');BRA('.spanRow')
         label('.done');switch(1);RET()
 
+    def steer_ship():
+        # Keep quarter-pixel positions in words. Only update the axes
+        # selected by the latched pad, preserving opposite-key cancellation.
+        nohop();label('steer_ship')
+        for key in ['grace','fxHold']:
+            LDWI(key);PEEK();BEQ('.skip'+key);SUBI(1);ST(R11)
+            LDWI(key);POKEA(R11);label('.skip'+key)
+        # 11 or 12 quarter pixels. Advance the 2/5 fraction once.
+        LDWI('shotFraction');PEEK();SUBI(2);BLT('.longStep')
+        MOVQW(11,R9);BRA('.restStep')
+        label('.longStep');MOVQW(12,R9)
+        label('.restStep');ADDI(4);SUBI(5);BGE('.mod5');ADDI(5)
+        label('.mod5');ST(R11);LDWI('shotFraction');POKEA(R11)
+        LD(R8);ANDI(3);ST(R11);LDWI('turn');POKEA(R11)
+        for i,(pos,pix,limit) in enumerate([('shipX','px',576),('shipY','py',372)]):
+            posi,clip,save,end=['.'+k+pix for k in ('pos','clip','save','end')]
+            LD(R8);ANDI(3<<(i*2));BEQ(end);SUBI(1<<(i*2));BEQ(posi)
+            SUBI(1<<(i*2));BNE(end)
+            LDWI(pos);DEEK();SUBW(R9);BGE(save);LDI(0);BRA(save)
+            label(posi);LDWI(pos);DEEK();ADDW(R9);ADDWI(-limit);BLE(clip);LDI(0)
+            label(clip);ADDWI(limit)
+            label(save);STW(R11);LDWI(pos);DOKEA(R11)
+            LDW(R11);ADDI(2);LSLW(6);STW(R11);LDWI(pix);POKEA(R11+1)
+            label(end)
+        LDI(0);JEQ('fly_shots')
+
     def fly_shots():
         nohop();label('fly_shots')
+        # Move first, launch second. Return the same 9/10-pixel
+        # displacement for the linked shot and the weapon simulation.
+        LDWI('gunPhase');PEEK();ADDI(1);ST(R11);SUBI(10);BEQ('.longRound')
+        MOVQW(9,R8);BRA('.storeGun')
+        label('.longRound');MOVQW(10,R8);MOVQB(0,R11)
+        label('.storeGun');LDWI('gunPhase');POKEA(R11)
         for j in range(3):
             tag='.flying'+str(j)
             addr=v('fire')+2*j+1
             LDWI(addr);PEEK();BEQ('.rest'+str(j));SUBW(R8);BGE(tag);LDI(0)
             label(tag);ST(R11);LDWI(addr);POKEA(R11)
             label('.rest'+str(j))
-        RET()
+        LD(R8);RET()
+
+    def step_balls():
+        # Do not carry a wrapped X into Y. Keep the C damage routines
+        # and test weapon contact before pilot contact, in slot order.
+        nohop();label('step_balls');PUSH()
+        for j in range(3):
+            addr=v('balls')+j*2
+            skip='.noBall'+str(j)
+            LDWI(addr);DEEK();STW(R8);LD(R8+1);BEQ(skip)
+            LDWI(v('drift')+j);PEEK();ADDW(R8);ST(R8)
+            LD(R8+1);ADDI(4);ST(R8+1)
+            LDWI(addr);DOKEA(R8);CALLI('ball_hit')
+            BEQ(skip);LDWI(addr+1);POKEQ(0);label(skip)
+        POP();RET()
+
+    def ball_hit():
+        nohop();label('ball_hit')
+        LD(R8);SUBI(155);BGT('.ballGone')
+        LD(R8+1);SUBI(103);BGT('.ballGone')
+        LD(R8+1);SUBI(6);ANDI(255);STW(R9)
+        LD(R8);SUBI(6);ANDI(255);STW(R8)
+        LDWI('px');PEEK();SUBW(R8);ADDI(2);ANDI(255);SUBI(5);BGE('.justArm')
+        LDWI('py');PEEK();SUBW(R9);ADDI(2);ANDI(255);SUBI(5);BGE('.justArm')
+        PUSH();MOVQW(3,R10);CALLI('arm_hit');BNE('.stopped')
+        CALLI('hurt')
+        label('.stopped');POP()
+        label('.ballGone');LDI(1);RET()
+        label('.justArm');MOVQW(3,R10);LDI(0);JEQ('arm_hit')
 
     def pilot():
         nohop();label('pilot')
@@ -628,6 +763,21 @@ def scope():
         label('.rightShip');MOVIW('player_right',R9);BRA('.drawShip')
         label('.leftShip');MOVIW('player_left',R9)
         label('.drawShip');LDI(0);JEQ('object')
+
+    def arm_contact():
+        # P9 fall_target: walk the live records in place. Reject an
+        # empty slot before computing either radius. R8/R9 are bytes
+        # promoted to unsigned words, including clipped enemy pellets.
+        nohop();label('arm_contact')
+        MOVIW('orb',R11);LDWI('slots');PEEK();STW(R12)
+        label('.testArm');DEEKV(R11);STW(R13);LD(R13+1);BEQ('.nextArm')
+        for axis,origin,delta in [('rx',R8,0),('ry',R9,1)]:
+            LDWI(axis);PEEK();ADDW(R10);STW(R14)
+            LD(R13+delta);SUBW(origin);ADDW(R14);SUBI(1);BLT('.nextArm')
+            SUBW(R14);SUBW(R14);ADDI(1);BGE('.nextArm')
+        LDW(R11);RET()
+        label('.nextArm');ADDSV(5,R11);DBNE(R12,'.testArm')
+        LDI(0);RET()
 
     def hit_shot():
         nohop();label('hit_shot')
@@ -647,8 +797,17 @@ def scope():
             LDWI(v('foe')+8*i+3);PEEK();BEQ('.absent'+str(i))
             MOVIW(v('foe')+8*i,R11);CALLI('rival')
             BRA('.nextFoe'+str(i))
-            label('.absent'+str(i));CALLI('absent')
+            label('.absent'+str(i))
+            LDWI(v('saved')+4+2*i);DEEK();BNE('.dropFoe'+str(i))
+            MOVQB(6+2*i,'used');BRA('.nextFoe'+str(i))
+            label('.dropFoe'+str(i));CALLI('absent')
             label('.nextFoe'+str(i))
+            if i<3:
+                LDWI('redraw');PEEK();XORI(1);BEQ('.held'+str(i))
+                CALLI('repairIf');MOVQB(6+2*i,'used');label('.held'+str(i))
+        LDI(0);JEQ('badgeCheck')
+    def badgeCheck():
+        nohop();label('badgeCheck')
         # Keep the ground capsule in its permanent slot while ships pass.
         # Refresh just the opaque spans after an enemy draw. This does not
         # take another background save or expose a hole in the landscape.
@@ -680,21 +839,29 @@ def scope():
         label('.hidden');LDI(0);JEQ('absent')
         label('.alive');LDW(R11);ADDI(2);PEEK();LSLW();STW(R12)
         LDXW(R12,'ships');STW(R9)
-        LD(R12);XORI(2);BEQ('.smallShip')
-        LD(R12);XORI(8);BEQ('.smallShip')
-        LD(R12);XORI(4);BEQ('.tall')
-        LD(R12);XORI(12);BEQ('.bossSize')
-        LD(R12);XORI(20);BNE('.at')
-        LDW(R8);ADDWI(0xfdfa);STW(R8);BRA('.at')
-        label('.smallShip');LDW(R8);ADDWI(0x0101);STW(R8);BRA('.at')
-        label('.bossSize');LDW(R8);ADDWI(0xfafa);STW(R8);BRA('.at')
-        label('.tall');LDW(R8);ADDWI(0xfb02);STW(R8)
+        LDXW(R12,'.offsets');ADDW(R8);STW(R8)
         label('.at');LDI(0);JEQ('object')
+        label('.offsets')
+        for n in (0,0x0101,0xfb02,0,0x0101,0,0xfafa,0,0,0,0xfdfa):words(n)
 
     def obj():
         nohop();label('object')
         LD(R8+1);STW(R11);LD('shift');ADDW(R11);SUBI(112);BGE('.obj');ADDI(112)
         label('.obj');ADDI(16);ST(R8+1);LDI(0);JEQ('stamp')
+
+    def repairIf():
+        nohop();label('repairIf');PUSH()
+        LDWI('redraw');PEEK();ANDI(4);BEQ('.checkBalls')
+        for j in (2,3):
+            skip='.heldFoe'+str(j)
+            LD('used');SUBI(4+2*j);BGE(skip)
+            LDWI(v('foe')+8*j+3);PEEK();BEQ(skip)
+            LDWI(v('saved')+4+2*j);DEEK();BNE(skip)
+            MOVQB(4+2*j,'used');MOVIW(v('foe')+8*j,R11);CALLI('rival')
+            label(skip)
+        label('.checkBalls');LDWI('redraw');PEEK();ANDI(2);BEQ('.repaired')
+        CALLI('mend')
+        label('.repaired');LDWI('redraw');POKEQ(1);POP();RET()
 
     def mend():
         # The pilot may have removed an incoming pellet while preparing
@@ -707,7 +874,7 @@ def scope():
             LDWI(v('saved')+26+2*j);DEEK();BNE(tag)
             MOVQB(26+2*j,'used');CALLI('pellet')
             label(tag)
-        MOVQB(2,'used');POP();RET()
+        POP();RET()
 
     def bolts():
         label('bolts')
@@ -720,9 +887,27 @@ def scope():
             LD(R8+1);BEQ(tag)
             if n<3:CALLI('bullet')
             else:CALLI('pellet')
-            BRA('.nextBolt'+str(n));label(tag);CALLI('absent')
+            BRA('.nextBolt'+str(n));label(tag)
+            # Empty enemy projectiles need no retirement or layer scan.
+            if n>=3:
+                LDWI(v('saved')+20+2*n);DEEK();BNE('.drop'+str(n))
+                MOVQB(22+2*n,'used');BRA('.nextBolt'+str(n))
+                label('.drop'+str(n))
+            CALLI('absent')
             label('.nextBolt'+str(n))
         POP();RET()
+
+    def linked_arm():
+        # Paired launch: keep the original hit boxes, draw one mask.
+        nohop();label('linked_arm')
+        LDWI('orb');DEEK();ADDWI(0x103);STW(R8)
+        LDWI('py');PEEK();STW(R11);LD(R8+1);STW(R12);LD(R11);SUBW(R12);SUBI(19);BGE('.fullPair')
+        ADDI(9);BGE('.tailPair')
+        LD(R8+1);SUBI(4);BLT('.tailPair');ST(R8+1);BRA('.cropPair')
+        label('.tailPair');LD(R11);XORI(93);BNE('.cropPair')
+        INC(R8+1);INC(R8+1)
+        label('.cropPair');MOVIW('muzzle',R9);LDI(0);JEQ('object')
+        label('.fullPair');MOVIW('forward',R9);LDI(0);JEQ('object')
 
     def pellet(friendly):
         name='bullet' if friendly else 'pellet'
@@ -733,8 +918,7 @@ def scope():
             MOVIW('twin',R9);BRA('.wide')
             label('.triple');MOVIW('triple',R9)
             label('.wide');LD(R8);SUBI(6);ST(R8)
-            LD(R8+1);STW(R11);LD('shift');ADDW(R11);SUBI(112);BGE('.large');ADDI(112)
-            label('.large');ADDI(16);ST(R8+1);LDI(0);JEQ('stamp')
+            LDI(0);JEQ('object')
             label('.single');LD(R8);SUBI(1);ST(R8)
             LD(R8+1);STW(R11);LDWI('py');PEEK();SUBW(R11);SUBI(19);BGE('.fullRound')
             ADDI(9);BLT('.launch')
@@ -749,38 +933,36 @@ def scope():
     # Use the portable run painter for the last explosion cel.
     # Its Flight mask remains available through the cartridge tag.
     portable={137}
-    def table(seam):
-        def emit_table():
-            label('seamTable' if seam else 'leafTable')
-            for page in range(130,FORWARD+1):
-                use=page not in portable and page in (wrap_pages if seam else RUNS)
-                words(v('leaf'+str(page)) if use else 0)
-        return emit_table
+    def table():
+        label('leafTable')
+        for page in range(130,FORWARD+1):
+            words(v('leaf'+str(page)) if page not in portable and page in RUNS else 0)
 
     def dispatch():
-        # All resident masks are bounded by FORWARD. Bank 2 descriptors
-        # share page 130 and are handled by the slow path.
-        nohop();label('dispatch')
-        LD(R9+1);SUBI(130);LSLW();STW(R14);LDXW(R14,'leafTable');BRA('.direct')
-        label('wrappedDispatch')
-        LD(R9+1);SUBI(130);LSLW();STW(R14);LDXW(R14,'seamTable')
-        label('.direct');JEQ('.slowRuns')
+        # Only the pilot, the two shot pages and the tall scout have
+        # wrap-aware leaves. Share one dispatch table on both paths.
+        assert set(wrap_pages)=={131,140,141,155,156,157}
+        nohop();label('wrappedDispatch')
+        LD(R9+1);SUBI(155);BGE('dispatch')
+        ADDI(24);BEQ('dispatch');SUBI(9);ANDI(254);JNE('.slowRuns')
+        label('dispatch')
+        LD(R9+1);SUBI(130);LSLW();STW(R14);LDXW(R14,'leafTable')
+        JEQ('.slowRuns')
         STW(R14);CALL(R14);POP();RET()
 
-    code=[('BSS','soundZp',workspace,26,2),('PLACE','soundZp',0,255),('EXPORT','irqMask'),('EXPORT','edges'),('EXPORT','soundZp'),('EXPORT','shadow'),('EXPORT','toggleSerial')]
+    code=[('BSS','soundZp',workspace,26,2),('PLACE','soundZp',0,255),('EXPORT','irqMask'),('EXPORT','edges'),('EXPORT','soundZp'),('EXPORT','shadow'),('EXPORT','extraArms'),('EXPORT','toggleSerial')]
     for name in ('keep','shift','gameFrame','pad','startSerial','fireSerial','romPath','used','pending','songReq','ticks','fxState'):
         code.append(('EXPORT',name))
     code.append(('DATA','startAt',entries,32,2))
 
-    for seam in (True,False):
-        code.append(('DATA','seamTable' if seam else 'leafTable',table(seam),2*(FORWARD-129),2))
+    code.append(('DATA','leafTable',table,2*(FORWARD-129),2))
     for page,raw in RUNS.items():
         if page in portable:continue
         code.append(('CODE','leaf'+str(page),leaf(page,raw)))
-    for name in ('heat0','heat1','heat2','lastMusic','turn','grace','lives','player_left','player_right','player_0','player_1','tip','paired','ground','shot1a','patches','fire','balls','ships','blast','foe','redraw','px','py','orb','arm1_0','weapon','power','shot01_m','tekidan0','twin','triple','saved','lastShape','extent','ringTable','phase'):
+    for name in ('heat0','heat1','heat2','lastMusic','turn','grace','shotFraction','gunPhase','fxHold','lives','player_left','player_right','player_0','player_1','tip','forward','muzzle','paired','ground','shot1a','patches','fire','balls','drift','arm_hit','hurt','ships','blast','foe','redraw','px','py','shipX','shipY','orb','slots','rx','ry','arm1_0','weapon','power','shot01_m','tekidan0','twin','triple','saved','lastShape','extent','ringTable','phase','top','scrollFrac','scrollStep','speed'):
         code.append(('IMPORT',name))
-    for name,fn in [('prepare_flames',flames),('fly_shots',fly_shots),('pilot',pilot),('absent',absent),('ready',ready),('swap',swap),('retire',retire),('watch_beam',watch_beam),('uncover',uncover),('overlap',overlap),('cascade',cascade),('hit_shot',hit_shot),('rivals',rivals),('rival',rival),('object',obj),('behind',behind),('lift',lift),('bolts',bolts),('mend',mend),('bullet',lambda:pellet(True)),('pellet',lambda:pellet(False)),('dispatch',dispatch),('features',features),('audio_start',install),('music_irq',irq),
-                    ('map_rows',rotate),('erase',erase),('stamp',stamp),('pose',pose),
+    for name,fn in [('prepare_flames',flames),('fly_shots',fly_shots),('linked_arm',linked_arm),('steer_ship',steer_ship),('step_balls',step_balls),('ball_hit',ball_hit),('pilot',pilot),('absent',absent),('ready',ready),('swap',swap),('retire',retire),('wait_upper',wait_upper),('watch_beam',watch_beam),('uncover',uncover),('overlap',overlap),('cascade',cascade),('arm_contact',arm_contact),('hit_shot',hit_shot),('rivals',rivals),('badgeCheck',badgeCheck),('rival',rival),('object',obj),('behind',behind),('lift',lift),('bolts',bolts),('repairIf',repairIf),('mend',mend),('bullet',lambda:pellet(True)),('pellet',lambda:pellet(False)),('dispatch',dispatch),('features',features),('audio_start',install),('music_irq',irq),
+                    ('row_source',row_source),('advance_camera',advance_camera),('map_rows',rotate),('erase',erase),('stamp',stamp),('pose',pose),
                     ('save_patch',lambda:patch(False)),('restore_patch',lambda:patch(True))]:
         code.extend([('EXPORT',name),('CODE',name,fn)])
     for name,fn in [('bankRuns',bankRuns),('wings',wings),('bank_copy',bank_copy),('scroll',scroll),('stage',stage),('scene',scene),('copyMatch',more),('refill',refill),('play_tick',music),('fx_mix',mix),('new_note',lane),('pair0',pair(0)),('pair2',pair(2))]:

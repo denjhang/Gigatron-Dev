@@ -28,10 +28,20 @@ def build(work, engine):
     marker = f"""
 assert 0x0900 <= pc() <= 0x09f0
 fillers(until=0xf0)
-for value in b'GTR\\x01\\x06F\\x02'+{tag!r}: ld(value)
+for value in b'GTR\\x01\\x06F\\x03'+{tag!r}: ld(value)
 """
     native = f'\nmasks = {masks!r}\n' + (HERE / 'flight_native.py').read_text('utf8')
     native += "\nalign(0x100)\nwhile pc()<0xf100: nop()\n" + (HERE / 'flight_rows.py').read_text('utf8')
+    # Keep the original BLIT handler and all public opcode addresses.
+    # Only redirect the FSM entry in this private ROM build.
+    pos = original.index("label('blit#17')")
+    end = original.index("label('blit#3a')",pos)
+    stub = original[pos:end].replace("ld('blit#3a')","ld('strip_dispatch')").replace(
+        "ld(hi('FSM23_ENTER'))","ld(hi('strip_enter'))")
+    assert "ld('strip_dispatch')" in stub and "ld(hi('strip_enter'))" in stub
+    original = original[:pos]+stub+original[end:]
+    native += "\n" + (HERE / 'flight_blit.py').read_text('utf8')
+    native += "\n" + (HERE / "flight_move.py").read_text("utf8")
     core.write_text(original.replace(anchor, marker+anchor).replace('\nend()\n', native+'\nend()\n'), 'utf8')
     apps = ['Loader=Apps/Loader/Loader.gt1z', 'SpiSd=Apps/SpiCard/system7.gt1z',
             'Main=Apps/Loader/Loader.gt1z', 'Reset=Core/Reset.gcl']

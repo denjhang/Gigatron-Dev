@@ -11,10 +11,11 @@
 extern volatile __near byte gameFrame, pad, startSerial, fireSerial, toggleSerial;
 extern void features(void), audio_start(void), erase(void), map_rows(unsigned);
 extern void pose(const byte *,unsigned,unsigned);
-extern __near byte shadow, romPath, used, keep, shift;
-extern void scroll(unsigned,unsigned,unsigned,unsigned);
+extern __near byte shadow, romPath, used, keep, shift, extraArms;
+extern void scroll(unsigned,unsigned);
+extern unsigned advance_camera(void);
 static byte roll(void);
-static byte fxHold;
+byte fxHold;
 unsigned saved[16] __attribute__((org(0xeb00)));
 unsigned extent[16] __attribute__((org(0xeae0)));
 /* The host clears this page on load. Scores occupy $ec10..$eccd. */
@@ -29,23 +30,26 @@ extern void stage(void), scene(unsigned,unsigned), refill(unsigned,unsigned,unsi
 byte grace,turn;
 static byte cooldown, sequence, spawn, autoFire, lastStart, lastFire, lastToggle;
 static unsigned points;
-static byte scrollFrac;
-static int shipX,shipY;
+byte scrollFrac;
+int shipX,shipY;
 /* An overlapping pilot patch may displace a pellet before scrolling. */
 byte paired,redraw;
-static byte gunPhase;
-static byte rng, shotFraction, drawSeed, slots;
-static signed char drift[BULLETS];
+byte gunPhase;
+static byte rng, drawSeed;
+byte shotFraction;
+byte slots;
+signed char drift[BULLETS];
 typedef struct { byte x,y; } Dot;
 typedef struct { byte x,y,kind,age,blast,hp,delay; signed char dx; } Enemy;
 Dot fire[SHOTS], balls[BULLETS], item;
-extern void mend(void),bolts(void);
-Enemy foe[FOES];
+extern void mend(void),bolts(void),linked_arm(void);
+Enemy foe[FOES] __attribute__((org(0xece0)));
 const byte *ships[] = {0,zako1,zako2,zako3,zako4,zako5_0,zako6,zako7,zako8,zako9_0,hodai_base};
 static const byte *arms[]={arm1_0,arm2c,arm8b,arm1_0,arm1_0,arm6a,arm7,arm8a};
 static const byte wpSound[]={1,7,8,9,10,11,7,8};
 byte weapon,rank,number,pieces,armor[9],title,speed;
-static byte roundBase,burst,direction,charge,rx,ry,drip;
+static byte roundBase,burst,direction,charge,drip;
+byte rx,ry;
 typedef struct {byte x,y,age; signed char dx,dy;} Arm;
 Arm orb[4];
 static const byte *shape;
@@ -104,7 +108,7 @@ static unsigned seam;
 static void background(byte n,byte song)
 {
     blank();
-    phase=top=used=keep=shift=ground=0;
+    phase=top=used=keep=shift=ground=extraArms=0;
     memset(saved,0,sizeof saved);
     scene(scenes[n],n);
 
@@ -216,7 +220,7 @@ static void award(unsigned amount)
     hud();
 }
 
-static void hurt(void)
+void hurt(void)
 {
     if(grace || !lives || (!demo && invincible))return;
     if(!demo && !*(byte *)0xed02)++*(volatile byte *)0xec01;
@@ -273,17 +277,13 @@ static void remove_arm(Arm *a)
     }
 }
 
-static byte arm_hit(byte x,byte y,byte radius)
+extern Arm *arm_contact(unsigned,unsigned,unsigned);
+byte arm_hit(byte x,byte y,byte radius)
 {
-    byte i;
-    Arm *a=orb;
-    for(i=0;i<slots;++i,++a)if(a->y){
-        if(!near_axis(a->x-x,radius+rx))continue;
-        if(!near_axis(a->y-y,radius+ry))continue;
-        if(weapon==1 || weapon==5 || weapon==6)remove_arm(a);
-        return 1;
-    }
-    return 0;
+    Arm *a=arm_contact(x,y,radius);
+    if(!a)return 0;
+    if(weapon==1 || weapon==5 || weapon==6)remove_arm(a);
+    return 1;
 }
 
 static void home_in(Arm *a)
@@ -532,7 +532,7 @@ static void enemies(void)
 {
     byte i,k,damage,active=0;
     Enemy *e;
-    if(spawn)--spawn;
+    if(spawn && --spawn && !(foe[0].age | foe[1].age | foe[2].age | foe[3].age) && sequence<63)return;
     for(i=0,e=foe;i<FOES;i++,e++){
         if(!e->age){
             if(spawn || (sequence>=63 && !burst))continue;
@@ -606,48 +606,19 @@ static void enemies(void)
     if(!active && !burst && sequence==63 && lives)encounter(level==3?1+roll()%3:level+1);
 }
 
-extern void fly_shots(unsigned);
+extern unsigned steer_ship(unsigned);
+extern void step_balls(void);
 static void update(byte keys)
 {
-    byte i,j;
-    if(grace)--grace;
-    if(fxHold)--fxHold;
-    /* Nokia p(5 << 16) = 3.25 source pixels -> 2.84375 GT pixels per 50 ms. */
-    i=shotFraction<2?12:11;
-    /* Coordinates are the upper left of a 16px save box, centre +8. */
-    turn=keys&3;
-    if(turn){
-        if(keys&buttonLeft)shipX-=i;
-        if(keys&buttonRight)shipX+=i;
-        if(shipX<0)shipX=0;
-        if(shipX>576)shipX=576;
-        px=(shipX+2)>>2;
-    }
-    if(keys&12){
-        if(keys&buttonUp)shipY-=i;
-        if(keys&buttonDown)shipY+=i;
-        if(shipY<0)shipY=0;
-        if(shipY>372)shipY=372;
-        py=(shipY+2)>>2;
-    }
-    shotFraction+=2;if(shotFraction>=5)shotFraction-=5;
-    /* p(16) * 7/8 = 9.1 pixels at 20 Hz. */
-    i=9;if(++gunPhase==10){gunPhase=0;i=10;}
-    fly_shots(i);
+    byte i=steer_ship(keys);
     launch(keys,i);
     if(paired){
         /* A paired shot can split on impact. Preserve its remaining half
            until the next collision, including on the last visible row. */
         if(orb[0].y>i)orb[0].y-=i;
         else{orb[0].y=0;paired=0;}
-    }else secondary(i);
-    for(j=0;j<BULLETS;j++)if(balls[j].y){
-        Dot *b=balls+j;
-        b->y+=4;b->x+=drift[j];
-        if(b->x>155 || b->y>103 ||
-           arm_hit(b->x-6,b->y-6,3))b->y=0;
-        else if(close_to(b->x-px-6,b->y-py-6,3)){b->y=0;hurt();}
-    }
+    }else if(orb[0].y || slots>1)secondary(i);
+    step_balls();
     if(item.y){
         if(capsule){
             if(hit(item.x,item.y)){capsule=0;pending=4;drip=1;}
@@ -687,8 +658,9 @@ static void draw_arm(Arm *a)
     pose(shape,x,y);
 }
 static byte deadline,submitted;
+#define DEFER_PILOT 4
 #define BEAM_Y (*(volatile __near byte *)9)
-static const unsigned scrollStep[]={0,34,68,102,137,171,205,239,273,307,341,375,410};
+const unsigned scrollStep[]={0,34,68,102,137,171,205,239,273,307,341,375,410};
 static void render(void)
 {
     byte j;
@@ -697,14 +669,7 @@ static void render(void)
     byte early=py<53;
     used=0;
     if(!boss){
-        byte n=0;
-        /* Apply one Nokia displacement per simulation step to the camera too. */
-        unsigned fraction=scrollFrac+scrollStep[speed];
-        if(fraction>=180){n=3;scrollFrac=fraction>=240?59:fraction-180;}
-        else if(fraction>=120){n=2;scrollFrac=fraction-120;}
-        else if(fraction>=60){n=1;scrollFrac=fraction-60;}
-        else scrollFrac=fraction;
-
+        byte n=advance_camera();
         while((signed char)(gameFrame-deadline)<-1)audio();
         if(n){
             if(capsule){
@@ -719,22 +684,24 @@ static void render(void)
                     number=1+(((roll()>>3)^drawSeed)&7);capsule=1;label_item();
                 }
             }
-            phase=phase<n?phase+112-n:phase-n;
-            top=top<n?top+119-n:top-n;
-            shift=phase;
-            ready(px+1,py+1);
+            /* On stock, leave the lower third untouched until after
+               scrolling. Slots 0 and 1 belong to the pilot and item.
+               Before the item pass only 0 or 2 is a normal cursor. */
+            if(shadow || py<78)ready(px+1,py+1);
+            else used=DEFER_PILOT;
             if(early){
                 behind();
-                /* At mid-screen the split save and paint can miss the row
-                   switch. Restore now and save the new pose after scrolling. */
-                if(py<34)pilot();
+                /* Flight saves and paints together. On the portable path,
+                   split the mid-screen replacement around the row switch. */
+                if(py<34 || romPath==6)pilot();
                 else{lift();early=0;}
             }
             /* Spend spare visible time on the current PSG tick. */
             else if(lastMusic!=gameFrame && !muted && (BEAM_Y<153 || (BEAM_Y&1))){
                 ++lastMusic;play_tick();
             }
-            scroll(POS(24,16+phase),0xbc00+112*top,n,seam);
+            scroll(n,seam);
+            if(used==DEFER_PILOT){ready(px+1,py+1);used=0;}
         }else{
             ready(px+1,py+1);
             if(early){behind();pilot();}
@@ -754,21 +721,16 @@ static void render(void)
     if(!early){
         pilot();
     }
-    if(redraw==2){mend();redraw=1;}
+    if(redraw&2){mend();used=2;redraw=1;}
     if(capsule && ground && saved[1])used=4;
     else if(item.y)pose(capsule?shot1a:number?pow_1:pow_c,item.x+(capsule?1:4),item.y+1);
-    else absent();
+    else if(saved[1])absent();else used=4;
     ground=capsule;
     rivals();
-    if(redraw==2){mend();used=12;}
+    if(redraw&2){mend();used=12;}
     if(paired && (!orb[0].y || !fire[paired-1].y || power>=4))paired=0;
-    if(paired){
-        byte y=orb[0].y+1;
-        const byte *p=py-orb[0].y<=19?muzzle:forward;
-        if(p==muzzle && y>=4 && py-y<10)y-=4;
-        else if(p==muzzle && py==93)y+=2;
-        pose(p,orb[0].x+3,y);
-    }else for(j=0;j<slots;++j){
+    if(paired)linked_arm();
+    else for(j=0;j<slots;++j){
         if(orb[j].y){
             if(j==1)patches[7]=weapon==3?0x10f4:0x48a0;
             draw_arm(orb+j);
@@ -776,8 +738,11 @@ static void render(void)
         else if(saved[6+j])absent();
         else used+=2;
     }
-    if(slots==1 && !(saved[7]|saved[8]|saved[9]))used=20;
+    /* extraArms describes the previous pass. Drain old slots once when
+       switching back to a single shot, even if the new pool is empty. */
+    if(slots==1 && !extraArms)used=20;
     else while(used<20)absent();
+    extraArms=slots-1;
     bolts();
     ++draws;
 }

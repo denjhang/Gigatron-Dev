@@ -1,4 +1,4 @@
-// node tests/aleste-rom.mjs [path to legacy Compact ROM]
+// node tests/aleste-rom.mjs [legacy Compact ROM] [Flight ABI 2 ROM]
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
@@ -45,12 +45,13 @@ function run(name,rom,expected){
     assert.equal(boots,2);
     loadGt1(cpu,new DataView(gt.buffer,gt.byteOffset,gt.length));
     let pending,caller,verified=0;
-    let paints=0,covers=0,rows=0,vsync=0,hsync=0;
+    let moves=0,paints=0,covers=0,rows=0,vsync=0,hsync=0;
     for(let n=-200;n<32;n++){
         cpu.inReg=255^(n===-105?16:n>=0?1:0);
         for(let k=0;k<104201;k++){
             const before=cpu.out;
             cpu.tick();
+            if(cpu.pc===0xfa00 && expected!==255)moves++;
             if(cpu.pc===0x6400){
                 paints++;
                 assert.ok(!pending);
@@ -92,13 +93,19 @@ function run(name,rom,expected){
     assert.equal(covers>0,expected===6,name+' cover');
     assert.equal(rows>0,!!(expected&2),name+' map');
     assert.equal(verified>0,expected===6,name+' native results');
-    console.log(name, {paints,verified,covers,rows});
+    assert.equal(moves>0,name==='flight',name+' native replacement');
+    console.log(name, {paints,verified,covers,rows,moves});
 }
 run('stock',stock,0);
 run('flight',flight,6);
 for(const [name,addr] of [['revision',0x9f6],['different art',0x9f9]]){
     const incompatible=Buffer.from(flight);
-    incompatible[2*addr+1]^=1;
+    incompatible[2*addr+1]^=4;
     run(name,incompatible,0);
 }
 if(process.argv[2])run('Compact',readFileSync(process.argv[2]),255);
+// An ABI 2 ROM still provides native paint, never SYS_FlightMove.
+const previous=process.argv[3]?readFileSync(process.argv[3]):Buffer.from(flight);
+if(!process.argv[3])previous[2*0x9f6+1]=2;
+assert.equal(previous[2*0x9f6+1],2);
+run('previous',previous,6);

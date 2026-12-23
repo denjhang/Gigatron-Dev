@@ -1,6 +1,7 @@
 # P9 Waterfall window. Columns 160..255 hold variable size scene saves and code.
 # $ec00 host mailbox, $ed00 local scores and settings.
-# $ee00..$fdff columns 0..95 hold the pilot, item and six bullets, $fe00.. stack.
+# Pilot, item and main shots use at most 14 rows from $ee00.
+# Enemy pellets end at $f25e. Stack starts at $fe00.
 segments = [
     (0xfa, 0x0200, 0x100, 0x0500, 0),
     (0x200, 0x0500, None, None, 0),
@@ -13,10 +14,13 @@ segments = [
     # ends there. Slot 7 still occupies columns 160..187 through $63.
     (21, 0x54eb, 0x100, 0x56eb, 0),
     (68, 0x56bc, 0x100, 0x64bc, 0),
-    (160, 0xee60, 0x100, 0xfe60, 0),
+    (160, 0xee60, 0x100, 0xf360, 0),
+    (176, 0xf350, 0x100, 0xfc50, 0),
+    (512, 0xfc00, None, None, 0),
     (96, 0x64a0, 0x100, 0x80a0, 0),
-    (0x1d0, 0x8030, None, None, 0),
+    (0x210, 0x8030, None, None, 0),
     (12, 0xecd0, None, None, 5),
+    (32, 0xece0, None, None, 5),
     (0x69c0, 0x8240, None, None, 0),
 ]
 args.lfss = 80

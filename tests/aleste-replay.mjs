@@ -397,7 +397,11 @@ assert.notEqual(last,pausedAt);
 assert.equal(get('autoFire'),0);
 assert.ok(new Set(samples.slice(521*260,521*1160)).size>50);
 if(dir)writeFileSync(join(dir,'out.raw'),Buffer.from(samples));
-for(let n=1050;n<1090;n++)scan(0,n);
+// Dodge while the last automatic shots drain. On Flight the stationary
+// pilot can lose its final life before the tap, making A exit to the title.
+const dodge=get('px')<72?1:2;
+for(let n=1050;n<1090;n++)scan(n<1080?dodge:0,n);
+assert.ok(get('lives')>0 && !get('title'),'live pilot before manual fire');
 assert.ok(!ram.slice(symbols.fire,symbols.fire+6).some((v,i)=>i%2 && v));
 // A projectile may have hit an enemy by the final scan.
 for(let n=1090;n<1100;n++){
