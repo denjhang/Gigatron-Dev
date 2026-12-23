@@ -1,0 +1,458 @@
+{
+  "session": "20261223-114652-offline-7756cedd",
+  "gt1": "8c002437ccd358b98d12275dec7482935b90f16c478dfdbc7cdbe6d8e93d139c",
+  "sd": "224a7bd87f350ec10128c3d93991dfee7b97bee0ab7a7c8e985d0b0841e463e1",
+  "rom": "3b3be025f31b1e9158d61b37ef7393e4fcd536f43ce89e707823c307e43c1e59",
+  "recordingSha256": "5ebef842187a945cc3ef920992d7902125bd4a989bf9c4cc0f5ed35915eefb23",
+  "video": {
+    "complete": true,
+    "passed": false,
+    "pixelExact": true,
+    "returnedToTitle": true,
+    "matched": 3520,
+    "missing": 0,
+    "extra": 0,
+    "rasterErrors": [],
+    "physicalErrors": [],
+    "timingOutliers": 117,
+    "canvasLateByOneScan": 59,
+    "canvasEarlyByOneScan": 58,
+    "maxAbsCanvasHoldErrorMs": 570.016,
+    "maxAbsAudioHoldErrorMs": 570.549,
+    "scans": 50267,
+    "actions": 2926,
+    "durationSec": 840.3438,
+    "p95AbsErrorMs": 10.995,
+    "actionTimingExceptions": [
+      {
+        "action": 1066,
+        "scan": 20082,
+        "image": 2257,
+        "scansWithImage": 0,
+        "observedNearby": []
+      }
+    ],
+    "blackCount": 42,
+    "blackSeconds": 26.058,
+    "byType": {
+      "title": 1,
+      "scene transition": 28,
+      "same-screen reload": 13
+    },
+    "film": {
+      "title_story": {
+        "paired": 222,
+        "possible": 222,
+        "apple_wall_s": 41.751,
+        "gt_wall_s": 43.597
+      },
+      "villain": {
+        "paired": 115,
+        "possible": 115,
+        "apple_wall_s": 34.761,
+        "gt_wall_s": 35.395
+      },
+      "climb": {
+        "paired": 7,
+        "possible": 7,
+        "apple_wall_s": 1.187,
+        "gt_wall_s": 1.234
+      }
+    },
+    "fallsWithoutScore": [
+      {
+        "encounter": 6,
+        "first": 1053,
+        "last": 1053,
+        "actions": 1,
+        "endPose": 14,
+        "scores": ""
+      }
+    ]
+  },
+  "strictAudio": {
+    "passed": false,
+    "completeFromAnchor": true,
+    "secondsChecked": 792.911875,
+    "counts": {
+      "match": 23,
+      "silent-match": 4,
+      "missing": 628,
+      "mismatch": 362
+    },
+    "stats": {
+      "errors": 7312925,
+      "peakError": 9724.014632616814,
+      "outsideCueErrors": 1918121,
+      "outsideCuePeakError": 5600.068623120123
+    },
+    "checkedFloat32Sha256": "39a2d2dc9c8dac4eeb6927d415880852db6d3af5cf606ab2fa7d07f46d239cfc",
+    "outxSha256": "3535ffe5b92e7d5e769fcc1e6422b5a37587a5296c9666e0ab084192e34c05cc",
+    "clockGaps": 21,
+    "tolerancePCM16": 1.0
+  },
+  "scheduledAudio": {
+    "gaps": [
+      {
+        "first": 5637760,
+        "end": 5640896,
+        "samples": 3136,
+        "seconds": 117.453333,
+        "ms": 65.333,
+        "submittedLateMs": 5.333,
+        "peakPCM16": 0.0,
+        "borderPCM16": 1.7767888549347077e-10,
+        "pinTimelineSample": 5637760,
+        "cueIndices": []
+      },
+      {
+        "first": 31971776,
+        "end": 31975104,
+        "samples": 3328,
+        "seconds": 666.078667,
+        "ms": 69.333,
+        "submittedLateMs": 9.333,
+        "peakPCM16": 0.0,
+        "borderPCM16": 1.7767888549347077e-10,
+        "pinTimelineSample": 31968640,
+        "cueIndices": []
+      },
+      {
+        "first": 32375424,
+        "end": 32378304,
+        "samples": 2880,
+        "seconds": 674.488,
+        "ms": 60.0,
+        "submittedLateMs": 0.0,
+        "peakPCM16": 0.0,
+        "borderPCM16": 1.7767888549347077e-10,
+        "pinTimelineSample": 32368960,
+        "cueIndices": []
+      },
+      {
+        "first": 32863104,
+        "end": 32866496,
+        "samples": 3392,
+        "seconds": 684.648,
+        "ms": 70.667,
+        "submittedLateMs": 10.667,
+        "peakPCM16": 0.0,
+        "borderPCM16": 1.7767888549347077e-10,
+        "pinTimelineSample": 32853760,
+        "cueIndices": []
+      },
+      {
+        "first": 33224576,
+        "end": 33229376,
+        "samples": 4800,
+        "seconds": 692.178667,
+        "ms": 100.0,
+        "submittedLateMs": 40.0,
+        "peakPCM16": 0.0,
+        "borderPCM16": 5.7625584859444245e-11,
+        "pinTimelineSample": 33211840,
+        "cueIndices": []
+      },
+      {
+        "first": 33293696,
+        "end": 33297088,
+        "samples": 3392,
+        "seconds": 693.618667,
+        "ms": 70.667,
+        "submittedLateMs": 10.667,
+        "peakPCM16": 0.0,
+        "borderPCM16": 5.7625584859444245e-11,
+        "pinTimelineSample": 33276160,
+        "cueIndices": []
+      },
+      {
+        "first": 33304768,
+        "end": 33308864,
+        "samples": 4096,
+        "seconds": 693.849333,
+        "ms": 85.333,
+        "submittedLateMs": 25.333,
+        "peakPCM16": 0.0,
+        "borderPCM16": 5.7625584859444245e-11,
+        "pinTimelineSample": 33283840,
+        "cueIndices": []
+      },
+      {
+        "first": 33309824,
+        "end": 33313856,
+        "samples": 4032,
+        "seconds": 693.954667,
+        "ms": 84.0,
+        "submittedLateMs": 24.0,
+        "peakPCM16": 0.0,
+        "borderPCM16": 5.7625584859444245e-11,
+        "pinTimelineSample": 33284800,
+        "cueIndices": []
+      },
+      {
+        "first": 33379136,
+        "end": 33382208,
+        "samples": 3072,
+        "seconds": 695.398667,
+        "ms": 64.0,
+        "submittedLateMs": 4.0,
+        "peakPCM16": 0.0,
+        "borderPCM16": 5.7625584859444245e-11,
+        "pinTimelineSample": 33350080,
+        "cueIndices": []
+      },
+      {
+        "first": 33922688,
+        "end": 33925824,
+        "samples": 3136,
+        "seconds": 706.722667,
+        "ms": 65.333,
+        "submittedLateMs": 5.333,
+        "peakPCM16": 0.0,
+        "borderPCM16": 5.7625584859444245e-11,
+        "pinTimelineSample": 33890560,
+        "cueIndices": []
+      },
+      {
+        "first": 34319424,
+        "end": 34322880,
+        "samples": 3456,
+        "seconds": 714.988,
+        "ms": 72.0,
+        "submittedLateMs": 12.0,
+        "peakPCM16": 0.0,
+        "borderPCM16": 1.7767888549347077e-10,
+        "pinTimelineSample": 34284160,
+        "cueIndices": []
+      },
+      {
+        "first": 34721280,
+        "end": 34724928,
+        "samples": 3648,
+        "seconds": 723.36,
+        "ms": 76.0,
+        "submittedLateMs": 16.0,
+        "peakPCM16": 0.0,
+        "borderPCM16": 5.7625584859444245e-11,
+        "pinTimelineSample": 34682560,
+        "cueIndices": []
+      },
+      {
+        "first": 34753728,
+        "end": 34760128,
+        "samples": 6400,
+        "seconds": 724.036,
+        "ms": 133.333,
+        "submittedLateMs": 73.333,
+        "peakPCM16": 0.0,
+        "borderPCM16": 5.7625584859444245e-11,
+        "pinTimelineSample": 34711360,
+        "cueIndices": []
+      },
+      {
+        "first": 34768768,
+        "end": 34781248,
+        "samples": 12480,
+        "seconds": 724.349333,
+        "ms": 260.0,
+        "submittedLateMs": 200.0,
+        "peakPCM16": 0.0,
+        "borderPCM16": 5.7625584859444245e-11,
+        "pinTimelineSample": 34720000,
+        "cueIndices": []
+      },
+      {
+        "first": 34880128,
+        "end": 34885824,
+        "samples": 5696,
+        "seconds": 726.669333,
+        "ms": 118.667,
+        "submittedLateMs": 58.667,
+        "peakPCM16": 0.0,
+        "borderPCM16": 1.7767888549347077e-10,
+        "pinTimelineSample": 34818880,
+        "cueIndices": []
+      },
+      {
+        "first": 37607424,
+        "end": 37619392,
+        "samples": 11968,
+        "seconds": 783.488,
+        "ms": 249.333,
+        "submittedLateMs": 189.333,
+        "peakPCM16": 0.0,
+        "borderPCM16": 1.7767888549347077e-10,
+        "pinTimelineSample": 37540480,
+        "cueIndices": []
+      },
+      {
+        "first": 37636672,
+        "end": 37640256,
+        "samples": 3584,
+        "seconds": 784.097333,
+        "ms": 74.667,
+        "submittedLateMs": 14.667,
+        "peakPCM16": 0.0,
+        "borderPCM16": 6.079499126343535e-09,
+        "pinTimelineSample": 37557760,
+        "cueIndices": []
+      },
+      {
+        "first": 37658496,
+        "end": 37663808,
+        "samples": 5312,
+        "seconds": 784.552,
+        "ms": 110.667,
+        "submittedLateMs": 50.667,
+        "peakPCM16": 0.0,
+        "borderPCM16": 0.00016083796799648553,
+        "pinTimelineSample": 37576000,
+        "cueIndices": []
+      },
+      {
+        "first": 39045248,
+        "end": 39048128,
+        "samples": 2880,
+        "seconds": 813.442667,
+        "ms": 60.0,
+        "submittedLateMs": 0.0,
+        "peakPCM16": 0.0,
+        "borderPCM16": 385.7987060546875,
+        "pinTimelineSample": 38957440,
+        "cueIndices": [
+          1015
+        ]
+      },
+      {
+        "first": 39050048,
+        "end": 39066816,
+        "samples": 16768,
+        "seconds": 813.542667,
+        "ms": 349.333,
+        "submittedLateMs": 289.333,
+        "peakPCM16": 0.0,
+        "borderPCM16": 1681.3409423828125,
+        "pinTimelineSample": 38959360,
+        "cueIndices": [
+          1015
+        ]
+      },
+      {
+        "first": 39070656,
+        "end": 39077824,
+        "samples": 7168,
+        "seconds": 813.972,
+        "ms": 149.333,
+        "submittedLateMs": 94.667,
+        "peakPCM16": 0.0,
+        "borderPCM16": 1665.8856201171875,
+        "pinTimelineSample": 38963200,
+        "cueIndices": [
+          1015
+        ]
+      }
+    ],
+    "extraSamples": 114624,
+    "samplesChecked": 38059770,
+    "scheduledErrors": 0,
+    "scheduledPeakErrorPCM16": 0.00024413726168859284,
+    "scheduledErrorsOutsideCues": 0,
+    "preScorePeakPCM16": 0.0,
+    "kinds": {
+      "music": 35,
+      "effect": 934,
+      "speech": 48
+    },
+    "muted": [
+      1,
+      8,
+      392,
+      679
+    ],
+    "firstVoice": {
+      "index": 14,
+      "id": 23,
+      "kind": "speech",
+      "screen": 1,
+      "page": 0,
+      "action": 40,
+      "scan": 6556,
+      "seconds": 110.097875,
+      "startSample": 5284698,
+      "endSample": 5301627,
+      "gapSamples": 0,
+      "appleMs": 352.5689,
+      "gtMs": 352.6875,
+      "peakPCM16": 3557.94946,
+      "strictStatus": "match",
+      "scheduledErrors": 0,
+      "correlation": 0.992816,
+      "minVoice10msRms": 1826.9937
+    },
+    "voiceIds": {
+      "23": 1,
+      "30": 37,
+      "36": 3,
+      "35": 7
+    },
+    "validVoiceCount": 48,
+    "voiceCorr": [
+      0.97013,
+      0.992816
+    ],
+    "clipped": 0
+  },
+  "apple": {
+    "cold": {
+      "0": {
+        "pages": 511,
+        "hgr": 511,
+        "states": null
+      },
+      "2": {
+        "pages": 2079,
+        "hgr": 2079,
+        "states": 2079
+      },
+      "3": {
+        "pages": 1300,
+        "hgr": 1300,
+        "states": 1300
+      },
+      "4": {
+        "pages": 983,
+        "hgr": 983,
+        "states": 983
+      },
+      "5": {
+        "pages": 376,
+        "hgr": 3,
+        "states": 3
+      }
+    },
+    "winningPages": 1118,
+    "expectedMusic": 36,
+    "playedMusic": 35,
+    "sequence": {
+      "matched": 35,
+      "missing": 1
+    },
+    "differences": [
+      {
+        "source": "cold",
+        "scene": 2,
+        "applePage": 2063,
+        "appleTrack": 4,
+        "gtIndex": null,
+        "gtTrack": null,
+        "gtScreen": null,
+        "gtPage": null,
+        "gtAction": null,
+        "seconds": null,
+        "correlation": null,
+        "status": "missing"
+      }
+    ]
+  },
+  "passed": false
+}

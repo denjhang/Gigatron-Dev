@@ -1,0 +1,117 @@
+{
+  "session": "20261223-081750-offline-4110c3dc",
+  "gt1": "bfd90ba5ca99b376352b2c618647923a077469146804fe37d47cfca8e854149c",
+  "sd": "6ce7fbd688ff4a500a22a210de62cbdfbc8971528d2aee0d317da3f3539c807c",
+  "scan": {
+    "lines": 4366238,
+    "dacErrors": 0,
+    "masks": {
+      "0": 165,
+      "5": 48740
+    },
+    "mixed": 0,
+    "incomplete": 12,
+    "changes": 3471,
+    "frames": 2926,
+    "refreshes": 50331
+  },
+  "atlas": 527,
+  "controls": {
+    "verified": {
+      "locked": 1896,
+      "cutaway": 930,
+      "torii": 213,
+      "leaves": 4,
+      "grille": 73,
+      "closed": 137,
+      "breach": 3
+    },
+    "lesson": {
+      "locked": 1896,
+      "cutaway": 930,
+      "torii": 213,
+      "leaves": 4,
+      "grille": 73,
+      "closed": 137,
+      "breach": 3
+    }
+  },
+  "browser": {
+    "titleSeq": 16,
+    "lastSeq": 3535,
+    "matched": 3520,
+    "extra": 0,
+    "missing": 0,
+    "rasterErrors": [],
+    "timingOutliers": 3496,
+    "maxAbsAudioHoldErrorMs": 15.456,
+    "pixelExact": true,
+    "passed": false,
+    "returnedToTitle": true,
+    "blackRuns": 42
+  },
+  "audio": {
+    "passed": true,
+    "checkedFloat32Sha256": "7e234f734a29287a3a05e11351f81c8ba8c4332ee59afc50ccb5e77cbc1518e5",
+    "outxSha256": "ab4072161eb01e7394b7c2b69d9e8163155eabad690657c6f44a424741f9c066",
+    "rate": 48000,
+    "secondsChecked": 792.8118333333333,
+    "counts": {
+      "match": 1013,
+      "silent-match": 4
+    },
+    "clockGaps": 0
+  },
+  "surface": {
+    "verified": {
+      "hash": "bfd90ba5ca99b376352b2c618647923a077469146804fe37d47cfca8e854149c",
+      "refreshes": 48905,
+      "images": 3408,
+      "actions": 2926,
+      "coast": [
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22
+      ],
+      "portcullis": 449,
+      "striped": [],
+      "floor": []
+    },
+    "lesson": {
+      "hash": "bfd90ba5ca99b376352b2c618647923a077469146804fe37d47cfca8e854149c",
+      "refreshes": 45974,
+      "images": 3055,
+      "actions": 2926,
+      "coast": [
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22
+      ],
+      "portcullis": 448,
+      "striped": [],
+      "floor": []
+    }
+  }
+}

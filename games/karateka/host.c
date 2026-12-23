@@ -16,6 +16,38 @@
 #include "assets.h"
 #include "world.h"
 
+static void controller_checks(void){
+    static const uint8_t buttons[]={buttonA|buttonUp,buttonA,buttonA|buttonDown,
+                                     buttonB|buttonUp,buttonB,buttonB|buttonDown};
+    unsigned i;
+    for(i=0;i<6;i++){
+        uint8_t key=buttons[i];
+        new_game(0);tick(0,0);
+        tick(STANCE,STANCE);
+        tick(STANCE,0);tick(STANCE,0);tick(STANCE,0);
+        assert(K(0x60)==6&&!K(0x6f));
+        tick(0,0);
+        tick(key,key);tick(key,0);tick(key,0);
+        assert(K(0x6b)==i && K(0x60)==(i<3?2+i:22));
+        tick(key,0);tick(key,0);
+        assert(K(0x6b)==(i<3?i:i+3));
+    }
+    new_game(0);tick(0,0);tick(buttonB,buttonB);tick(0,0);
+    assert(K(0x6f)&&K(0x60)==12);
+    new_game(0);tick(0,0);tick(buttonRight,buttonRight);tick(0,0);
+    assert(K(0x62)>11&&K(0x6f));
+    for(i=0;i<3;i++){
+        uint8_t key=i==2?STANCE:i?buttonRight:buttonLeft;
+        new_game(0);tick(0,0);
+        tick(STANCE,STANCE);tick(STANCE,0);tick(STANCE,0);tick(0,0);
+        assert(!K(0x6f)&&K(0x62)==12);
+        tick(key,key);tick(key,0);tick(key,0);tick(key,0);
+        if(i==2)assert(K(0x6f)&&K(0x60)==7);
+        else assert(!K(0x6f)&&(i?K(0x62)>12:K(0x62)<12));
+    }
+    puts("Controller: six strikes, alternate punches, stance edges, bow, run and both steps OK");
+}
+
 static void branch_checks(void){
     unsigned count;
     new_game(0);
@@ -174,6 +206,6 @@ int main(int argc,char **argv){
     fclose(file);
     printf("finished stage %u at %u\n",stage,n);
     if(stage!=5)return 1;
-    if(argc==1){branch_checks();manual_checks(n);}
+    if(argc==1){controller_checks();branch_checks();manual_checks(n);}
     return 0;
 }

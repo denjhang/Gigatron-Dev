@@ -1,0 +1,163 @@
+{
+  "session": "20261223-141649-offline-e3dd40e1",
+  "gt1": "a6322308749799cac9024778c198e906c5bfec2477ee728434a70d1ac5973390",
+  "sd": "a9a739307436cfceb505b98ca6f8adfa38018190834bf13f705f82ad6880c78b",
+  "rom": "3b3be025f31b1e9158d61b37ef7393e4fcd536f43ce89e707823c307e43c1e59",
+  "recordingSha256": "48ff5ed06aa3ca47d1976cab0f08d3a3cd608ece56e2f0e4c3ed0fa35237959c",
+  "video": {
+    "complete": true,
+    "passed": false,
+    "pixelExact": true,
+    "returnedToTitle": true,
+    "matched": 3484,
+    "missing": 0,
+    "extra": 0,
+    "rasterErrors": [],
+    "physicalErrors": [],
+    "timingOutliers": 9,
+    "canvasLateByOneScan": 4,
+    "canvasEarlyByOneScan": 4,
+    "maxAbsCanvasHoldErrorMs": 24.316,
+    "maxAbsAudioHoldErrorMs": 23.883,
+    "scans": 50658,
+    "actions": 2929,
+    "durationSec": 844.5488,
+    "p95AbsErrorMs": 8.985,
+    "actionTimingExceptions": [],
+    "blackCount": 3,
+    "blackSeconds": 4.118,
+    "byType": {
+      "title": 2,
+      "scene transition": 1
+    },
+    "film": {
+      "title_story": {
+        "paired": 222,
+        "possible": 222,
+        "apple_wall_s": 41.751,
+        "gt_wall_s": 43.597
+      },
+      "villain": {
+        "paired": 115,
+        "possible": 115,
+        "apple_wall_s": 34.761,
+        "gt_wall_s": 35.661
+      },
+      "climb": {
+        "paired": 7,
+        "possible": 7,
+        "apple_wall_s": 1.187,
+        "gt_wall_s": 1.234
+      }
+    },
+    "fallsWithoutScore": []
+  },
+  "strictAudio": {
+    "passed": true,
+    "completeFromAnchor": true,
+    "secondsChecked": 799.430625,
+    "counts": {
+      "match": 1014,
+      "silent-match": 4
+    },
+    "stats": {
+      "errors": 0,
+      "peakError": 0.0002441391879983712,
+      "outsideCueErrors": 0,
+      "outsideCuePeakError": 6.0979671843597316e-05
+    },
+    "checkedFloat32Sha256": "37bed8b661bf26eff880fdc5cc2671191bd9a64622363a3d890961735ccc07a4",
+    "outxSha256": "75b863ebe97ab5bd267e26a502e606b73eea12f05d4cea13cf01136b42705ec6",
+    "clockGaps": 0,
+    "tolerancePCM16": 1.0
+  },
+  "scheduledAudio": {
+    "gaps": [],
+    "extraSamples": 0,
+    "samplesChecked": 38372670,
+    "scheduledErrors": 0,
+    "scheduledPeakErrorPCM16": 0.0002441391879983712,
+    "scheduledErrorsOutsideCues": 0,
+    "preScorePeakPCM16": 0.0,
+    "kinds": {
+      "music": 36,
+      "effect": 934,
+      "speech": 48
+    },
+    "muted": [
+      1,
+      8,
+      393,
+      680
+    ],
+    "firstVoice": {
+      "index": 14,
+      "id": 23,
+      "kind": "speech",
+      "screen": 1,
+      "page": 0,
+      "action": 40,
+      "scan": 6566,
+      "seconds": 110.381896,
+      "startSample": 5298331,
+      "endSample": 5315259,
+      "gapSamples": 0,
+      "appleMs": 352.5689,
+      "gtMs": 352.6667,
+      "peakPCM16": 3519.68359,
+      "strictStatus": "match",
+      "scheduledErrors": 0,
+      "correlation": 0.993787,
+      "minVoice10msRms": 1826.7695
+    },
+    "voiceIds": {
+      "23": 1,
+      "30": 37,
+      "36": 3,
+      "35": 7
+    },
+    "validVoiceCount": 48,
+    "voiceCorr": [
+      0.973326,
+      0.993787
+    ],
+    "clipped": 0
+  },
+  "apple": {
+    "cold": {
+      "0": {
+        "pages": 511,
+        "hgr": 511,
+        "states": null
+      },
+      "2": {
+        "pages": 2079,
+        "hgr": 2079,
+        "states": 2079
+      },
+      "3": {
+        "pages": 1300,
+        "hgr": 1300,
+        "states": 1300
+      },
+      "4": {
+        "pages": 983,
+        "hgr": 983,
+        "states": 983
+      },
+      "5": {
+        "pages": 376,
+        "hgr": 3,
+        "states": 3
+      }
+    },
+    "winningPages": 1118,
+    "expectedMusic": 36,
+    "playedMusic": 36,
+    "sequence": {
+      "matched": 36
+    },
+    "differences": []
+  },
+  "passed": false
+}

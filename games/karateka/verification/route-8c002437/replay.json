@@ -1,0 +1,12 @@
+{
+  "name": "Karateka-128K7S8.mkv",
+  "seconds": 841.594,
+  "frames": 3520,
+  "maxTimeErrorMs": 0.33333333340124227,
+  "bitExactFrames": true,
+  "audioSha256": "141c2584478a193f427077d866b3c05f28599d54bf8cb27f6d81936ef0073837",
+  "bitExactAudio": true,
+  "sha256": "60f5dc68d1039ead98935554d2ffa5d1c5dd07268df5a1e9e0ab715280bce091",
+  "bytes": 228662694,
+  "clockStart": 1.9466666666666668
+}

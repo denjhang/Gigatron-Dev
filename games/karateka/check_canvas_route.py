@@ -249,7 +249,9 @@ def check(folder, path, partial, workers):
     events = journal(folder / 'events.jsonl', partial)
     page = next(e for e in events if e['what'] == 'page')
     query = parse_qs(urlsplit(page['url']).query)
-    require(query.get('gt1') == ['karateka-sd.gt1'], 'Expected the SD game URL')
+    program = query.get('gt1')
+    require(program in (['karateka-sd.gt1'], ['karateka-1984-128.gt1']), 'Expected the SD game URL')
+    require(sha((WEB / 'gt' / program[0]).read_bytes()) == info['gt1'], 'Game alias differs from GT1')
     files = {name: sha((WEB / 'gt' / name).read_bytes())
              for name in ('karateka-sd.gt1', 'sd.vhd', 'gigatron.rom')}
     require(files['karateka-sd.gt1'] == info['gt1'] and files['sd.vhd'] == info['sd']

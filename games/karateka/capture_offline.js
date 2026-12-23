@@ -10,7 +10,7 @@
     const fast = document.currentScript.dataset.fast==='1';
     let pendingFrames=0;
     const post = (kind, meta, body='') => {
-        const rawFrame=fast && kind==='frames';
+        const rawFrame=kind==='frames';
         if(rawFrame)pendingFrames++;
         const run = async () => {
             if(rawFrame)meta.sentMs=performance.now();
@@ -197,8 +197,8 @@
                 last=words;
                 const meta={seq:seq++,ms:performance.now(),clock:active?active.frame/active.sampleRate:undefined,
                     context:generation,state:active?.state,width,height};
-                if(fast)post('frames',{...meta,encoding:'rgba8'},words.buffer);
-                else post('frames',meta,new Promise(resolve=>c.toBlob(resolve,'image/png')));
+                // Compress and verify PNG on the recorder, off the page's audio thread.
+                post('frames',{...meta,encoding:'rgba8'},words.buffer);
             });
         }
         return value;

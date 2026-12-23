@@ -55,6 +55,7 @@ def clip(n,first,last,events):
 
 def artwork():
     data=pack_actors(True) if '--card' in sys.argv else bytearray(j>>6 for j in range(256))
+    bodies=[0]*20
     pointers=[]
     counts=[]
     clip.tracks=json.loads((OUT/'gt-audio.json').read_text())['tracks']
@@ -106,16 +107,27 @@ def artwork():
         if '--card' in sys.argv and (1<=idx<=4 or idx>=13):
             from scenery import draw
             rows=draw(rows,idx)
-        if idx>=16:
+        cap=21 if idx in (1,2) else 28 if idx in (16,17) else 23
+        if 1<=idx<=4 or idx>=13:
             from collections import Counter
             indices=[*range(58),*range(102,112)]
             import numpy as np
-            while len(freq:=Counter(rows[y] for y in indices))>28:
+            if idx in (1,16,17,18):indices=[y for y in indices if any(rows[y])]
+            if idx==1:indices=[y for y in indices if not 50<=y<=57]
+            if idx in (15,16,17,18,19):
+                # Replacing any of these courses with the closest row
+                # breaks the continuity of a diagonal. Fail at build time.
+                assert len({rows[y] for y in indices})<=cap, (idx,cap)
+            while len(freq:=Counter(rows[y] for y in indices))>cap:
                 keys=list(freq)
                 a=np.frombuffer(b''.join(keys),dtype='u1').reshape(-1,160)
                 cost=(a[None,:,:]!=a[:,None,:]).sum(axis=2)*np.array(list(freq.values()))[:,None]
                 np.fill_diagonal(cost,100000)
-                cost[keys.index(rows[111]),:]=100000
+                if idx==16:
+                    # Never merge roof courses, plumb posts or rail edges.
+                    for y in (*range(31),31,*range(47,58)):
+                        cost[keys.index(rows[y]),:]=100000
+                if 111 in indices:cost[keys.index(rows[111]),:]=100000
                 i,j=divmod(int(cost.argmin()),len(keys))
                 for y in indices:
                     if rows[y]==keys[i]:rows[y]=keys[j]
@@ -124,18 +136,31 @@ def artwork():
             for y,row in enumerate(rows):
                 if 58<=y<102:
                     p=36+y-58
+                elif (idx==1 and 50<=y<=57) or (idx==2 and y in (30,39,40)):
+                    p=29 if y in (30,50,55,40) else 30 if y in (47,48,49,53,54) else 124
+                elif idx in (1,16,17,18) and y<112 and not any(row):
+                    p=124
                 elif y>=112:
                     p=124+[0,0,1,2,3,2,1,0][y-112]
                 else:
                     if row not in pool:pool.append(row)
                     p=8+pool.index(row)
+                if idx in (16,17) and 31<=p<=35:p+=88
                 pages.extend((p,0))
-            assert len(pool)<=28,len(pool)
+            assert len(pool)<=cap,len(pool)
             # Clear moving shadows on the floor. Keep the original stair edges.
             for y in range(89,102) if idx<14 and '--card' not in sys.argv else ():
                 row=rows[y]
                 c=max(set(row),key=row.count)
                 rows[y]=row[:12]+bytes([c])*136+row[148:]
+            if '--card' in sys.argv and idx in (3,4,13,14,19):
+                # Keep two ceiling layouts resident in disjoint rows.
+                assert len(pool)<=12
+                offset=11 if idx in (14,19) else 0
+                pages=[v+offset if not j%2 and 8<=v<31 else v for j,v in enumerate(pages)]
+                pool=[None]*offset+pool+[None]*(28-offset-len(pool))
+            if idx==15 and '--card' in sys.argv:
+                assert all(row[-54:]==bytes([42])*54 for row in rows[89:102])
             rows=pool+[bytes(160)]*(28-len(pool))+rows[58:102]
         elif idx in movies:
             rows,video,commands=clip(*movies[idx])
@@ -148,14 +173,41 @@ def artwork():
             rows=unique
         pointers.append(32768+len(data))
         counts.append(len(rows))
+        if '--card' in sys.argv and idx!=15:
+            # The first live image always scans buffer 1. Bake that
+            # address choice into the staged table, except the roof alias.
+            for y in range(58,97 if idx in (16,17) else 102):
+                pages[2*y]+=44
+            if idx in (16,17):
+                for y in range(97,102):pages[2*y]=152+y-97
+        split='--card' in sys.argv and idx!=15
         for index,row in enumerate(rows):
+            if split and index==28:
+                data+=bytes(pages[::2])
+                counts[-1]=28
+                if idx in (1,2):break
+                bodies[idx]=32768+len(data)
+            if row is None:
+                data.append(128)
+                continue
             if idx==16 and index==28:
                 fort='#define FORT_BODY '+str(32768+len(data))+'\n'
                 fort+=array('fortFloor',[row[0] for row in rows[59:66]])
-                fortPages=pages
+                fortPages=[p-44 if not i%2 and 80<=p<119 else p-77 if not i%2 and 152<=p<157 else p for i,p in enumerate(pages)]
+            # $40 has a zero run length. Copy the same side of the
+            # doorway from the preceding line, without touching its tail.
+            # FORT_BODY is also entered separately at row 28.
+            if index not in (0,28) and row==rows[index-1]:
+                data.append(0x40)
+                continue
             for color,run in groupby(row):
                 n=len(list(run))
-                if color not in (0,7,56,63):
+                # Keep $40 for a repeated line. $41..7F encode one
+                # RGB222 pixel directly, including coverage on diagonals.
+                if n==1 and color:
+                    data.append(64+color)
+                    continue
+                if color not in (0,56,63):
                     data.extend((0,n,color))
                     continue
                 code=[0,7,56,63].index(color)<<6
@@ -166,20 +218,25 @@ def artwork():
         assert len(pages)==240
         if idx==15:
             artwork.cliff_table=bytes(pages)
-        data+=bytes(pages[::2])
+        if not split:data+=bytes(pages[::2])
         print(name,len(data)+32768-pointers[-1])
     h=('' if '--card' in sys.argv else stream)+array('screens',pointers,'unsigned')+array('rows',counts)
-    if '--card' in sys.argv:h+=fort
+    if '--card' in sys.argv:h+=fort+array('bodies',bodies,'unsigned')
     if '--card' in sys.argv:
         # Align the source of each 240-byte video table for BLIT.
         for name,table in [('blackTable',[0x7c,0]*120),('fortTable',fortPages),
-                           ('fortTemp',[p+72 if 8<=p<36 else p for p in fortPages])]:
+                           ('fortTemp',[p-16 if 119<=p<124 else p+72 if 8<=p<31 else p for p in fortPages])]:
             data+=bytes(-len(data)%256)
             h+='#define %s %d\n'%(name,32768+len(data))
             data+=bytes(table)
     else:h+=array('blackTable',[0x7c,0]*120)
     for name,base in [('buffer0',36),('buffer1',80)]:
-        h+=array(name,[v for j in range(120 if base==8 else 44) for v in (j+base,0)])
+        addresses=[v for j in range(44) for v in (j+base,0)]
+        if '--card' in sys.argv:
+            if len(data)%256>168:data+=bytes(-len(data)%256)
+            h+='#define %s %d\n'%(name,32768+len(data))
+            data+=bytes(addresses)
+        else:h+=array(name,addresses)
     if '--card' in sys.argv:
         # The video tables leave just 16 bytes to the page boundary.
         # Put the 128 + 128 + 3 byte decoder here so each BLIT fits.
@@ -243,12 +300,26 @@ def tables(bank=None):
     assert [b&7 for b in packed for _ in range(1+(b>>3))]==keys[1:]
     if bank is None:h+=array('cliffKeys',packed)
     else:
-        h+='#define cliffKeys %d\n'%(32768+len(bank))
+        names=['.','R','L','AB','A','UA','DA','B','UB','DB']
+        codes=[0,1,2,192,128,136,132,64,72,68]
+        packed=bytearray()
+        route=bytearray()
+        for i,word in enumerate((HERE/'lesson.txt').read_text().split()):
+            key,count=word.split('*')
+            idx=names.index(key)
+            n=int(count)
+            if n<=0:raise ValueError(f"invalid lesson run {word}")
+            route+=bytes([codes[idx]])*n
+            if i==0:n-=1 # idle first page precedes the first pad poll
+            while n:
+                count=min(16,n)
+                packed.append(idx+16*(count-1))
+                n-=count
+        assert bytes(codes[v&15] for v in packed for _ in range(1+(v>>4)))==route[1:] and route[0]==0
+        (OUT/'lesson-pad.bin').write_bytes(route)
+        h+='#define cliffKeys %d\n#define LESSON_RUNS %d\n'%(32768+len(bank),len(packed))
         bank+=packed
     h+=array('cliffButtons',codes)
-    tactics=list(map(int,(HERE/'world.h').read_text().split('tactic[18]={')[1].split('}')[0].split(',')))
-    h+=array('combat_range',[(11 if i<7 or i==17 else 10)+v%5-2 for i,v in enumerate(tactics)])
-    h+=array('attack_keys',[(128 if v<15 else 64)+[0,8,4][v//5%3] for v in tactics])
     return h
 
 
@@ -334,13 +405,18 @@ def compile_game(header,bank2,bank3,extra=()):
         glyphs={'D':[6,5,5,5,6],'E':[7,4,6,4,7],'M':[5,7,7,5,5],
                 'O':[7,5,5,5,7],'P':[6,5,6,4,4],'L':[4,4,4,4,7],
                 'A':[2,5,7,5,5],'Y':[5,5,2,2,2]}
-        banner=bytearray(160)
+        glyphs['B']=[6,5,6,5,6]
+        banner=bytearray(320)
+        for x,c in [(14,'A'),(23,'B')]:
+            for y,bits in enumerate(glyphs[c]):
+                for i in range(3):
+                    if bits&(4>>i):banner[y*64+x+i]=63
         for j,c in enumerate('DEMOPLAY'):
             for y,bits in enumerate(glyphs[c]):
                 for x in range(3):
-                    if bits&(4>>x):banner[y*32+j*4+(j>=4)+x]=15
-        assert len(bank3)<=0x7f60
-        bank3=bank3.ljust(0x7f60,b'\0')+banner
+                    if bits&(4>>x):banner[y*64+32+j*4+(j>=4)+x]=15
+        assert len(bank3)<=0x7ec0
+        bank3=bank3.ljust(0x7ec0,b'\0')+banner
     header+='#define AUDITION %d\n'%(int(sys.argv[-1])+1 if '--listen' in sys.argv else 0)
     area=program.ljust(8192,b'\0')+levels()+bytes(32-j//4 for j in range(128))+correction()
     name='karateka-listen' if '--listen' in sys.argv else 'karateka'
@@ -351,6 +427,10 @@ def compile_game(header,bank2,bank3,extra=()):
     overlay=(ROOT/'games/block-shooter/game.ovl').read_text()
     overlay+='\nsegments[-1:] = [(0xdc0,0x8240,None,None,0),(0xd00,0x9000,None,None,7),(0x3300,0x9d00,None,None,0),(0x2300,0xd000,None,None,7),(0xcfc,0xf300,None,None,0)]\n'
     if card:overlay=overlay.replace('(0x2300,0xd000,None,None,7),(0xcfc,0xf300,None,None,0)','(0x500,0xd000,None,None,7),(0xb00,0xd500,None,None,0),(0x600,0xe000,None,None,7),(0x19fc,0xe600,None,None,0)')
+    if card:
+        # The last 96 bytes of every 160-pixel floor template are never
+        # scanned, decoded or touched by the cliff pan. Use them for data.
+        overlay=overlay.replace('(0xd00,0x9000,None,None,7)', '(0x60,0x90a0,0x100,0x9d00,1)')
     print('bank 2',len(bank2))
     assert len(bank2)<=(15360 if card else 32768) and len(bank3)<=32768
     with tempfile.TemporaryDirectory(dir=OUT) as tmp:
@@ -391,6 +471,15 @@ def compile_game(header,bank2,bank3,extra=()):
                         'screen','ready','shown','quick','playing','phase','tune'):
                 f=layout[key]
                 assert 0x36<=f['start']<f['end']<=0x80,(key,f)
+            # park_sky() borrows only the first 160 bytes of these pages,
+            # after tick() and before the next action. Fail closed if GLCC
+            # ever moves live code or tables into that span.
+            idle=set("reaction regenerate reset_man start_encounter new_game gate hawk controller "
+                     "swap_table player_input cliff_scroll next_cliff_guard pursue tick".split())
+            for item in meta['fragments']:
+                for page in range(0x9d,0xb9):
+                    if item['start']<page*256+160 and item['end']>page*256:
+                        assert item['name'] in idle, ('live skyline overlay',item)
             from film import build
             image=work/'karateka.vhd'
             image.write_bytes(card_bytes)

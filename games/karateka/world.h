@@ -19,7 +19,8 @@ extern HOT uint8_t working[16];
 #include "reaction.h"
 static HOT uint8_t parity,delay,elapsed,passing;
 static unsigned cliffFrame,padRun;
-static uint8_t padCount,padMove;
+static uint8_t padCount;
+volatile uint8_t padMove;
 
 enum { DUEL, DOWN, TRAVEL, GATE, DOOR, HAWK, PRINCESS, LOST };
 
@@ -111,7 +112,7 @@ static void new_game(uint8_t autoPlay){
 #if CARD
     for(j=0;j<16;j++)working[j]=0;
 #endif
-    demo=autoPlay;cliffFrame=padRun=padCount=0;
+    demo=autoPlay;cliffFrame=padRun=padCount=padMove=0;
     start_encounter(0);
 }
 
@@ -191,6 +192,7 @@ static void hawk(void){
     K(0x95)=frame;
 }
 
+#ifdef HOST
 static uint8_t tactic[18]={2,2,2,2,2,2,2,1,1,15,1,11,11,15,1,15,2,0};
 static uint8_t controller_move(void){
     uint8_t x=K(0x62),d=K(0x72)-x;
@@ -257,6 +259,22 @@ static uint8_t controller(void){
     if(move==STANCE&&!K(0x6f)&&K(0x60)!=6)return 0;
     return move;
 }
+
+#else
+/* RLE of physical switches. No actor or enemy state is injected. */
+static uint8_t controller(void){
+    if(!padCount){
+        uint8_t move;
+        if(padRun>=LESSON_RUNS)return padMove=0;
+        bank_stamp(0x7ca0,cliffKeys+padRun++,0x0101);
+        move=*(uint8_t*)0x7ca0;
+        padCount=1+(move>>4);
+        padMove=cliffButtons[move&15];
+    }
+    padCount--;
+    return padMove;
+}
+#endif
 
 static void player_input(uint8_t mask,uint8_t pressed){
     uint8_t cmd=0;
@@ -376,7 +394,15 @@ static void tick(uint8_t mask,uint8_t pressed){
     else if(stage==2&&K(0x62)>=42)start_encounter(12);
     parity^=1;if(++elapsed==0)elapsed=1;
 
+#ifdef HOST
     if(demo)mask=pressed=controller();
+#else
+    if(demo){
+        uint8_t old=padMove;
+        mask=controller();
+        pressed=mask&~old;
+    }
+#endif
     if(stage<=3)cliffFrame++;
     if(stage==2||stage==3)K(0x48)=5*K(0x48)+13;
     if(stage==2){
@@ -408,7 +434,8 @@ static void tick(uint8_t mask,uint8_t pressed){
         else K(0x82)++;
     }
     if(stage==1&&encounter&&state==DUEL&&!K(0x89))pursue();
-    if(stage==1&&K(0x4c)&&!K(0x5e)&&K(0x62)>=36)K(0x82)=100;
+    /* Do not let the gate shortcut consume the last guard's fall. */
+    if(stage==1&&state==TRAVEL&&K(0x4c)&&!K(0x5e)&&K(0x62)>=36)K(0x82)=100;
     if(stage<=3&&state==DOWN&&K(0x70)==19&&K(0x60)==6&&!K(0x82)){
         K(0x88)=K(0x82)=1;K(0xb8)=2;
         if(encounter==15){K(0xb0)=23;K(0xb1)=5;K(0xb9)=255;}else if(stage==3||K(0xb0)>=(stage==1?10:9)){K(0xb0)--;K(0xb1)++;}

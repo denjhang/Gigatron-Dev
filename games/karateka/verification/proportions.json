@@ -1,0 +1,204 @@
+{
+  "session": "20261223-102715-offline-ce64c574",
+  "gt1": "fdacd9bcd223eb97ffa7dadbc967ffbb95dc1fac016e1a6d475e35d42ed02df0",
+  "sd": "53f97185eeb1aafc325d42dc468ccc85bda61d7c779e59812c70fc87afbbb433",
+  "scan": {
+    "lines": 4366238,
+    "dacErrors": 0,
+    "masks": {
+      "0": 169,
+      "5": 48661
+    },
+    "mixed": 0,
+    "incomplete": 12,
+    "changes": 3471,
+    "frames": 2926,
+    "refreshes": 50317
+  },
+  "atlas": 527,
+  "controls": {
+    "verified": {
+      "locked": 1880,
+      "cutaway": 906,
+      "torii": 213,
+      "leaves": 4,
+      "grille": 73,
+      "closed": 137,
+      "breach": 3
+    },
+    "lesson": {
+      "locked": 1880,
+      "cutaway": 906,
+      "torii": 213,
+      "leaves": 4,
+      "grille": 73,
+      "closed": 137,
+      "breach": 3
+    }
+  },
+  "browser": {
+    "titleSeq": 15,
+    "lastSeq": 3534,
+    "matched": 3520,
+    "extra": 0,
+    "missing": 0,
+    "rasterErrors": [],
+    "timingOutliers": 3405,
+    "canvasLateByOneScan": 92,
+    "maxAbsAudioHoldErrorMs": 15.2,
+    "pixelExact": true,
+    "passed": false,
+    "returnedToTitle": true,
+    "blackRuns": 42
+  },
+  "audio": {
+    "passed": true,
+    "checkedFloat32Sha256": "898958ad4cb61bfff4ed9604c7422a89acf1d18edb38aacd7b992554ddb65be9",
+    "outxSha256": "896ff595bc93f25e8c19cf2195bf51e4dc5a289d33cc1822bdd416e213cacb95",
+    "rate": 48000,
+    "secondsChecked": 792.56175,
+    "counts": {
+      "match": 1013,
+      "silent-match": 4
+    },
+    "clockGaps": 0
+  },
+  "surface": {
+    "verified": {
+      "hash": "fdacd9bcd223eb97ffa7dadbc967ffbb95dc1fac016e1a6d475e35d42ed02df0",
+      "refreshes": 48830,
+      "images": 3408,
+      "actions": 2926,
+      "coast": [
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22
+      ],
+      "portcullis": 449,
+      "striped": [],
+      "floor": []
+    },
+    "lesson": {
+      "hash": "fdacd9bcd223eb97ffa7dadbc967ffbb95dc1fac016e1a6d475e35d42ed02df0",
+      "refreshes": 45893,
+      "images": 3055,
+      "actions": 2926,
+      "coast": [
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22
+      ],
+      "portcullis": 448,
+      "striped": [],
+      "floor": []
+    }
+  },
+  "court": {
+    "verified": {
+      "277": 267,
+      "287": 285
+    },
+    "lesson": {
+      "277": 267,
+      "287": 285
+    }
+  },
+  "ridge": {
+    "architecture": {
+      "colors": [
+        0,
+        56,
+        63
+      ],
+      "black": 48,
+      "white": 307
+    },
+    "edges": {
+      "colors": [
+        37,
+        41,
+        56,
+        57,
+        58,
+        62,
+        63
+      ],
+      "black": 0,
+      "white": 226
+    },
+    "current": {
+      "colors": [
+        0,
+        21,
+        37,
+        41,
+        56,
+        57,
+        58,
+        63
+      ],
+      "black": 18,
+      "white": 298
+    },
+    "changedPixelsOutsideFuji": 0
+  },
+  "openingScans": {
+    "previous": {
+      "233": 3062,
+      "286": 3868,
+      "287": 3899,
+      "320": 4390,
+      "344": 5150
+    },
+    "current": {
+      "233": 3065,
+      "286": 3855,
+      "287": 3886,
+      "320": 4372,
+      "344": 5131
+    }
+  },
+  "clips": {
+    "palace": {
+      "first": 369,
+      "last": 453,
+      "sha256": "542f69901548546033f3dc7ed435f12683e461c8b5766e44686743051ee678b2"
+    },
+    "passage": {
+      "first": 410,
+      "last": 430,
+      "sha256": "51b8258a526ff7ed595a90d24b648dac940c6137370229a43d25728892b89b90"
+    }
+  },
+  "robe": {
+    "oldSession": "20261223-091757-offline-f4a9f430",
+    "crestWidth": 4,
+    "crestWhite": 12,
+    "shoulders": 6,
+    "waist": 4,
+    "hem": 15,
+    "otherUpperBodyChanges": 0
+  }
+}

@@ -18,7 +18,7 @@ web=D/'web/pair'
 story_frame=lru_cache(None)(story_frame)
 # These scan.mjs routes tap A on the title and again during the story.
 # idle-demo then leaves the controller alone in the live arena.
-MANUAL_STORY={'input','mixed','scroll','edges','chord-test','idle-demo',
+MANUAL_STORY={'lesson','input','mixed','scroll','edges','chord-test','idle-demo',
               'quick','serial','pad','route-pins'}
 
 def load(name,trial=False):

@@ -41,9 +41,9 @@ def scope():
     def badge():
         nohop();label('badge')
         MOVIW('SYS_ExpanderControl_v4_40','sysFn');LDWI(0xfc);SYS(40)
-        MOVIW(0xff60,T3)
+        MOVIW(0xfec0,T3)
         for j in range(5):
-            MOVIW(0x7ae0+256*j,T2);COPYN(32)
+            MOVIW(0x1f20+256*j,T2);COPYN(64)
         LDWI(0x7c);SYS(40);RET()
 
     def bank_stamp():

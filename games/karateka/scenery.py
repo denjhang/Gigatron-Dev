@@ -4,40 +4,53 @@ Coordinates match the playfield projection: HGR y=153..180 is y=89..110.
 """
 SKY, WHITE, BLACK = 56, 63, 0
 STONE, CEDAR, INDIGO = 42, 6, 36
-SNOW_SHADE = 58
-# The flat, broken rim and the asymmetrical snow line are deliberately
-# wider than a dot. Offsets are from the centre of the summit.
-RIDGE = (
-    (-3,  3, ()),
-    (-4,  4, ()),
-    (-5,  5, ()),
-    (-6,  6, ()),
-    (-7,  7, ()),
-    (-8,  8, ()),
-    (-9,  9, ()),
-    (-10,10, ()),
-    (-11,11, ()),
-    (-12,12, ()),
-    (-14,13, ((-3,-2),)),
-    (-15,15, ((-5,-2),(5,6))),
-    (-17,17, ((-7,-3),(0,1),(5,7))),
-    (-19,19, ((-10,-4),(-1,1),(6,9))),
-    (-21,21, ((-14,-5),(-3,1),(7,11))),
-    (-24,24, ((-18,1),(8,14))),
-    (-27,27, ((-22,1),(9,18))),
-    (-30,30, ((-26,2),(10,23))),
-    (-34,34, ((-30,3),(11,28))),
+# Keep the original stepped outline, including the thin fork in the
+# west gully. Offsets are relative to the summit, cut ends exclusive.
+RIDGE=(
+    (-2,2,()),(-3,3,()),(-4,4,()),(-5,5,()),(-6,6,()),(-7,7,()),
+    (-8,8,()),(-9,9,()),(-10,10,((-5,-4),)),
+    (-11,11,()),(-12,12,((-6,-4),)),(-14,14,((-7,-4),(5,6))),
+    (-16,16,((-9,-4),(-2,-1),(5,7))),
+    (-18,18,((-12,-3),(-2,0),(6,9))),
+    (-20,20,((-14,0),(7,12))),
+    (-22,22,((-15,1),(7,15))),
+    (-24,24,((-16,1),(8,17))),
+    (-26,26,((-17,2),(8,21))),
+    (-28,28,((-18,2),(9,23))),
 )
+
 def sky_row(y,c):
     row=bytearray([SKY])*160
-    if 31<=y<=49:
-        lo,hi,gaps=RIDGE[y-31]
-        row[c+lo:c+hi+1]=bytes([WHITE])*(hi-lo+1)
-        for a,b in gaps:row[c+a:c+b]=bytes([SKY])*(b-a)
-        # Thin shade on the lee side and one crack in the crater lip.
-        if 33<=y<=41:row[c+hi-1:c+hi+1]=bytes([SNOW_SHADE])*2
-        if y==31:row[c+1]=SNOW_SHADE
+    if not 31<=y<=49:return row
+    west,east,cuts=RIDGE[y-31]
+    left,right=c+west,c+east
+    if y==31:
+        row[left:right+1]=bytes((41,21,21,21,41))
+        return row
+    row[left:right+1]=bytes([WHITE])*(right-left+1)
+    # Narrow blue fringe on the outer contour only. Keep the rock
+    # visible on the shaded side and leave the inner snowfields white.
+    row[left]=58 if y<41 else 37
+    row[right]=41 if y==32 else 21
+    if 41<=y<49:
+        row[left-1]=row[right+1]=57
+    for begin,end in cuts:
+        row[c+begin:c+end]=bytes([SKY])*(end-begin)
+        if end-begin>=2:row[c+end-1]=BLACK
     return row
+
+
+def snow_course(y,centre,height):
+    # A shared pair must keep the actual fork at row 44 and the nick at
+    # row 39. Averaging two rows used to fill in those narrow details.
+    if height==2 and y in (41,43):y+=1
+    row=sky_row(y,centre)
+    if height==2 and 31<y<41:
+        west,east,_=RIDGE[y-31]
+        row[centre+west-1]=57
+        row[centre+east+1]=41
+    return row
+
 
 def draw(rows,scene):
     a=list(map(bytearray,rows))
@@ -46,54 +59,42 @@ def draw(rows,scene):
         # Summit, black railing and its white upper edge. Preserve the
         # cliff opening on the left until it scrolls off the screen.
         start=52 if scene==15 else 0
-        posts={1:[16,84,152],15:[52,120],16:[52,120]}[scene]
+        posts={1:[16,84,152],15:[52,120],16:[52]}[scene]
         for y in range(58):
             a[y]=sky_row(y,101 if scene==15 else 81)
             if y>=50:line(y,start,160,WHITE if y in (50,55) else SKY if y in (53,54) else BLACK)
-            if y>=47:
+            if y>=47 and scene!=1:
                 for x in posts:
                     line(y,x,x+4,BLACK)
                     if y not in (51,52,56,57):a[y][x+4]=WHITE
+        if scene==1:
+            a[37]=snow_course(37,81,2)
+            a[38]=a[37].copy()
         if scene==15:
+            # Reserve five pages for the teaching strip. Use exactly
+            # the same grouped summit rows during the climb and play.
+            for y in (35,37,39,41):
+                a[y]=snow_course(y,101,2)
+                a[y+1]=a[y].copy()
             # The original alternates dark and cyan rows below the
             # horizon. Flatten the distant haze right up to the cliff.
             for y in range(58,89):
                 line(y,0,52,INDIGO)
                 line(y,52,160,BLACK)
         if scene==16:
-            # Roof in ten stepped courses. Reserve separate video rows
-            # for the summit rather than merging arbitrary mountain rows.
-            for y in range(3,32):
-                x=158-2*((y-3)//2)
-                line(y,x,min(x+10,160),BLACK)
-                line(y,x,min(x+6,160),WHITE)
-                if x+13<160:line(y,x+13,min(x+17,160),WHITE)
-            for y in range(31,90):
-                line(y,137,146,BLACK)
-                line(y,138,140,WHITE)
-                line(y,140,144,CEDAR)
-                a[y][140]=7
+            from portal import torii
+            torii(a,snow_course)
     elif scene in (2,17,18):
         left,right={2:(0,160),17:(48,160),18:(0,103)}[scene]
         c={2:81,17:106,18:44}[scene]
         for y in range(30,48):
-            a[y][left:right]=sky_row(y,c)[left:right]
+            height=2 if scene!=2 and y in (31,33,35,37,41,43,45) else 1
+            a[y][left:right]=snow_course(y,c,height)[left:right]
             if y in (30,39,40):line(y,left,right,0 if y==39 else WHITE)
-            for x in range(44 if scene==2 else left+44,right,46):
+            if scene==2:continue
+            for x in range(left+44,right,46):
                 line(y,x-3,x,BLACK)
                 if y!=39:a[y][x]=WHITE
-    if scene==19:
-        # The upper portion of the doorway sits above both actor buffers.
-        # Align the lintel with the jambs at x=135 and 145.
-        for y in range(34,58):
-            line(y,127,160,BLACK)
-            if y<40:
-                x=145-(y-34)*3
-                line(y,x,x+6,WHITE)
-                line(y,x+6,min(155,x+9),SKY)
-            if y>=36:line(y,145,148,WHITE)
-            if y>=37:line(y,137,145,SKY)
-            if y>=39:line(y,135,136,WHITE)
     # Dark HGR rows are part of a colour field. Reconstruct that field
     # before stamping feet and bars. Keep silhouette pixels at the edges.
     color=STONE if scene in (1,15,16) else CEDAR if scene in (2,17,18) else INDIGO
@@ -110,10 +111,22 @@ def draw(rows,scene):
             sea,l=ledge[y-89]
             line(y,0,sea,INDIGO)
             line(y,sea,l,BLACK)
-        if scene==16 and y<=101:
-            r=min(160,136+(y-89)*2)
-            line(y,r,min(160,r+10),BLACK)
-            if r+10<160:line(y,r+10,160,color)
+        if scene==16 and y<=110:
+            line(y,0,160,STONE)
+            for x,base,wid in [(116,90,8),(141,99,10)]:
+                if y<=base:
+                    line(y,x,x+wid,BLACK)
+                    line(y,x,x+2,WHITE)
+                    line(y,x+2,x+wid-1,CEDAR)
+                    a[y][x+2]=7
+                    a[y][x+wid-2]=2
+                else:
+                    start=min(160,x+2*(y-base-1))
+                    if y<102:
+                        line(y,start,min(160,start+wid),BLACK)
+                        if start<160 and (x==116 or start>=x+wid):a[y][start]=21
+                        if start+wid<=160:a[y][start+wid-1]=21
+            continue
         if scene==17:
             l=max(0,36-(y-90)*2)
             if l:
@@ -126,6 +139,15 @@ def draw(rows,scene):
             l,r=6,154
             if y>=95:l,r=0,160
         line(y,l,r,color)
+    if scene==17:
+        from portal import entry
+        entry(a)
+    if scene==18:
+        from portal import grille
+        grille(a)
+    if scene in (3,4,13,14,19):
+        from portal import palace
+        palace(a,scene)
     return [bytes(row) for row in a]
 
 def movie_art(index,source):
@@ -218,4 +240,14 @@ def movie_art(index,source):
                     other=sorted(pins,key=lambda k:abs(k-y))[1]
                     mask|=blue[other]
                 a[y,mask&((a[y]==0)|(a[y]==SKY))]=INDIGO
+    from portal import movie_jambs
+    if index==15:
+        movie_jambs(out[232:286],both=True)
+        movie_jambs(out[286:319])
+        movie_jambs(out[319:344],closed=True)
+    if index in (7,10):movie_jambs(out,both=True)
+    if index in (8,9):movie_jambs(out,closed=True)
+    if index in (7,10,15):
+        from court import court
+        court(index,out,src)
     return out.tobytes()

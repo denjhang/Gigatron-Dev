@@ -26,7 +26,10 @@ if (OUT.parent/'karateka-sd.gt1').exists():
     shutil.copyfile(dest/'gigatron.rom',gt/'gigatron.rom')
     shutil.copyfile(OUT.parent/'karateka.vhd',gt/'sd.vhd')
     for ext in ('.gt1','.gt1.map.json'):shutil.copyfile(dest/('sd'+ext),gt/('karateka-sd'+ext))
-    (gt/'programs.json').write_text('["karateka-sd.gt1"]')
+    # The stock player recognises the year/number filename and allocates
+    # its longer music queue. The short-latency entry remains available.
+    shutil.copyfile(gt/'karateka-sd.gt1',gt/'karateka-1984-128.gt1')
+    (gt/'programs.json').write_text('["karateka-1984-128.gt1","karateka-sd.gt1"]')
     # Local, integrity-checked copies of the same runjs UI dependencies.
     import hashlib,base64
     vendor=root/'build/desktop339/vendor'
@@ -51,7 +54,7 @@ if (OUT.parent/'karateka-sd.gt1').exists():
         assert (gt/file.name).read_bytes()==file.read_bytes(),file.name
     for stale in ['audit128.mjs','cartridge-audio.mjs']:
         (gt/stale).unlink(missing_ok=True)
-    print('http://127.0.0.1:8784/gt/index_128k.html?gt1=karateka-sd.gt1')
+    print('http://127.0.0.1:8784/gt/index_128k.html?gt1=karateka-1984-128.gt1')
 for page,extension in [('pair.html','.gt1'),('frames.html','-audit.json')]:
     p=web/page
     s=p.read_text(encoding='utf-8-sig')

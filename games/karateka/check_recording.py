@@ -8,13 +8,13 @@ from pathlib import Path
 
 BASE=Path(__file__).resolve().parents[2]/'build/karateka'
 PAIR=BASE/'web/pair'
-VIDEO=BASE/'apple-export/browser'
 VISIBLE=[(y%8)*1024+(y//8%8)*128+(y//64)*40 for y in range(192)]
 STATE=('60','61','62','6f','70','71','72','7f','b6','b7')
 
 
-def check():
-    cold=list(csv.DictReader((VIDEO/'frames.csv').open()))
+def check(archive=BASE, output=None):
+    video=archive/'apple-export/browser'
+    cold=list(csv.DictReader((video/'frames.csv').open()))
     assert len(cold)==8929
     rows=[]
     last_chunk=None
@@ -30,7 +30,7 @@ def check():
             assert int(f['page'])==i+1
             seq=int(f['chunk'])
             if seq!=last_chunk:
-                data=gzip.decompress((BASE/'apple-browser'/f'{seq:05d}.gz').read_bytes())
+                data=gzip.decompress((archive/'apple-browser'/f'{seq:05d}.gz').read_bytes())
                 last_chunk=seq
             pos=int(f['offset'])
             mem=data[pos:pos+49152]
@@ -56,7 +56,7 @@ def check():
             if scene:
                 assert stats['actors']==count,(scene,stats)
         print(scene,count,dict(stats))
-    with (VIDEO/'comparison.csv').open('w',newline='') as file:
+    with (output or video/'comparison.csv').open('w',newline='') as file:
         w=csv.DictWriter(file,list(rows[0]))
         w.writeheader()
         w.writerows(rows)

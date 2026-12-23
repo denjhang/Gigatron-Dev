@@ -48,7 +48,7 @@ def record(folder, kind, data, meta):
             f.write(struct.pack('<4sI4s4sIHHIIHH4sI', b'RIFF', size+36, b'WAVE',
                                 b'fmt ',16,3,1,hz,hz*4,4,32,b'data',size))
     elif kind == 'frames':
-        if FAST:
+        if OFFLINE:
             from PIL import Image
             size = (meta['width'],meta['height'])
             if size != (640,480) or meta.get('encoding') != 'rgba8' or len(data)!=640*480*4:
@@ -106,10 +106,10 @@ class Capture(SimpleHTTPRequestHandler):
             folder.mkdir(parents=True)
             sessions[token] = folder
             tag = b'<script src="/__capture.js" data-id="'+token.encode()+b'"></script>'
-            if FAST:
+            if OFFLINE:
                 # Leave audio disabled even if the external script cannot load.
                 guard = b'<script>window.AudioContext=window.webkitAudioContext=class{constructor(){throw Error("Missing offline test sink")}}</script>'
-                tag = guard+tag.replace(b'data-id=',b'data-fast="1" data-id=',1)
+                tag = guard+(tag.replace(b'data-id=',b'data-fast="1" data-id=',1) if FAST else tag)
             if b'<head>' not in html:
                 return self.send_error(500)
             return self.send(html.replace(b'<head>', b'<head>'+tag, 1), 'text/html; charset=utf-8')
@@ -137,5 +137,5 @@ class Capture(SimpleHTTPRequestHandler):
 
 if __name__ == '__main__':
     with ThreadingHTTPServer(('127.0.0.1', PORT), functools.partial(Capture,directory=str(WEB))) as server:
-        print(ORIGIN+'/gt/index_128k.html?gt1=karateka-sd.gt1', flush=True)
+        print(ORIGIN+'/gt/index_128k.html?gt1=karateka-1984-128.gt1', flush=True)
         server.serve_forever()

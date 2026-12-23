@@ -72,8 +72,10 @@ static byte film(byte index){
     static byte start;
     /* While the chamber is still on screen, stage the decoder in the
        inactive fighter buffer. The first embrace packet uses high RAM. */
-    unsigned scratch=front?0x2400:0x5000;
-    if(index!=5)hide();
+    unsigned scratch=front&&index!=6?0x2400:0x5000;
+    /* Gameplay remains scanned until the high-RAM packet is complete.
+       The decoder scratch, like the next combat pose, is off screen. */
+    if(index==14||(index==15&&screen!=6))hide();
     stamp(0x08a0,0x9d00,0x3360);
     stamp(0x3ba0,0x9d60,0x3340);
     /* The final eight overlay pages use the remaining scanline tails. */
@@ -170,7 +172,7 @@ static byte film(byte index){
         if(HEAD[251])while((byte)(VIDEO_TICK-start)<hold&&!key){if((~serialRaw)&interruptMask)key=1;}
         if(key||HEAD[251])break;
     }
-    hide();
+    if(key||sdstatus||(index==15&&opening!=344))hide();
     stamp(0x9d00,0x08a0,0x3360);
     stamp(0x9d60,0x3ba0,0x3340);
     stamp(0xd500,0x6ea0,0x0860);

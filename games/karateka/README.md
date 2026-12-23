@@ -1,26 +1,26 @@
 # Karateka · Apple II 到 Gigatron
 
-## Preview 1 · 2026-12-23
+## Preview 2 · 2026-12-23
 
-[下载离线运行包](https://github.com/denjhang/Gigatron-Dev/releases/download/karateka-2026.12.23-preview.1/Karateka-128K7-2026.12.23-preview.1.zip) · [发布说明](https://github.com/denjhang/Gigatron-Dev/releases/tag/karateka-2026.12.23-preview.1) · [截图时刻与校验值](screenshots/frames.csv) · [浏览器验收](verification/browser.json)
+[下载离线运行包](https://github.com/denjhang/Gigatron-Dev/releases/download/karateka-2026.12.23-preview.2/Karateka-128K7-2026.12.23-preview.2.zip) · [发布说明](https://github.com/denjhang/Gigatron-Dev/releases/tag/karateka-2026.12.23-preview.2) · [截图时刻与校验值](verification/route-a6322308/timing.csv) · [浏览器验收](verification/route-a6322308/README.md)
 
-解压后在含有 `gt` 子目录的文件夹运行 `python -m http.server 8794 --bind 127.0.0.1`，用浏览器打开 [GT 游戏](http://127.0.0.1:8794/gt/index_128k.html?gt1=karateka-sd.gt1)。如需启用声音，单击模拟器画面。GT1 和 SD 数据须配套使用。源代码仓库不包含原盘和本地录制缓存。下文的 8784 等端口供开发调试，发布包使用上面的 8794 端口即可。
+解压后在含有 `gt` 子目录的文件夹运行 `python -m http.server 8794 --bind 127.0.0.1`，用浏览器打开 [GT 游戏](http://127.0.0.1:8794/gt/index_128k.html?gt1=karateka-1984-128.gt1)。如需启用声音，单击模拟器画面。GT1 和 SD 数据须配套使用。源代码仓库不包含原盘和本地录制缓存。下文的 8784 等端口供开发调试，发布包使用上面的 8794 端口即可。
 
 | 标题 | 月下塔楼 |
 | --- | --- |
-| ![红色标题和移植署名](screenshots/title.png) | ![月下塔楼](screenshots/castle.png) |
+| ![红色标题和移植署名](verification/route-a6322308/frame000016.png) | ![月下塔楼](verification/route-a6322308/frame000368.png) |
 | **上岸后等待接管** | **第一场交手** |
-| ![主角在海岸站定](screenshots/coast.png) | ![与守卫交战](screenshots/first-fight.png) |
+| ![主角在海岸站定](verification/route-a6322308/frame000469.png) | ![与守卫交战](verification/route-a6322308/frame000531.png) |
 
-这些图直接取自标准 ROM 网页模拟器的 Canvas，保留 Mode 2 扫描线。下文按时间记录各阶段方案，早期的独立音频实验和单文件演示有各自的测量范围。当前可玩版以文末的全流程验收为准。
+这些图直接取自标准 ROM 网页模拟器的 Canvas，保留 Mode 2 扫描线。下文按时间记录各阶段方案，早期的独立音频实验和单文件演示有各自的测量范围。当前构建见下方的本地复验记录。
 
-使用同一构建的本地网页目录时，在仓库根目录运行 `python -I games/karateka/package_preview.py` 可重新打包 Preview 1。打包程序会核对 GT1、SD、ROM、模拟器脚本和实测截图。
+使用同一构建的本地网页目录时，在仓库根目录运行 `python -I games/karateka/package_preview.py` 可重新打包 Preview 2。打包程序会核对 GT1、SD、ROM、模拟器脚本和实测截图。
 
 ## 原生游戏
 
 测试版使用 karateka-sd.gt1 (`build/karateka-sd.gt1`) 和同一构建的 karateka.vhd (`build/karateka.vhd`)。128 KiB、标准 128K7S8 ROM、GTB3、Mode 2。部署时在仓库根目录运行 `python -I games/karateka/pair.py`，再运行 `python -I games/karateka/web.py --pcm-text`。日常游戏入口保留仓库模拟器的界面和声音设置。自动验收使用下文单独的静音采集端口。
 
-开机直接进入红色标题。无人操作约 5 秒后自动滚动故事。按一次 A、B 或 Start 进入故事概要，松开再按进入月下塔楼。塔楼、反派和公主的剧情、山崖入场均锁定播放。爬上山崖，主题曲结束后原地等候 300 次刷新。玩家可以接手。若期间没有操作，底部会显示黄色 DEMO PLAY，自动演示用原生游戏的按键接口进行战斗。游戏忽略 Select。
+开机直接进入红色标题。无人操作约 5 秒后自动滚动故事。按一次 A、B 或 Start 进入故事概要，松开再按进入月下塔楼。塔楼、反派和公主的剧情、山崖入场均锁定播放。爬上山崖，主题曲结束后原地等候 300 次刷新。玩家可以接手。若期间没有操作，开发版会在顶部中央显示黄色 DEMO PLAY，左上角单独显示方向键和 A/B。演示通过玩家按键接口战斗。游戏忽略 Select。
 
 | 操作 | GT 模拟器键盘 |
 | --- | --- |
@@ -29,10 +29,95 @@
 | 切换架势 | A+B（Delete 和 Insert 同按） |
 | 移动 | → 前进，站立时向右跑。格斗时 ← 后退 |
 | 格斗 | Delete 或 End 踢腿，Insert 或 Home 出拳。配合 ↑ 或 ↓ 打上段或下段，单按打中段 |
-| 鞠躬 | 站立时按 Insert |
+| 鞠躬 | 按 ← 停跑，在站立姿态按 B（Insert 或 Home）。首名守卫在距离合适时会回礼 |
 | 回片头 | PageUp |
 
 从山崖到城门，再进宫殿和内殿。闸门前踢出机关，等门升起再收势冲过。宫殿踢门，按飞鹰高度选出招段位。决战后收势跑过走廊，带格斗架势接近公主会触发反击。团聚和片尾曲结束后回到片头。
+
+### 2026-12-23 Preview 2 修复记录
+
+[本地运行](http://127.0.0.1:8784/gt/index_128k.html?gt1=karateka-1984-128.gt1) · [本地复验记录和网页实录截图](verification/route-a6322308/README.md)
+
+本地 GT1 `a6322308` 配套 SD `a9a73930`。无输入演示和方向键加 A/B 回放均无伤通关，2,929 步全部显示。修复山崖末战倒地、胜利曲和换景丢帧。网页录音全程没有缓冲中断，48 次语音均通过波形和响度检查。3,484 张变化画面逐像素匹配，仍有 9 个画面间隔超出一次刷新的容差。严格实时验收尚未通过。
+
+长缓冲入口加载同一 GT1。模拟器按文件名使用已有的 200 毫秒起始缓冲。原来的 `karateka-sd.gt1` 入口使用 80 毫秒起始缓冲。两者的音频调度结果应分开记录。
+
+### 标准 ROM 实速音画校验
+
+[本地复验记录和网页实录截图](verification/route-a6322308/README.md) 对应最新构建。上一轮的[问题定位和原始截图](verification/route-8c002437/README.md)保留作对照。请分别检查动作是否实际扫描、浏览器是否展示同一张图、每次停留时间是否达标。
+
+使用现有的 `verified` 引脚跟踪和同一构建的原版 128K 网页。在本地启动 `python -I games/karateka/capture_browser.py --offline`，打开 [静音实速采集入口](http://127.0.0.1:8792/gt/index_128k.html?gt1=karateka-1984-128.gt1)。标题自然推进，游戏通关返回红色标题后等当前音频批次写完。校验直接读取本地录制，保持浏览器的实际经过时间。使用 `--fast` 的录制只适合检查顺序和内容。
+
+```powershell
+$session = '20261223-141649-offline-e3dd40e1'
+$wave = "build/karateka/browser-captures/$session/audio.wav"
+python -B -I games/karateka/check_canvas_route.py $session
+python -B -I games/karateka/check_browser_route.py $wave verified
+python -B -I games/karateka/audit_campaign.py $session --archive ../../../build/karateka
+```
+
+以上路径以专属工作树为起点。`--archive` 指向含 `apple-browser` 和 `apple-export` 的原盘缓存目录。前两个检查会在发现误差时返回非零并写入报告。第三步仍需读取两份报告，按浏览器提交日志逐段定位偏差，另外检查原盘状态、乐曲次序及动作显示。诊断不会更改录音、校正速度或覆盖固定时钟的判定。
+
+### 宫殿背纹与过门动作
+
+| 赤间抬臂 | 公主穿过门洞 |
+| --- | --- |
+| ![赤间抬臂，白色袖口与红色衣袍相接](screenshots/sleeves/gesture.gif) | ![切到室内后，公主继续向右走](screenshots/sleeves/passage.gif) |
+
+[宫殿全段静音回放](screenshots/sleeves/palace.gif) · [帧号与校验值](screenshots/sleeves/frames.csv) · [开发版扫描记录](verification/sleeves.json)
+
+参照[原先的身形](screenshots/proportions/old-akuma.png)，保留六像素肩宽、四像素腰身和袍摆两侧白边。上一次把白圆纹放大到七像素，连肩膀也被撑宽了。这次在原有肩宽内放入四像素宽的小圆纹。托鹰的袖子从鹰尾下方接到衣袍，另一侧按手臂高度补齐袖子和红肩之间的空隙。三个镜头共 124 页，逐页核对背纹、衣袍、两侧袖口和脚下地面。[垂臂](screenshots/sleeves/akuma.png) · [抬臂途中](screenshots/sleeves/lifting.png) · [伸直](screenshots/sleeves/raised.png) · [反向镜头](screenshots/sleeves/guard7.png)
+
+公主经过赤间身后，走到远侧门柱前方。前景门柱最后绘制。原盘片头第 286 页在右门洞内切镜，第 287 页从房内左门洞接上。走路使用原盘第 297 至 300 页无遮挡的四个姿势，按发顶对齐，避免裙角摆动影响步幅。过门两侧各检查十页，并复查两段守卫进出门的镜头。回放直接使用网页画面，按采集的模拟器音频时钟定时，保留扫描线。
+
+### 富士山与门框边缘处理
+
+| 早期构建 | 当前开发版 |
+| --- | --- |
+| ![原有黑边的雪山和鸟居](screenshots/architecture/torii.png) | ![雪沟分叉和山脊暗部](screenshots/sleeves/torii.png) |
+| ![旧版朱门和角板](screenshots/architecture/entry.png) | ![细分后的朱门上沿和暖色角板](screenshots/edges/entry.png) |
+| ![旧版宫殿门楣](screenshots/architecture/closed.png) | ![新版宫殿门楣](screenshots/edges/closed.png) |
+| ![旧版破门动作](screenshots/architecture/breach.png) | ![新版破门动作](screenshots/edges/breach.png) |
+
+[雪山截图索引](screenshots/sleeves/frames.csv) · [门框截图索引](screenshots/edges/frames.csv) · [当前扫描和浏览器检查](verification/sleeves.json)
+
+富士山恢复早期的山脊和雪沟。两行共用一条扫描线时，选取保留细沟和分叉的那一行。只在山体外沿用蓝色过渡。首战第 46 个动作中，山顶周围 57 × 19 像素里有 298 个纯白点。早期版有 307 个，[过度平滑的版本](screenshots/edges/torii.png)只剩 226 个。门楣用冷灰和浅蓝过渡，红门的金属饰件用偏暖的高光。白色门柱、角色和血量标记仍保持清晰的像素边界。
+
+单像素过渡色由背景压缩流直接编码，色值保留 RGB222 的全部六位。朱门和鸟居共用相同的缓冲分配策略。若门框和山坡需要的独立行数超出预算，构建会报错，避免自动舍弃斜线上的层次。这里的截图来自 128K7S8 模拟器的原始 Canvas，保留 Mode 2 的扫描线。
+
+### 开发版建筑与角色
+
+| 山崖鸟居 | 城门内侧 |
+| --- | --- |
+| ![两道斜梁与柱脚](screenshots/architecture/torii.png) | ![朱红门扇、金属角件和门缝](screenshots/architecture/entry.png) |
+| 落闸 | 牢门关闭 |
+| ![铁闸横档与五根闸条](screenshots/architecture/grille.png) | ![公主身后的木门和门槛](screenshots/architecture/cell.png) |
+| 踢门前 | 踢门瞬间 |
+| ![蓝色门扇](screenshots/architecture/closed.png) | ![门扇移开，保留两侧门框](screenshots/architecture/breach.png) |
+| 飞鹰回转 | 赤间踢腿 |
+| ![蓝色双翼和白色头部](screenshots/architecture/falcon.png) | ![踢腿时保持连续的红色裤腿](screenshots/architecture/akuma.png) |
+
+[网页实录索引](screenshots/architecture/frames.csv)和[验收记录](verification/architecture.json)对应本轮开发版。下方教学演示一节保留上一次测量的截图和数据。
+
+- 对照原盘山崖第 48 页，在 160 × 120 画面上分别画出梁面、背光面和立柱。鸟居场景两套人物缓冲区共用脚下五行静态地面，省出的五行留给屋梁。过场特写直接调用同一份场景绘制代码。
+- 红门的白色角件沿门扇透视排列。铁闸上方留空，闸齿从横档下伸出。宫殿门的上段位于静态区，人物活动区绘制下段。两段在击中时的同一次消隐内移除。牢门和门槛沿同一条水平线闭合。
+- 重画飞鹰展翅、收翅和俯冲等六组双向姿势。在赤间腿部，只填充上一行和下一行都有红色裤料的单行空隙。检查脚踝与两腿之间的负空间时保留黑底。
+
+### 开发版教学演示
+
+| 首战互相行礼 | 守卫单独入镜 |
+| --- | --- |
+| ![首战行礼与居中的演示标志](screenshots/teaching/bow.png) | ![守卫特写与完整血量标记](screenshots/teaching/guard.png) |
+| 闭合后的门扇 | 高踢接触帧 |
+| ![门框与门槛](screenshots/teaching/door.png) | ![高踢与守卫轮廓](screenshots/teaching/kick.png) |
+
+[实录索引与校验值](screenshots/teaching/frames.csv) 对应本地开发版。详见[开发版测试数据](verification/teaching.json)。原版逐动作比较用 input，教学演示用 verified 和 lesson。
+
+[规划程序](lesson.c) 在电脑上用游戏的战斗规则试走多条路线，丢弃受伤的分支，奖励闪避和招式变化。[输入记录](lesson.txt) 保存方向键和 A/B 的按住时长，单位是一次游戏动作。GT 逐步读取它并按上次按键计算新按下的键。按钮灯显示当前输入，松开后动作可能还在继续。演示不写入敌人的位置、血量或动作。
+
+首战先往右跑，点左停下，保持站立按 B。主角在第 20–27 个动作行礼，守卫在第 23–30 个动作回礼。演示在第 37 个动作按 A+B，第 40 个动作进入格斗架势。录制的 Apple II 操作没有这次停步，原操作回放仍在第 23 个动作进入架势。两条路线分别验收。
+
+过场里的守卫向赤间行礼和首战互相行礼是两段不同的动作。七场敌人特写保留原始翻页顺序、出场人数和音效，改用战斗精灵、足底基线和 5 像素间距的血量标记。地面使用连续色块。标准 Mode 2 的显示扫描线仍会出现在整张截图中。
 
 ## 运行 Apple II 对照版
 
@@ -136,14 +221,18 @@ python -I games/karateka/check_film.py scroll
 node games/karateka/scan.mjs 94000 --card --verify --capture-voice --capture-pins
 node games/karateka/scan.mjs 94000 --card --serial --verify --capture-voice --capture-pins
 node games/karateka/scan.mjs 94000 --card --idle-demo --capture-voice --capture-pins
-python -I games/karateka/check_demo.py
+python -I games/karateka/host.py --lesson
+node games/karateka/scan.mjs 94000 --card --serial --lesson --verify --capture-pins
+python -I games/karateka/check_demo.py --idle
+python -I games/karateka/check_portals.py
+python -I games/karateka/check_court.py
 python -I games/karateka/check_transitions.py --campaign
-python -I games/karateka/audit_frames.py mixed verified input idle-demo
+python -I games/karateka/audit_frames.py mixed input
 python -I games/karateka/check_film.py mixed
-python -I games/karateka/verify_pair.py verified input idle-demo
-python -I games/karateka/surface_check.py mixed verified input idle-demo
+python -I games/karateka/check_film.py input
+python -I games/karateka/surface_check.py mixed verified input idle-demo lesson
 python -I games/karateka/check_speed.py verified input idle-demo
-python -I games/karateka/check_cadence.py verified input
+python -I games/karateka/check_cadence.py input
 ```
 
 ### 逐帧检查方法
@@ -220,7 +309,7 @@ python -I games/karateka/export_comparison.py $session
 - GT 无输入全程 (`build/karateka/browser-video/20261223-044416-offline-f205b3f1/demo.mp4`)和开场原声片段 (`build/karateka/browser-video/20261223-044416-offline-f205b3f1/coast.mp4`)来自浏览器 Canvas 与同一次离线 Web Audio 录制。左右同屏 (`build/karateka/browser-video/20261223-044416-offline-f205b3f1/side-by-side.mp4`)沿用右侧 GT 的声音和时间。左侧按页号展示原盘存档，塔楼取已存 HGR 快照，最终决战切换到单独的通关存档。各次切换的页号、来源、原始秒数、GT 刷新号及画面序号见同屏索引 (`build/karateka/browser-video/20261223-044416-offline-f205b3f1/side-by-side.csv`)。
 - 片头与上岸 (`build/karateka/browser-video/20261223-044416-offline-f205b3f1/coast-comparison.png`)、山崖到飞鹰 (`build/karateka/browser-video/20261223-044416-offline-f205b3f1/campaign-comparison.png`)、决战与团聚 (`build/karateka/browser-video/20261223-044416-offline-f205b3f1/ending-comparison.png`)共 24 组。右边静态图取每行组的亮行，视频保留 Mode 2 暗行。与原盘相比，GT 有不同的取景、人物比例、颜色、文字和门廊细节。宫殿入口缺少原盘左侧完整斜阶，飞鹰受击效果也有差别。
 - 首战从原盘曲目 $1040 开始，时长 5.066 秒。键盘记录在 173.639 秒首次送右键，此后送空格换架势。178.938 秒第 31 页喊叫，209.761 秒第 154 页才响起下一段胜利音乐。GT 第 469 张 Canvas 从 87.072 秒保持到 97.376 秒，中途没有重新载图。第 492 张 Canvas 出现首喊，102.747 秒起持续 352.67 毫秒。原盘和 GT 时刻 (`build/karateka/browser-audio/20261223-044416-offline-f205b3f1-audio/original-timing.json`)、实际首喊 WAV (`build/karateka/browser-audio/20261223-044416-offline-f205b3f1-audio/first-shout.wav`)、[逐次语音测量](verification/calls.csv)、[逐项声音核对](verification/cue-pairs.csv)。
-- [引脚验收](verification/verified-report.json)覆盖全程不按键、故事后松手、全程串行按键三条路线。分别运行 65,455、63,004、62,698 次刷新，各 4,412 次动作及 18 场遭遇。手柄路线关闭自动控制。三条路线动作相同，战斗画面只相差 DEMO PLAY。全程不按键时记录的 11 次非动作画面均为第 14 与 15 次动作之间完整的城楼门柱过渡，已另验人物和门柱。
+- Preview 1 的[引脚验收](verification/verified-report.json)覆盖全程不按键、故事后松手、全程串行按键三条路线。分别运行 65,455、63,004、62,698 次刷新，各 4,412 次动作及 18 场遭遇。手柄路线关闭自动控制。三条路线动作相同，战斗画面只相差 DEMO PLAY。全程不按键时记录的 11 次非动作画面均为第 14 与 15 次动作之间完整的城楼门柱过渡，已另验人物和门柱。
 - [时间比较](verification/verified-cadence.json)按 6.25 MHz 与 1.023 MHz 时钟计算。GT 战斗及行进阶段合计每秒更新 4.58 次，交战期间 5.22 次。可比较动作间隔含音频的总时长比原盘分别高 2.374%、2.866%、2.685%。宫殿第 292 至 304 页的动作分类不同，人物状态相符。决战到拥抱前 GT 使用 249 个动作，原盘通关存档使用 1,096 个。并列视频对决战前段按动作序号展示，到最后一击切至原盘第 1,049 页，走向公主按相对进度展示。
 - 浏览器声音 (`build/karateka/browser-audio/20261223-044416-offline-f205b3f1-audio/route-verified.json`)从第一首曲子只对齐一次，向后连续检查 50,166,043 个采样。共 36 次音乐、1,461 次效果、66 次语音类样本（含鹰叫）。1,559 次有声输出、4 次主动静音均与 GT 引脚一致。音频时钟没有断点，事件外没有额外脉冲。语音频段 250 至 3,400 Hz，逐次对原盘样本测得相关系数 0.970872 至 0.992474。采集端不接真实音频设备，此结果只反映数字信号。
 - 上岸到飞鹰战共有 1,466 个已翻页的声音事件，另有两个在场景首次翻页前，顺序与原盘一致。原盘冷启动的扬声器时序同构建素材相比，27 次音乐中有 26 次存在边沿偏移，最大为 872 个 Apple II 周期，约 0.852 毫秒。GT 使用波表重放，音频波形仍有差异。

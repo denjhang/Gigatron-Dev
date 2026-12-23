@@ -73,6 +73,14 @@ def check_climb(log, images, stem):
         assert np.array_equal(img,art[page-1]),(stem,i,page,'wrong pixels',np.count_nonzero(img!=art[page-1]))
     assert len(set(ordered))==8 and handoff and start<first['v']<stop
     assert np.array_equal(images[ordered[-1]],images[first['image']]),(stem,'climb to commit 1')
+    # A cache warm-up must not extend the first climb pose. Quantise the
+    # archived HGR flip times and allow one VGA refresh per SD update.
+    times=json.loads((build/'karateka/play-2/run.json').read_bytes())['times'][:8]
+    expected=[round((t[0]-times[0][0])*6250000/(1023000*104200)) for t in times]
+    actual=[next(s['v'] for s in scans[start:stop] if s['screen']==11 and s['opening']==n)
+            for n in range(1,9)]
+    for n,(a,b) in enumerate(zip(np.diff(actual),np.diff(expected)),1):
+        assert b<=a<=b+1,(stem,'climb hold',n,a,b)
     print(stem,stop-start,'Mode 2 scans, 8 full frames, 14 triangles, handoff to n=1 exact')
     return ordered
 
@@ -81,24 +89,34 @@ def check_first_kiai(log,stem,pins=None):
     # stance change on flip 31, after five footsteps, not part of the climb.
     audio=log['audio']
     assert [(e['n'],e['id']) for e in audio if e['screen']==11]==[(0,2),(0,20)],stem
-    assert [(e['n'],e['id'],e['beforeCommit']) for e in audio if e['screen']==1 and e['n']<=23]==[
-        (5,22,True),(9,22,True),(13,22,True),(17,22,True),(18,22,True),(23,23,False)],stem
-    voice,=[e for e in audio if 23<=e['id']<=36 and e['n']<=23]
-    assert (voice['screen'],voice['n'],voice['id'])==(1,23,23) and not voice['short'],(stem,voice)
-    assert voice['lines']==voice['target']==11021 and not voice['bad'],(stem,voice)
     commits=log['commits']
-    assert len(commits)>=23
+    lesson=stem in ('lesson','verified','idle-demo') and len(commits)>=40 and commits[19]['state'][0]==11
+    call=40 if lesson else 23
+    steps=(5,9,13,17,18)
+    assert [(e['n'],e['id'],e['beforeCommit']) for e in audio if e['screen']==1 and e['n']<=call]==[
+        *((n,22,True) for n in steps),(call,23,False)],stem
+    voice,=[e for e in audio if 23<=e['id']<=36 and e['n']<=call]
+    assert (voice['screen'],voice['n'],voice['id'])==(1,call,23) and not voice['short'],(stem,voice)
+    assert voice['lines']==voice['target']==11021 and not voice['bad'],(stem,voice)
+    assert len(commits)>=call
     apple=json.loads((build/'karateka/web/pair/play-2.json').read_bytes())
-    for n,c in enumerate(commits[:23],1):
+    for n,c in enumerate(commits[:16 if lesson else 23],1):
         a=apple[n+7]
         assert c['n']==n and c['screen']==1 and a['id']==n+8
         assert c['state'][:10]==a['state'][:10],(stem,n,'opening fighter state')
-    assert commits[22]['t']<=voice['t']<voice['end']
-    if len(commits)>23:assert voice['end']<=commits[23]['t']
+    if lesson:
+        # Stop the run, bow on B, then wait for the guard's response.
+        bow=[11,12,13,13,13,13,12,11]
+        assert [c['state'][0] for c in commits[19:27]]==bow
+        assert [c['state'][4] for c in commits[22:30]]==bow
+        assert commits[39]['state'][0]==6
+        if stem!='lesson':assert commits[36]['keys']==192
+    assert commits[call-1]['t']<=voice['t']<voice['end']
+    if len(commits)>call:assert voice['end']<=commits[call]['t']
     windows=[s for s in log['scans'] if voice['t']<=s['t']<voice['end']]
     assert len(windows)>=20 and windows[-1]['v']-windows[0]['v']+1==len(windows)
     assert all(s['ready']==1 and s['screen']==1 and s['lit']==5 and not s['different']
-               and s['n']==s['display']==s['play']==23 and s['image']==commits[22]['image']
+               and s['n']==s['display']==call and s['play']==23 and s['image']==commits[call-1]['image']
                for s in windows),(stem,'unstable first kiai')
     if pins is not None:
         # One padding byte per 521-byte packet. Every 130 sample values
@@ -108,7 +126,7 @@ def check_first_kiai(log,stem,pins=None):
         expected=np.repeat(192+samples,4+(np.arange(len(samples))%130==64))
         i=voice['firstPin']
         assert np.any(expected!=224) and np.array_equal(pins[i:i+voice['lines']],expected),(stem,'first kiai OUTX')
-    print(stem,'Apple flip 31 = commit 23, 5 steps then kiai,',len(windows),'stable scans')
+    print(stem,'stance kiai at commit',call,len(windows),'stable scans')
     return voice
 
 def check(stem, export=True):
@@ -161,7 +179,7 @@ def check_voice_frames(name):
     pins=check_seams(log,name) if name!='mixed' else None
     check_first_kiai(log,name,pins)
     voices=[c for c in log['audio'] if 23<=c['id']<=36]
-    assert len(voices)=={'verified':66,'input':66,'mixed':1,'idle-demo':66}[name]
+    assert len(voices)=={'verified':48,'lesson':48,'input':66,'mixed':1,'idle-demo':48}[name]
     count=0
     for cue in voices:
         # Only count complete refreshes contained in the voice interval.
@@ -187,5 +205,5 @@ if __name__=='__main__':
         q,b=check('chord-test',export=not args.trial)
         assert np.array_equal(p,q) and a==b
     if args.campaign:
-        for name in ('verified','input','mixed','idle-demo'):
+        for name in ('verified','lesson','input','mixed','idle-demo'):
             check_voice_frames(name)

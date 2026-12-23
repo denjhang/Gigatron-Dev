@@ -3,7 +3,14 @@ import numpy as np
 
 def clean_pose(pixels, key):
     kind,lo,_=key
-    if kind not in (0,8,9):return pixels
+    # The source cell is rendered at one HGR phase. On the Apple II a
+    # shifted drawing address would compensate for the alternate phase.
+    # Keep the bicolour captain's red mask distinct from his blue hands.
+    if 1<=kind<=7:
+        swap = lo in (7,8,11,12,13,26,29,35,36,39,41)
+        if kind!=1 and swap:
+            return pixels.translate(bytes.maketrans(bytes((7,56)),bytes((56,7))))
+        return pixels
     a=np.frombuffer(pixels,'u1').copy().reshape(120,160)
     if kind==0 and lo not in (18,19):
         # Draw the lower silhouette at final resolution. The cuffs stop
@@ -60,6 +67,9 @@ def clean_pose(pixels, key):
         else:
             feet=a[91 if lo==17 else 90:96]
             feet[(feet==7)|(feet==56)]=21
+    if kind==9 and lo in (*range(6),*range(15,21)):
+        from falcon import falcon
+        falcon(a,lo)
     if kind==9 and lo in (32,33,36):
         # $1EB9 draws the blue floor as part of the princess cell.
         # It belongs to the continuous background of the GT room.
@@ -74,13 +84,26 @@ def clean_pose(pixels, key):
         # Draw the top in scenery; leave the body in the movable atlas.
         a[:58]=0
         a[a==7]=56
-        a[58:94,75]=63
-        a[58:98,85:88]=63
+        # The jambs share their cross section with the lintel. Close
+        # the void at the hinge and trace a single continuous threshold.
+        a[58:90,75:88]=[63,63,56,56,56,56,56,56,56,56,63,63,56]
+        a[90:99,75:88]=0
+        for x in range(13):
+            end=90+x//2
+            a[90:end,75+x]=56 if 1<x<10 or x==12 else 63
+            # Half-step between the horizontal runs on the bevel.
+            a[end,75+x]=63
+            if 2<=x<=9:a[end-1,75+x]=58 if x%2==0 else 56
     if kind==8:
         # Two phases of a walking step invert orange and blue on HGR.
         if lo in (26,29):
             colored=(a==7)|(a==56)
             a[colored]^=63
+        # A phase cut through a solid trouser leg is exactly one row
+        # high. Only bridge it where both neighbouring rows carry cloth.
+        if lo in (2,3,4,14,15,20,21,22,23):
+            part=a[78:92]
+            part[(part==0)&(a[77:91]==7)&(a[79:93]==7)]=7
         # Where the mask ORed the ground across both ankles, rebuild
         # the negative space from adjacent undamaged outlines.
         if lo in (5,6,14,15,20,21,22,23,24,25,30,31,32,33):

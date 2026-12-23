@@ -80,6 +80,23 @@ static HOT unsigned phase;
 static HOT byte previous,last,mask;
 #if CARD
 extern void badge(void);
+static void legend(void){
+    badge();
+    stamp(0x1f04,0x1f20,0x051c);
+    fill(0x1f20,0,0x0520);
+}
+static const byte headRows[]={124,0,124,0,31,0,32,0,33,0,34,0,35,0,124,0,124,0};
+static const unsigned lamps[]={0x210c,0x2104,0x2308,0x1f08,0x211f,0x2116};
+static const byte switches[]={1,2,4,8,64,128};
+static void guide(void){
+    byte i;
+    for(i=0;i<6;++i)
+        fill(lamps[i],(padMove&switches[i])?(i<4?63:i==4?61:31):21,0x0103);
+}
+static void header(void){
+    if(demo)stamp(0x100,(unsigned)headRows,0x0112);
+}
+
 #endif
 
 /* Sample videoY once. Two volatile reads can straddle the wrap from
@@ -95,18 +112,86 @@ static void hide(void){
     video_table((unsigned)blackTable);
 #endif
 }
-static void picture(byte id){
-    hide();
+static void save_edge(unsigned edge){
+        /* Five 50-pixel strips fit side by side. Save the last scanline
+           past the visible right edge of the bottom health row. */
+        stamp(0xe000,edge,0x0632);
+        stamp(0xe032,0x0600+edge,0x0632);
+        stamp(0xe064,0xc00+edge,0x0632);
+        stamp(0xe096,0x1200+edge,0x0632);
+        stamp(0xe0c8,0x1800+edge,0x0632);
+        stamp(0x7fa0,0x1e00+edge,0x0132);
+}
+#if !CARD
+#define bank_stamp stamp
+#endif
+static HOT byte entering;
 #if CARD
+/* Once tick has returned its combat code is dormant until the next
+   action. Park the old skyline there while the new arena is decoded.
+   Leave the grille cache at $28a0..$53bb and all display rows intact. */
+static void park_sky(void){
+    byte i,line;
+    stamp(0x08a0,0x9d00,0x1c60);
+    stamp(0x24c0,0x9d60,0x1c40);
+    stamp(0x9d00,0x0800,0x1ca0);
+    if(room==17)stamp(0xe000,0x7700,0x05a0);
+    for(i=0;i<240;i+=2){
+        line=*(byte*)(0x100+i);
+        if(line<36)line+=149;
+        else if(line>=119&&line<124)line+=105;
+        RX[i]=line;RX[i+1]=0;
+    }
+    WAIT_BLANK();video_table((unsigned)RX);
+    entering=2;
+}
+#endif
+static void picture(byte id){
+#if CARD
+    /* The final cutaway scan occupies buffer 0. Build the live view
+       on buffer 1. For a change of room park a live frame there first. */
+    if(ready&&front){
+        stamp(0x2400,0x5000,0x2ca0);
+        WAIT_BLANK();
+        bank_stamp(0x174,(unsigned)buffer0,room==17?0x014e:0x0158);
+    }
+    if(ready&&(room<=2||room==17))park_sky();
+    ready=0;
     background(screens[id],rows[id],0x0800);
     stamp((unsigned)RX,0x5000,0x01f0);
+    if(bodies[id])background(bodies[id],44,0x5000);
 #else
+    hide();
     background(screens[id],rows[id],0);
 #endif
     if((id&&id<5)||id>=13){
-        stamp(0x9000,0x4300,0x0da0);
-        stamp(0x5000,0x2400,0x2ca0);
-        fill(0x7c00,0,0x04a0);
+#if CARD
+        if(id<3){
+            /* A fast duel only erases the actor rectangle. Clean both
+               page margins and all floor rows after a full-screen film. */
+            entering|=1;
+        }
+        else if(bodies[id]){
+            stamp(0x9000,0x6f00,0x0da0);
+            entering|=1;
+        }else
+#endif
+        {
+            stamp(0x9000,0x4300,0x0da0);
+#if !CARD
+            stamp(0x5000,0x2400,0x2ca0);
+#endif
+        }
+#if CARD
+        /* The five rows below the contact shadows are identical in both
+           buffers at the torii and the red doors. Keep them in $4b..4f and store the five
+           extra roof contours at $77..7b, clear of the demo legend. */
+        if((id&254)==16){
+            stamp(0x7700,0x1f00,0x05a0);
+            fill(0x1f00,0,0x05a0);
+        }
+#endif
+        fill(0x7c00,0,0x01a0);
         fill(0xd200,0,0x03a0);
         oldp=oldg=255;
     }
@@ -120,23 +205,16 @@ static void picture(byte id){
         /* x=132..159 is clear of the summit. Repeat only that strip. */
         stamp(0x08a0,0x0884,0x1c1c);
         stamp(0x08bc,0x0884,0x1c1c);
-        stamp(0x90a0,0x9060,0x0d40);
+
     }
 #endif
 #if CARD
-    if(demo)badge();
+    if(demo&&screen!=3&&screen!=4){fill(0x1f00,0,0x05a0);legend();}
 #endif
     room=id;
-    if(id==17||id==18){
+    if(id>=16&&id<=19){
         unsigned edge=id==17?0:110;
-        /* Five 50-pixel strips fit side by side. Save the last scanline
-           past the visible right edge of the bottom health row. */
-        stamp(0xe000,0x2400+edge,0x0632);
-        stamp(0xe032,0x2a00+edge,0x0632);
-        stamp(0xe064,0x3000+edge,0x0632);
-        stamp(0xe096,0x3600+edge,0x0632);
-        stamp(0xe0c8,0x3c00+edge,0x0632);
-        stamp(0x7fa0,0x4200+edge,0x0132);
+        save_edge(0x5000+edge);
     }
     screen=id==19?3:id>=17?2:id>=15?1:id>=13?4:id;
     valid[0]=valid[1]=0;
@@ -152,18 +230,19 @@ static void picture(byte id){
 #include "film.h"
 /* Keep the active fighters in $24-$4f. Stage the new sky in the spare
    buffer, rebase it, then reuse that buffer for the next action. */
-static HOT byte entering;
+
 static void swap_table(unsigned table){
     WAIT_BLANK();
     bank_stamp(0x100,table,0x01f0);
+    header();
 }
+static void actor(byte,byte,byte,int,byte);
 static void approach(void){
-    unsigned p;
-    byte x;
+    room=16;
     if(front){
         stamp(0x2400,0x5000,0x2ca0);
         WAIT_BLANK();
-        stamp(0x174,(unsigned)buffer0,0x0158);
+        bank_stamp(0x174,(unsigned)buffer0,0x0158);
         *(volatile byte*)0x175=0-pan;
         front=0;
     }
@@ -171,21 +250,19 @@ static void approach(void){
        The guard may still overlap the post. Preserve his ink until the
        fighter buffer is swapped instead of clipping him at the doorway. */
     background(FORT_BODY,44,0x5000);
-    stamp(0x50a0,0x5088,0x2c18);
-    for(p=0x2488;p<0x4988;p+=256){
-        for(x=0;x<8;x++){
-            byte ink=*(byte*)(p+x);
-            if(ink && (p<0x4388 || ink!=42))
-                *(byte*)(p+x+0x2c18)=ink;
-        }
-    }
+    save_edge(0x506e);
+    stamp(0x50a0,0x506e,0x2c32);
+    /* Repaint the arriving guard over the new posts in the tail. */
+    actor(style,K(0x70),K(0x71),84,80);
     background(screens[16],28,0x5000);
     swap_table((unsigned)fortTemp);
-    stamp(0x2488,0x50a0,0x2c18);
-    stamp(0x0800,0x5000,0x1ca0);
+    stamp(0x246e,0x50a0,0x2c32);
+    stamp(0x0800,0x5000,0x17a0);
+    stamp(0x7700,0x6700,0x05a0);
     swap_table((unsigned)fortTable);
-    background(FORT_BODY,44,0x5000);
-    stamp(0x9000,0x6f00,0x0da0);
+    background(FORT_BODY,39,0x5000);
+    stamp(0x9000,0x6f00,0x08a0);
+    stamp(0x9800,0x4b00,0x05a0);
     cliff=pan=valid[0]=valid[1]=cached=0;
     entering=1;
 }
@@ -237,8 +314,7 @@ static const byte bw[16]={32,28,28,24,24,22,36,20,36,30,28,26,28,42,28,36};
 static const unsigned cells[16]={0xbc00,0xbc20,0xbc3c,0xbc58,0xbc70,0xbc88,0xbc9e,0xbcc2,
     0xde00,0xde24,0xde42,0xde5e,0xde78,0xde94,0xdebe,0xdeda};
 static HOT byte bankStyle,heroCached;
-static const byte slotIndex[41]={0,0,0,0,7,5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,15,0,16,
-    0,0,0,0,0,0,0,1,6,8,0,0,0,0,3,2,4};
+
 static void bank_poses(void){
     unsigned page=front?36:80,base=page<<8;
     byte j,kind;
@@ -258,14 +334,6 @@ static void build_cache(void){
     cached=style;mechanism=0;
 #if CARD
     if(!cliff&&(!heroCached||bankStyle!=style))bank_poses();
-    if(cliff&&(!heroCached||bankStyle!=style)){
-        /* The fort has a different floor. Prime the bank while loading
-           the first scene, before the running approach takes input. */
-        for(j=0;j<7;j++)fill(0x903c+(j<<8),fortFloor[j],0x012e);
-        bank_poses();
-        stamp(0x903c,0x433c,0x072e);
-        stamp(0x5000,0x2400,0x2ca0);
-    }
 #endif
 }
 
@@ -299,30 +367,8 @@ static void actor(byte kind,byte lo,byte hi,int shift,byte page){
         paint(shift,0x0300+kind*110+2*slot,page);
         return;
     }
-    /* Keep the door visible behind a kick. Cached poses contain an
-       opaque black rectangle outside the actual limbs. */
-    if(state==DOOR||state==GATE||state==HAWK)goto strips;
-    if(cached&&(!kind||cached==kind)&&(kind||!cliff)&&((slot==1&&!mechanism)||slot==6||slot==30||slot==3)&&shift<=48){
-        byte i=(kind?4:0)+(slot==1?0:slot==6?1:slot==30?2:3);
-        stamp(((unsigned)page<<8)+shift+xs[i]+1024,cache[i]+1024,slot==3?0x222a:0x221e);
-        return;
-    }
-#if CARD
-    if(!cliff&&slot<=40&&(!kind||bankStyle==kind)){
-        byte j=slotIndex[slot];
-        if(kind){
-            if(slot==4)j=14;
-            else if(j>0&&j<=5)j+=8;
-            else if(j<15)j=0;
-        }else if(j>8)j=0;
-        if(j){
-            j--;
-            bank_stamp(((unsigned)page<<8)+shift+bx[j]+1024,cells[j],0x2200+bw[j]);
-            return;
-        }
-    }
-#endif
-strips:
+    /* Only the separated fast path may use rectangular cached poses.
+       All other silhouettes can cross a post or the other combatant. */
     paint(shift,0x8300+kind*110+2*slot,page);
 }
 
@@ -370,8 +416,8 @@ static void impact(byte hit,byte attacker,int x,byte page){
 
 #if CARD
 /* Predecoded offsets match the lower-RAM cache and the second bank.
-   The guard is drawn first. Keep the hero's entire overlapping rectangle,
-   including its opaque margin, to keep contact poses identical. */
+   Use rectangular copies only for separated actors. A kick can cross
+   the opponent's whole torso even when their feet are far apart. */
 typedef struct { byte x,w; unsigned src; } CachedBox;
 static const CachedBox boxes[]={
     {66,30,0x0ca0},{65,41,0x58a1},{66,36,0xbc9e},{71,23,0xbc71},
@@ -410,7 +456,7 @@ static void render(void){
        the mixer enabled through quiet walks. Re-arming only at the first
        post-walk kick can silence its entire 48-line pulse. */
     soundTimer=255;
-    if(!cliff&&(stage!=2||(K(0x90)&&room==2&&p>=12&&p<=18))&&state==DUEL&&d>=0&&d<=14&&!K(0x97)){
+    if(room!=16&&!cliff&&(stage!=2||(K(0x90)&&room==2&&p>=12&&p<=18))&&state==DUEL&&d>=0&&d<=14&&!K(0x97)){
         byte hit=K(0x40)|K(0x41);
         if(!hit&&valid[front]&&heroL[front]==K(0x60)&&heroH[front]==K(0x61)&&
             foeL[front]==K(0x70)&&foeH[front]==K(0x71)&&gap[front]==d&&look[front]==style&&!quick)
@@ -442,12 +488,14 @@ static void render(void){
                 fill(base+0x264b+right,0,0x0114);
                 fill(base+0x2643-left,0,0x0114);
                 box(base+0x400+right,boxes+9+b);
-                box(base+0x400-left,boxes+a-1);
+                if(boxes[a-1].x+boxes[a-1].w>left+right+boxes[9+b].x)
+                    actor(0,K(0x60),K(0x61),-left,page);
+                else box(base+0x400-left,boxes+a-1);
                 if(hit){valid[front]=0;shift=left;goto effects;}
-                /* Restoring only through row 96 preserves the demo badge. */
+                /* The floor below row 96 is static. */
                 if(valid[front]==2)goto bars;
                 valid[front]=2;
-                goto footer;
+                goto bars;
             }
         }
 #endif
@@ -462,13 +510,13 @@ static void render(void){
         fill(base,0,0x1fa0);
     }else if(stage==2)fill(base,0,0x1fa0);
     else if(stage==3)fill(base+6,0,0x1f94);
-    else if(state==DUEL)fill(base+24,0,stage==1&&encounter&&encounter<6?0x1f88:0x1f70);
+    else if(state==DUEL&&ready)fill(base+24,0,stage==1&&encounter&&encounter<6?0x1f88:0x1f70);
     else if(screen==4&&K(0x44)==6)fill(base+6,0,0x1f78);
     else if(screen>=3)fill(base+6,0,0x1f94);
     else fill(base,0,0x1fa0);
     if(cliff){
         if(pan<52)fill(base,36,0x1f34-pan);
-    }else if(stage==2&&room>=17){
+    }else if(room>=16&&room<=19){
         unsigned edge=base+(room==17?0:110);
         stamp(edge,0xe000,0x0632);
         stamp(edge+0x0600,0xe032,0x0632);
@@ -479,13 +527,16 @@ static void render(void){
     }
     /* Only the central fighting strip has a uniform floor. Never
        flatten the cliff lip, pillars, gate threshold or door. */
-    if(state==DUEL&&!cliff&&stage!=2&&stage!=3)
+    if(ready&&room!=16&&state==DUEL&&!cliff&&stage!=2&&stage!=3)
         fill(base+0x1f18,stage==1?42:36,stage==1&&encounter&&encounter<6?0x0888:0x0870);
     else if(stage==2&&room==2){
         fill(base+0x1f00,0,0x01a0);
         fill(base+0x2000,6,0x0ca0);
     }else if(room==1)fill(base+0x1f00,42,0x0da0);
-    else stamp(base+0x1f00,0x9000+pan,0x0da0);
+    else if(cliff){
+        stamp(base+0x1f00,0x9000+pan,0x0da0-pan);
+        if(pan)fill(base+0x1fa0-pan,42,0x0d00+pan);
+    }else stamp(base+0x1f00,0x9000,(room&254)==16?0x08a0:0x0da0);
     if(d>5)shift=d>=15?26:shifts[d];
     if(stage==2){
         /* Project both fighters and the bird through the same window.
@@ -558,8 +609,11 @@ static void render(void){
         if(shift< -48)shift=-48;
     }else if(guardVisible){
         if((stage==1||encounter==12)&&g>=42&&(encounter!=6||d>20)){
-            shift=13-(K(0x50)*4/5);
+            shift=13;
         }else{
+            /* Widen the gap over the approach. An offscreen guard
+               crossing column 42 must not snap the hero to a new anchor. */
+            if(d>14&&(stage==1||encounter==12))shift=d>=27?13:40-d;
             if(stage==3&&d>14){
                 int offset=(d-5)*3;
                 actor(style,K(0x70),K(0x71),offset>42?42:offset,page);
@@ -578,6 +632,16 @@ static void render(void){
             if(d>4&&g<42)start=p*7+(d*7)/2-97;
             if(start<0)start=0;
             if(start>80)start=80;
+            if(encounter==6){
+                /* The torii and the defeated guard are fixed in the
+                   same scene. Only the hero walks on to the doorway. */
+                if(before==DOWN){delay=0;hall=shift;}
+                actor(style,19,19,hall,page);
+                if(K(0x60)!=6&&delay<10)delay++;
+                shift=hall-delay*6;
+                if(shift< -48)shift=-48;
+                goto drawHero;
+            }
             if(g<42){
                 int x=(g*7-start-115)*4/5;
                 if(x>=-78&&x<=42)actor(style,19,19,x,page);
@@ -587,6 +651,7 @@ static void render(void){
         if(shift>44)shift=44;
         if(shift< -48)shift=-48;
     }
+drawHero:
     actor(0,K(0x60),K(0x61),-shift,page);
 effects:
     /* A cached fighter has an opaque rectangle. Draw the approaching
@@ -613,10 +678,6 @@ effects:
             if(delay==1)cached=next;
         }
     }
-#if CARD
-footer:
-    if(demo)stamp(base+0x2740,0x7ae0,0x0520);
-#endif
 bars:
     if(oldp!=K(0xb6))health(K(0xb6),0);
     if(oldg!=(!encounter&&g>44?0:K(0xb7)))health(!encounter&&g>44?0:K(0xb7),1);
@@ -637,7 +698,10 @@ static void climb(void){
     WAIT_BLANK();
     video_table((unsigned)RX);
     opening=1;screen=11;ready=1;
+    /* The first hold also pays for the copy to the hidden buffer.
+       Do not add any preparatory work to the Apple pose duration. */
     start=VIDEO_TICK;
+    stamp(0x5000,0x2400,0x2ca0);
     for(frame=0;frame<7;frame++){
         addr=front?0x2428:0x5028;
         stream_sd(sector);
@@ -651,7 +715,7 @@ static void climb(void){
         while((byte)(VIDEO_TICK-start)<climbHold[frame]){}
         WAIT_BLANK();
         front^=1;
-        stamp(0x174,(unsigned)(front?buffer1:buffer0),0x0158);
+        bank_stamp(0x174,(unsigned)(front?buffer1:buffer0),0x0158);
         opening++;
         start=VIDEO_TICK;
     }
@@ -703,9 +767,29 @@ static void present(void){
     /* Start footsteps and strikes at this flip, after the preceding pose
        has finished its Apple II hold. Do not let a long hold advance audio. */
     if(quick){short_start();short_end();}
+#if CARD
+    /* Stage header and moving posts while the beam is below both.
+       The rest of the current scan uses the old combat buffer. */
+    if(demo||room==1||room==2){
+        if(ready){
+            do{now=*(volatile HOT byte*)9;}while((now&1)||now<166||now>181);
+        }
+        if(demo)guide();
+        /* Advance both shared rail rows by the fractional HGR position. */
+        if(room==1||room==2){
+            int x;
+            fill(0x1d00,63,0x01a0);
+            fill(0x1e00,56,0x01a0);
+            for(x=pan;x<=155;x+=64){
+                fill(0x1d00+x,0,0x0204);
+                *(byte*)(0x1e04+x)=63;
+            }
+        }
+    }
+#endif
     /* Do not change the row addresses while the VGA beam is inside
        the fighter band. Leave a margin for the table copy. */
-    if(!cliff&&barsDirty){
+    if(ready&&!cliff&&barsDirty){
         /* Leave enough scanlines for the HUD copy and the subsequent
            table flip, otherwise the new HP can precede the hit by a scan. */
         do{now=*(volatile HOT byte*)9;}while(!(now&1)&&now>(barsDirty==160?28:64));
@@ -716,20 +800,33 @@ static void present(void){
     if(!ready){
         /* Install the completed fighter band and scene in a single
            vertical blank. No empty arena or one-frame health reset. */
-        stamp(0xd174,(unsigned)buffer1,0x0158);
+
         WAIT_BLANK();
         video_table((unsigned)RX);
+        header();
+        /* The outgoing movie may still own all three health rows.
+           Write them after the table flip, before line 114 is scanned. */
+        stamp(0x7d00,0xd200,0x03a0);
+        barsDirty=0;
         front=1;ready=1;shown++;
+        if(room==1)fill(0x9000,42,0x0da0);
+        if(room==2){fill(0x9000,0,0x01a0);fill(0x9100,6,0x0ca0);}
         last=VIDEO_TICK;phase=0;
         return;
     }
 #endif
-    if(cliff){WAIT_BLANK();}
+    if(cliff){WAIT_BLANK();header();}
+    else if(room==19&&before==DOOR&&state==TRAVEL){
+        /* Lines 44..57 share a row. Clear only the eight columns of
+           panel in the SAME blank as the impact buffer flip. */
+        WAIT_BLANK();
+        fill(((unsigned)*(volatile byte*)0x16e<<8)+137,0,0x0108);
+    }
     else while(!(*(volatile HOT byte*)9&1)&&*(volatile HOT byte*)9>=94&&*(volatile HOT byte*)9<210){}
     front^=1;
-    stamp(0x174,(unsigned)(front?buffer1:buffer0),0x0158);
+    bank_stamp(0x174,(unsigned)(front?buffer1:buffer0),(room&254)==16?0x014e:0x0158);
     if(cliff){
-        *(volatile byte*)0x101=pan;
+        *(volatile byte*)(demo?0x113:0x101)=pan;
         *(volatile byte*)0x1cd=pan;   /* lower ledge, rows 102..110 */
         *(volatile byte*)0x1df=0-pan;
         *(volatile byte*)0x175=0-pan;
@@ -882,6 +979,12 @@ int main(void){
                     demo=0;
                     aborted=film(14);
                     film(23);
+                    /* The last prison image is still visible in $51..7b.
+                       Prime the fort cache in $24..4f before the cliff
+                       replaces it. Never stall the first climbing pose. */
+                    front=1;
+                    for(now=0;now<7;now++)fill(0x903c+(now<<8),fortFloor[now],0x012e);
+                    bank_poses();
                     idle=1;
                 }
 #else
@@ -891,14 +994,15 @@ int main(void){
                 if(stage==3)movie(9,movie9);
 #if CARD
                 if(stage==1&&encounter==6){
-                    movie(8,movie8);
+                    hall=0;movie(8,movie8);
                     picture(17);
                     cached=heroCached=bankStyle=0;
                 }else{
 #endif
 
 #if CARD
-                picture(stage==1?15:stage);cached=heroCached=bankStyle=0;
+                picture(stage==1?15:stage);cached=0;
+                if(stage!=1)heroCached=bankStyle=0;
                 }
 #else
                 picture(stage);cached=0;
@@ -909,11 +1013,11 @@ int main(void){
             if(cliff&&K(0x52)<39)approach();
             else
 #endif
-            if(!cached||(guardVisible&&state==DUEL&&(cached!=style
+            if((ready||room>2)&&(!cached||(guardVisible&&state==DUEL&&(cached!=style
 #if CARD
                 ||(!cliff&&bankStyle!=style)
 #endif
-                ))){
+                )))){
                 build_cache();
 #if CARD
                 if(bankStyle!=style&&!cliff)bank_poses();
@@ -972,6 +1076,9 @@ int main(void){
                 else if(K(0x60)==36||K(0x65)==75||K(0x65)==74)quick=22;
             }
             render();
+#if CARD
+            if(room==1||room==2)pan=((K(0x52)*7+K(0x50))*4/5+24)&63;
+#endif
             present();
             /* The ending must not blank a frame submitted behind the beam. */
             if(stage==5){
@@ -980,7 +1087,11 @@ int main(void){
             }
 #if CARD
             if(entering){
-                stamp(0x2400,0x5000,0x2ca0);
+                if(entering&2){
+                    stamp(0x9d00,0x08a0,0x1c60);
+                    stamp(0x9d60,0x24c0,0x1c40);
+                }
+                stamp(0x2400,0x5000,(room&254)==16?0x27a0:0x2ca0);
                 entering=0;
             }
 #endif
@@ -994,7 +1105,7 @@ int main(void){
                     byte current=VIDEO_TICK;
                     idle+=(byte)(current-now);now=current;
                     if(idle>=301){
-                        demo=1;interruptMask=GAME_KEYS;badge();
+                        demo=1;interruptMask=GAME_KEYS;legend();
                         break;
                     }
                 }

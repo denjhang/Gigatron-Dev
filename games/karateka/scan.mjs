@@ -15,12 +15,12 @@ const stopAt=Number(process.argv.find(s=>s.startsWith('--actions='))?.slice(10)|
 const limit=Number(process.argv[2]||40000);
 const folder=process.argv.includes('--trial')?'karateka/trial/':'karateka/web/pair/';
 mkdirSync(folder,{recursive:true});
-const stem=folder+(idleDemo?'idle-demo':!fullCapture&&edges&&!mixedKeys?(heldMode()?'route-pins':'intro-pins'):chordProbe?'chord-test':edges&&!fullCapture?'edges':scrollTest?'scroll':mixedKeys?'mixed':process.argv.includes('--verify')?(heldMode()?'input':'verified'):process.argv.includes('--final')?(heldMode()?'pad':'final'):process.argv.includes('--serial')?'serial':process.argv.includes('--run')?'run':process.argv.includes('--quick')?'quick':process.argv.includes('--film')?'film':id),fd=openSync(stem+'.bin','w');
+const stem=folder+(process.argv.includes('--lesson')?'lesson':idleDemo?'idle-demo':!fullCapture&&edges&&!mixedKeys?(heldMode()?'route-pins':'intro-pins'):chordProbe?'chord-test':edges&&!fullCapture?'edges':scrollTest?'scroll':mixedKeys?'mixed':process.argv.includes('--verify')?(heldMode()?'input':'verified'):process.argv.includes('--final')?(heldMode()?'pad':'final'):process.argv.includes('--serial')?'serial':process.argv.includes('--run')?'run':process.argv.includes('--quick')?'quick':process.argv.includes('--film')?'film':id),fd=openSync(stem+'.bin','w');
 const [shown,screen,zp,stage,ready,playing,tune,demo,encounter,state]=
     ['shown','screen','zp','stage','ready','playing','tune','demo','encounter','state'].map(addr);
 const sy=map.fragments.find(f=>f.name==='scrollY')?.start;
 const op=id==='sd'?addr('opening'):0;
-const held=mixedKeys?read('karateka/manual-pad.bin'):heldMode()?(await import('node:fs')).readFileSync('karateka/native-inputs.bin'):null;
+const held=mixedKeys?read('karateka/manual-pad.bin'):heldMode()?(await import('node:fs')).readFileSync(process.argv.includes('--lesson')?'karateka/lesson-pad.bin':'karateka/native-inputs.bin'):null;
 const entry=addr('tick'),late=addr('late'),unknown=addr('unknown');let inputs=0;
 const dac=JSON.parse(read('karateka/gt-audio.json')).tracks.map(track=>{
     const values=read('karateka/'+track.name+(id==='sd'?'/cartridge.pcm':'/gt.pcm')),lines=[];
@@ -151,7 +151,8 @@ for(;ticks<limit*104200;ticks++){
         if(prev===-1){prev=r[shown];first=scans.length;continue;}
         prev=r[shown];n++;
         commits.push({n,t:ticks,v:scans.length,image:index(frame()),screen:r[screen],stage:r[stage],
-            late:r[late],unknown:r[unknown],encounter:r[encounter],action:r[state],state:pose()});
+            late:r[late],unknown:r[unknown],encounter:r[encounter],action:r[state],state:pose(),keys:r[demo]?r[addr('padMove')]:255-cpu.inReg,
+            hurt:r[zp+64],strike:r[zp+107],scroll:r[zp+82]*7+r[zp+80],style:r[addr('style')]});
     }
 }
 closeSync(fd);

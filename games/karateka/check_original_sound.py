@@ -28,9 +28,9 @@ def identify(s,pc,ptr,p,v):
     if 0xc40<=pc<=0xc52 and not (pc-0xc40)%3:
         return 16+(pc-0xc40)//3
 
-def timeline():
+def timeline(archive=D):
     edges=[]
-    for path in sorted((D/'apple-browser').glob('*.gz')):
+    for path in sorted((archive/'apple-browser').glob('*.gz')):
         # Avoid decompressing 48K RAM and 560x192 RGBA for each page.
         with gzip.open(path) as f:
             n,k=struct.unpack('<II',f.read(8))

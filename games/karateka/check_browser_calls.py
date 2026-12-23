@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_browser_route import BASE, Wave
 
 
-def check(route, output, partial=False):
+def check(route, output, partial=False, expected_calls=66):
     log = json.loads(route.read_bytes())
     assert log['passed'] and (partial or log['completeFromAnchor'])
     capture = Wave(Path(log['capture']))
@@ -58,7 +58,7 @@ def check(route, output, partial=False):
     for key in ['correlation','lowest10msRms','levelDbFS','peakPCM16']:
         vals = [r[key] for r in records]
         print(key, min(vals), max(vals))
-    assert partial or len(records)==66
+    assert partial or len(records)==expected_calls,(len(records),expected_calls)
     assert all(r['correlation']>=.97 and r['lowest10msRms']>=10 for r in records)
 
 
@@ -66,10 +66,11 @@ if __name__=='__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('session')
     parser.add_argument('--prefix', type=Path)
+    parser.add_argument('--lesson', action='store_true',help='verify the 48 calls in the nine-strike demo')
     args = parser.parse_args()
     folder, = (BASE/'browser-captures').glob('*'+args.session)
     doc = BASE/'browser-audio'/(folder.name+'-audio')
     if args.prefix:
         check(args.prefix,doc/'calls-prefix.csv',True)
     else:
-        check(doc/'route-verified.json',doc/'calls.csv')
+        check(doc/'route-verified.json',doc/'calls.csv',expected_calls=48 if args.lesson else 66)

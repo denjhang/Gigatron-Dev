@@ -10,6 +10,9 @@ from lettering import letter
 
 @lru_cache(None)
 def art(index,scene,start,end):
+    if 16<=index<=22:
+        from cutaway import cutaway
+        return cutaway(index,scene,start,end)
     if index==5:
         from reunion_art import faces
         from scenery import draw
@@ -39,20 +42,37 @@ def lut():
     from pack_actors import join
     counts=Counter()
     for item in json.loads(Path(__file__).with_name('entrances.json').read_bytes())+[
-            (15,0,1,511),(14,1,1,1),(7,2,180,214),(8,3,1,2),
+            (15,0,1,344),(14,1,1,1),(7,2,180,214),(8,3,1,2),
             (9,4,1,6),(10,3,149,183),(5,5,1097,1117),(6,5,1118,1118)]:
         data=art(*item)
         prev=set()
         for i in range(0,len(data),19200):
+            # The text scroll has its own decoder. The game takes over
+            # from the movie after 344. Neither consumes quad slots.
+            if item[0]==15 and not (6<=i//19200+1<=8 or i//19200>=228):continue
             rows={data[j:j+160] for j in range(i,i+19200,160)}
             for r in sorted(rows-prev):
-                counts.update(r[j:j+4] for j in range(0,160,4))
+                counts[frozenset(r[j:j+4] for j in range(0,160,4))]+=1
             prev=rows
-    ranked=sorted(counts,key=lambda q:(-counts[q],q))
-    for n in range(min(256,len(ranked)),0,-4):
-        data=join(ranked[:n])
-        if len(data)<=259:return data.ljust(259,b'\0')
-    raise ValueError('film palette did not fit')
+    # A single missing quartet costs an entire literal row. Select sets
+    # of quartets that finish rows together, scored by rows per new slot.
+    # Sort ties explicitly so hash randomisation cannot change the SD.
+    remain=sorted(counts.items(),key=lambda r:tuple(sorted(r[0])))
+    chosen=set()
+    data=b''
+    while remain:
+        benefit=Counter()
+        for need,n in remain:benefit[need]+=n
+        best=max(benefit,key=lambda need:benefit[need]/len(need))
+        trial=join(chosen|best)
+        if len(trial)>259:
+            remain=[(need,n) for need,n in remain if need!=best]
+            continue
+        chosen|=best
+        data=trial
+        if len(data)>=258:break
+        remain=[(need-best,n) for need,n in remain if need-best]
+    return data.ljust(259,b'\0')
 
 def available(meta):
     # Only overlay dormant fighter code and tables. A rebuild can change
@@ -93,7 +113,10 @@ def build(meta,video):
         (D/f'film-art-{index}.bin').write_bytes(source)
         struct.pack_into('<H',result,directory+2*index,len(result)//512)
         result.extend(encode(pages,index,source,positions,events))
-    add(15,raw,run['frames']+[dict(t=run['end'])],events)
+    # Keep all 511 original frames for comparison on disk. The stock
+    # game hands control to the climb after page 344, so only pack the
+    # played pages. The timestamp of 345 sets the last hold duration.
+    add(15,raw,run['frames'][:345],events)
     entries=[]
     for index,scene,lo,hi in json.loads(Path(__file__).with_name('entrances.json').read_bytes()):
         trace=json.loads((D/f'play-{scene}/run.json').read_bytes())['events']
@@ -127,6 +150,20 @@ def encode(pages,index,raw,positions,events):
     strip=bytes(story_strip())
     assert len(strip)==230*160
     text=[strip[j:j+160] for j in range(0,len(strip),160)]
+    # Do not restore live code on top of a visible cutaway. Keep its
+    # final rows in the old fighter buffer and the spare floor/edge
+    # templates until the next complete action is ready on the other page.
+    landing={}
+    if index in (5,7,8,9,10,16,17,18,19,20,21,22):
+        tail=raw[-19200:]
+        pool=[*range(36,80),*range(224,230),*range(144,157)]
+        if 16<=index<=22:
+            for y,page in zip((112,114,115,116),(124,125,126,127)):
+                landing[tail[y*160:y*160+160]]=page
+        for j in range(0,len(tail),160):
+            row=tail[j:j+160]
+            if row not in landing:landing[row]=pool.pop(0)
+        assert set(landing.values())<=set(pages)|{124}
     for i,frame in enumerate(positions[:-1]):
         n=i+1
         if index==15 and (n<6 or 9<=n<=228):
@@ -143,19 +180,61 @@ def encode(pages,index,raw,positions,events):
         reuse={row:page for page,row in memory.items() if row in rows}
         # The final player frame remains visible until the first embrace
         # is complete. The two actor pages and the HUD occupy low RAM.
-        candidates={p for p in pages if p>=0x90} if index==5 and n==1 else set(pages)
+        candidates={p for p in pages if p>=0x90} if index in (5,7,8,9,10,16,17,18,19,20,21,22) and n==1 else set(pages)
+        if index==8 and n==1:
+            # The torii uses the five saved floor rows below its roof
+            # alias until this first packet has reached vertical blank.
+            candidates-=set(range(0x98,0x9d))
+        if index==6:
+            # After the embrace use only low, non-code pages outside
+            # the previous actor rows. Both possible scratch rows stay free.
+            candidates={p for p in pages if 8<=p<36 or 81<=p<124}
+        elif index==15 and n==6:
+            candidates={p for p in pages if 36<=p<80 or p>=144}
+        elif index==15 and n==229:
+            # The resumed story packet is decoded while the tower remains
+            # visible. The one black source row has a dedicated page.
+            candidates={8}
+            assert len(set(rows))==1 and not any(rows[0])
+        elif index==14:
+            # The tower survives restoring the fighter code. Page 8 is
+            # left for the first (black) page of the original palace cut.
+            candidates={p for p in pages if p not in (8,36,80) and (p<157 or p>=224)}
+        if index==15 and n==337:
+            # The final cell shot must survive low RAM background decode.
+            # $50 holds its staged video table. Keep the visible shot in
+            # the 43 rows above it until climb() installs the cliff.
+            tail=raw[343*19200:344*19200]
+            for j in range(0,len(tail),160):
+                row=tail[j:j+160]
+                if row not in landing:landing[row]=81+len(landing)
+            assert max(landing.values())<124
+        if landing:
+            # On the first live-to-film flip low memory is still scanned.
+            # Only occupy destinations which are free or already correct.
+            if n>1:
+                for row,page in landing.items():
+                    if row in rows and (page not in old or memory[page]==row):
+                        if memory.get(page)==row:reuse[row]=page
+                        else:reuse.pop(row,None)
+            if n==len(positions)-1:
+                assert not any(page in old and memory[page]!=row for row,page in landing.items())
+            if n>1:candidates-=set(landing.values())
         free=sorted(candidates-old-set(reuse.values()),key=lambda p:(age[p],p),reverse=True)
         changes=[]
         rawrows=[]
         for row in rows:
             if row not in reuse:
-                assert free, ('film row pool exhausted',index,n,len(pages),len(old),len(set(rows)))
-                p=free.pop()
+                p=landing.get(row)
+                if n==1 or p is None or p in old:
+                    assert free, ('film row pool exhausted',index,n,len(pages),len(old),len(set(rows)))
+                    p=free.pop()
                 if any(row[j:j+4] not in quads for j in range(0,160,4)):rawrows.append(bytes([255,p])+row)
                 else:changes.append(bytes([p])+bytes(quads[row[j:j+4]] for j in range(0,160,4)))
                 memory[p]=row
                 reuse[row]=p
         order=[reuse[row] for row in rows]
+        if landing and n==len(positions)-1:assert order==[landing[r] for r in rows]
         old=set(order)
         for p in old:age[p]=i
         assert [memory[p] for p in order]==rows
@@ -187,7 +266,7 @@ def encode(pages,index,raw,positions,events):
             memory.clear()
             old=set(order)
         desc.append([n,ticks,len(changes),blocks,cues])
-    print('scene',index,len(out),'bytes',sum(len(c) for c in events.values()),'cues')
+    print('scene',index,len(out),'bytes',sum(len(r[-1]) for r in desc),'cues')
     if index==15:
         (D/'film.json').write_text(json.dumps(desc))
     return out

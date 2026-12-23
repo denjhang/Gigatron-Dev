@@ -48,21 +48,25 @@ def images():
 
 def group(frames):
     # Reserve index zero for a transparent quartet between the feet.
-    tiles=b'\xff'+join({a[i:i+4] for f in frames.values() for x,a in f for i in range(0,len(a),4)})
+    groups={a[i:i+4] for f in frames.values() for x,a in f for i in range(0,len(a),4) if any(a[i:i+4])}
+    # Offsets 1..63 are opaque. Both banks use the same split so the
+    # decoder can test a tile once and copy four solid pixels together.
+    opaque=b'\xff'+join({t for t in groups if 0 not in t})
+    assert len(opaque)<=64,len(opaque)
+    tiles=opaque.ljust(64,b'\xff')+join({t for t in groups if 0 in t})
     print('pixel LUT',len(tiles))
     assert len(tiles)<=256
     tokens=sorted({(x,len(a)//4) for f in frames.values() for x,a in f})
     assert len(tokens)<255
-    def encode(x,a,ground):
+    def encode(x,a):
         return bytes([1+tokens.index((x,len(a)//4))]+[
-            0 if ground and not any(a[i:i+4]) else tiles.index(a[i:i+4])
+            0 if not any(a[i:i+4]) else tiles.index(a[i:i+4],64 if 0 in a[i:i+4] else 1)
             for i in range(0,len(a),4)])
     strips={}
     for key,frame in frames.items():
         y=next(i for i,r in enumerate(frame) if r[1])
         h=max(i for i,r in enumerate(frame) if r[1])+1
-        strips[key]=(y,tuple(encode(x,a,key[0]<9 and 31<=row<=35)
-                              for row,(x,a) in enumerate(frame[y:h],y)))
+        strips[key]=(y,tuple(encode(x,a) for x,a in frame[y:h]))
     return tiles,tokens,strips
 
 

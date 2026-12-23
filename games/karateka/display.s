@@ -53,17 +53,22 @@ def scope():
         PEEKV(R8);ST(R11+1);ANDI(63);ST(R11);INCV(R8)
         # Zero-length run escapes to a byte count and true six-bit colour.
         LD(R11);BNE('.base')
+        LD(R11+1);BEQ('.literal')
+        XORI(128);BEQ('.advance_row')  # $80 keeps the other ceiling intact.
+        # $40 repeats one whole 160-pixel row. Skip the sprite cache.
+        LDW(T2);ADDHI(255);STW(T3);COPYN(80);COPYN(80);BRA('.advance_row')
+        label('.literal')
         PEEKV(R8);ST(R11);INCV(R8);PEEKV(R8);STW(T3);INCV(R8);BRA('.span')
         label('.base');LD(R11+1);ANDI(192);BEQ('.color')
-        XORI(64);BEQ('.orange');XORI(192);BEQ('.blue')
+        XORI(64);BEQ('.single');XORI(192);BEQ('.blue')
         LDI(63);BRA('.color')
-        label('.orange');LDI(7);BRA('.color')
+        label('.single');LD(R11);STW(T3);MOVQB(1,R11);BRA('.span')
         label('.blue');LDI(56)
         label('.color');STW(T3);label('.span');MOVW(T2,R12)
         LD(R11);ADDHI(1);FILL()
         LD(R11);ADDW(R12);STW(T2)
         LD(T2);XORI(160);BNE('.run')
-        MOVQB(0,T2);INC(T2+1);DBNE(R9,'.run')
+        label('.advance_row');MOVQB(0,T2);INC(T2+1);DBNE(R9,'.run')
         # The SD version stages its table in the unused second fighter
         # buffer. Keep the black table active until the first complete
         # frame is ready. The non-SD path still requests immediate display.
@@ -95,25 +100,21 @@ def scope():
         PEEKV(R11);ST(R15);INCV(R11)
         LD(R15);ADDHI(130);PEEK();ST(R13);BEQ('.skip')
         LD(R15);ADDHI(129);PEEK();ADDW(R8);ST(T2)
-        # Rows that cross the walking surface carry transparency down
-        # to the pixel. A padded quartet must not draw a black rectangle.
-        LD(T2+1);SUBW(R10);SUBI(31);BGE('.foot')
+        # Transparent strips also cross the other actor during combat.
         label('.quad')
-        PEEKV(R11);BEQ('.gap');ST(T3);COPYN(4)
+        PEEKV(R11);BEQ('.gap');ST(T3);ANDI(192);BNE('.masked');COPYN(4)
         label('.next');INCV(R11);DBNE(R13,'.quad')
         label('.skip')
         INC(T2+1);DBNE(R12,'.row');DBNE(R14+1,'.strip')
         label('.done');leave()
         label('.gap');ADDSV(4,T2);BRA('.next')
-        label('.foot')
-        PEEKV(R11);BEQ('.clear4');ST(T3)
+        label('.masked')
         for i in range(4):
             skip='.through%d'%i
             PEEKV(T3);BEQ(skip);POKE(T2)
             label(skip);INC(T2)
             if i<3:INC(T3)
-        label('.more');INCV(R11);DBNE(R13,'.foot');BRA('.skip')
-        label('.clear4');ADDSV(4,T2);BRA('.more')
+        BRA('.next')
 
     def copy_fighter():
         nohop();label('copy_fighter')

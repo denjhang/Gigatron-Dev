@@ -2,6 +2,34 @@
 import json
 from pathlib import Path
 OUT=Path(__file__).resolve().parents[2]/'build/karateka'
+def fit_short_call(path,samples):
+    """Resample the existing short falcon call onto the 128K ROM DAC slots."""
+    import numpy as np
+    from scipy.io.wavfile import read
+    from scipy.signal import firwin,resample_poly
+    hz,a=read(path/'speaker.wav')
+    assert hz==44100 and a.ndim==1
+    src=np.frombuffer(samples,dtype='u1').astype(float)
+    used=np.arange(len(src))%521!=195
+    x=src[used]-32
+    widths=np.full(len(x),4)
+    widths[64::130]=5
+    pos=np.cumsum(widths)-widths
+    # A 31.25 kHz scanline spans 1.536 destination samples at 48 kHz.
+    # Centre the fractional phase to within a tenth of a line (3.2 us).
+    ref=resample_poly(a.astype(float),625,882)
+    ref=np.interp(np.arange(widths.sum())+.1,np.arange(len(ref)),ref,right=0)
+    kernel=firwin(161,[200,3400],fs=31250,pass_zero=False)
+    def band(v):return np.convolve(v,kernel,'same')
+    ref*=np.std(band(np.repeat(x,widths)))/np.std(band(ref))
+    for _ in range(24):
+        error=band(ref-np.repeat(x,widths))
+        x=np.clip(x+.65*np.add.reduceat(error,pos)/widths,-32,31)
+    src[used]=np.rint(32+x)
+    src[0]=src[-1]=32
+    return bytearray(src.astype('u1').tobytes())
+
+
 def cartridge_pcm(track):
     """Match the first and last DAC slots to the running mixer's midpoint.
     Leave the raw Apple event integration and laboratory GT1s available
@@ -43,6 +71,8 @@ def cartridge_pcm(track):
             samples[slot]=32+round((source[slot]-32)*gain)
     ramp(lead,False)
     ramp(tail,True)
+    if track['name']=='voice-6-1':
+        samples=fit_short_call(path,samples)
     for i in range(195,length,521):samples[i]=samples[i-1]
     assert samples[0]==samples[-1]==32 and len(samples)==track['samples']
     (path/'cartridge.pcm').write_bytes(samples)

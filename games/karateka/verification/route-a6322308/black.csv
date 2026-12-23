@@ -1,0 +1,4 @@
+firstV,lastV,screen,durationMs,kind,seq,beforeScreen,afterScreen,beforeAction,afterAction,readyScans,cueStarts
+373,482,15,1833.92,title,17,15,15,0,0,110,
+2699,2778,15,1333.76,scene transition,367,15,14,0,0,0,
+3007,3063,15,950.304,title,369,15,15,0,0,57,

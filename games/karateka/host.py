@@ -12,6 +12,20 @@ env['PATH']=str(cc.parent)+os.pathsep+env['PATH']
 exe=OUT/'native-host.exe'
 (OUT/'assets.h').write_text(tables())
 subprocess.run([cc,'-std=c11','-I.', '-Wall','-O2',HERE/'host.c','-o',exe],cwd=OUT,check=True,env=env)
+if sys.argv[1:]==['--lesson']:
+    # Reproduce the checked-in teaching sequence, including release ticks.
+    from itertools import groupby
+    subprocess.run([exe],cwd=OUT,env=env,check=True)
+    trainer=OUT/'lesson.exe'
+    subprocess.run([cc,'-std=c11','-I.','-O3',HERE/'lesson.c','-o',trainer],cwd=OUT,check=True,env=env)
+    subprocess.run([trainer],cwd=OUT,env=env,check=True)
+    data=(OUT/'lesson.bin').read_bytes()
+    assert len(data)%260==0 and data[-259]==5 and set(data[68::260])<={0,4}
+    names={0:'.',1:'R',2:'L',192:'AB',128:'A',136:'UA',132:'DA',64:'B',72:'UB',68:'DB'}
+    words=[f'{names[m]}*{len(list(v))}' for m,v in groupby(data[::260])]
+    assert words==(HERE/'lesson.txt').read_text().split(), 'replanned lesson differs from cartridge'
+    print('Teaching inputs verified:',len(data)//260,'actions in',len(words),'runs')
+    sys.exit(0)
 result=subprocess.run([exe,*sys.argv[1:]],cwd=OUT,env=env)
 if not result.returncode and len(sys.argv)==1:
     import numpy as np
