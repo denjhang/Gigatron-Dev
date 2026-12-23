@@ -1,5 +1,6 @@
 """Build the cartridge from local SMS and Nokia assets without running either one."""
 import io
+from hashlib import sha256
 from pathlib import Path
 import struct
 from zipfile import ZipFile
@@ -232,11 +233,12 @@ def pack():
     assert len(data)<=0x5780
     archive=effects(rom)
     scenes=[]
-    def add(img):
+    def add(img,*layers):
         scenes.append(0x8000+len(archive))
         raw=bytes((palette.get(p[:3],color(p)) if p[3]>=128 else 0)
-                  for p in img.get_flattened_data())
-        archive.extend(compress(raw,candidates=44))
+                  for layer in (img,*layers) for p in layer.get_flattened_data())
+        assert len(raw)<=53*256
+        archive.extend(compress(raw,candidates=64))
         print('scene',len(scenes),len(archive))
     for i in range(4):
         add(field(image('bg'+str(i))))
@@ -252,11 +254,15 @@ def pack():
         else:
             bg.alpha_composite(base,(64-base.width,0))
             bg.alpha_composite(base.transpose(Image.Transpose.FLIP_LEFT_RIGHT),(64,0))
-        for j,(x,y) in enumerate(targets):
-            if i==2:continue
-            p=image(name+('part0' if j else 'center0'))
-            bg.alpha_composite(p,(x-p.width//2,y-p.height//2))
-        add(field(bg))
+        # Nokia loads boss1's shutters for both of the first two bases.
+        # Keep the original empty sockets in the clean layer. The last
+        # 1024 bytes of the cache can hold both opaque tiles (784+196).
+        prefix='boss3' if i==3 else 'boss1'
+        center=scaled(image(prefix+'center0'))
+        part=scaled(image(prefix+'part0'))
+        assert center.size==(28,28) and part.size==(14,14)
+        assert all(t.getextrema()[3]==(255,255) for t in (center,part))
+        add(field(bg),center,part)
     title=Image.new('RGBA',(128,128))
     # The 27 bands in Nokia c.c6, sampled in phone coordinates.
     bands=[10,16,32,40,48,56]+[2112+2056*i for i in range(11)]+[549016+526344*i for i in range(10)]
@@ -366,10 +372,16 @@ def pack():
         print('sprite end',hex(addr),'bank 2 size',len(archive))
         assert len(archive)<=0x7000
         archive=archive.ljust(0x7000,b'\0')
-        emit(out,'archive',archive[:0x4800],attr='__attribute__((org(0x1000)))')
+        emit(out,'archive',archive[:0x4400],attr='__attribute__((org(0x1000)))')
+        # Resident code starts in the margins of pages $54..$57.
+        # Stage the final KiB on eight half pages instead of overwriting it.
+        for i in range(8):
+            emit(out,'seed'+str(i),archive[0x4400+i*128:0x4480+i*128],
+                 attr=f'__attribute__((org({0x5400+i*256})))')
         Path('music.bank').write_bytes(b'GTB3'+data.ljust(0x5780,b'\0')+archive[0x4800:]+bytes(120)+b'ALESTE01')
         template=(source/'engine.s').read_text(encoding='ascii')
-        Path('engine.s').write_text(f'SHOT = {shot}\nFORWARD = {forward}\nDIAGONAL = {diagonal}\nRUNS = {runs!r}\n'+template,encoding='ascii')
+        tag=sha256(repr(runs).encode('ascii')).digest()[:4]
+        Path('engine.s').write_text(f'SHOT = {shot}; FLIGHT_TAG = {list(tag)}\nFORWARD = {forward}\nDIAGONAL = {diagonal}\nRUNS = {runs!r}\n'+template,encoding='ascii')
         print(f'#define TEST_ROWS {rows}\n#define MUSIC_COUNT {len(ALL_SONGS)}\n'
               f'#define SFX_COUNT {len(ALL_FX)}\n#define LIVE_FX {len(FX)}\n'
               f'#define SILENT_TRACK {SILENT}',file=out)

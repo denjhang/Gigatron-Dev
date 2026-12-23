@@ -41,6 +41,27 @@ const press=(key,frames=10)=>{
         cpu.tick();
     }
 };
+// Clock real shots during a moving first-stage replay. Observe channel 2
+// at each scanline instead of sampling only on logical tracker ticks.
+if(process.argv.includes('--live')){
+    // Begin before the first launch to include the entire first note.
+    press(0,95);press(16,2);
+    const trace=[];
+    let previous=-1;
+    for(let frame=-103;frame<480;frame++){
+        cpu.inReg=frame<0?255:255^[0,1,0,2][Math.floor(frame/45)%4];
+        for(let line=0;line<521;line++){
+            for(let i=0;i<200;i++)cpu.tick();
+            const key=ram[0x2fc]+256*ram[0x2fd],gain=ram[0x2fa];
+            const state=key*256+gain;
+            if(state!==previous)trace.push([frame*521+line,key,gain]);
+            previous=state;
+        }
+    }
+    assert.ok(get('lives')&&!get('title'));
+    console.log(JSON.stringify(trace));
+    process.exit(0);
+}
 let release=0;
 function next(){
     for(let j=0;j<20000000;j++){

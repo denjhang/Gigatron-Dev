@@ -20,7 +20,7 @@ def fit():
     for div in [16,32,64,96,128,192,256,384,512,768,1024]:
         indices=np.arange(512*128)*3579545/(32*div*31250)
         target.append(bands(np.array(bits)[indices.astype(int)].reshape(-1,512))[0].mean(0))
-    keys=np.arange(16,4000)
+    keys=np.arange(5,4000)
     scores=[]
     for k in np.array_split(keys,100):
         index=(k[:,None,None]*np.arange(128)+phase)>>9
@@ -29,5 +29,30 @@ def fit():
         scores.append(diff+np.percentile(peak,95,axis=1)[:,None]*0.38)
     costs=np.concatenate(scores)
     costs[32768//np.gcd(32768,keys)<=132]=np.inf
-    print('steps',keys[costs.argmin(0)],'loss',costs.min(0).round(3))
+    # Compare continuous 60 Hz changes too. A good per-frame average can
+    # conceal a whistle if adjacent XOR masks keep the same strong line.
+    strides=np.arange(1,64,2)
+    t=np.arange(64*130)
+    mask=((t*4//521)*strides[:,None])&63
+    weights=np.hanning(len(t))
+    def peak(step):
+        seq=w[((t*step>>9)&63)^mask]
+        v=np.abs(np.fft.rfft((seq-seq.mean(-1,keepdims=True))*weights))[:,2:]**2
+        return v.max(-1)/v.sum(-1)
+    chosen=[]
+    dividers=np.array([16,32,64,96,128,192,256,384,512,768,1024])
+    for i in range(len(target)):
+        # Preserve descending rates for slow, tone-following noise.
+        valid=keys>0
+        if i>=2:
+            valid=(keys>=int(5800/dividers[i])) & (keys<int(5800/dividers[i-1]))
+        candidates=np.where(valid)[0][costs[valid,i].argsort()[:12]]
+        peaks=np.array([peak(keys[k]) for k in candidates])
+        chosen.append((candidates,peaks,costs[candidates,i,None]+6*peaks))
+    accum=sum(c.min(0)*weight for (_,_,c),weight in zip(chosen,[8,1,5,1,1,1,1,1,1,1,1]))
+    win=accum.argmin()
+    print('stride',strides[win])
+    for old,(idx,peaks,scores) in zip([3700,241,113,77,52,37,27,16,16,16,18],chosen):
+        best=scores[:,win].argmin()
+        print(old,'->',keys[idx[best]],'peak',round(100*peak(old)[0],3),round(100*peaks[best,win],3))
 if __name__=='__main__':fit()

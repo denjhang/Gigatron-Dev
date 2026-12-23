@@ -8,9 +8,15 @@ def scope():
         for key in ('gameFrame','pad','startSerial','fireSerial','used','romPath','shadow','toggleSerial','pending','songReq','ticks','edges'):
             label(key);space(1)
 
+        label('irqMask');space(1)
+        label('irqBank');space(1)
+        label('irqKey');space(2)
+        label('irqGain');space(1)
+        space(1)
+
     def install():
         nohop();label('audio_start')
-        LDWI('vIRQ_v5');DOKEI('music_irq')
+        MOVQB(0,'irqMask');LDWI('vIRQ_v5');DOKEI('music_irq')
         LDI(255);ST('frameCount');ST('soundTimer');RET()
 
     def irq():
@@ -18,7 +24,8 @@ def scope():
         nohop();label('music_irq')
         z=v('irqzp')
         LDI(255);ST('frameCount');ST('soundTimer');INC('gameFrame')
-        LDWI(0x4fb);PEEK();ADDI(4);ST(z);LDWI(0x4fb);POKEA(z)
+        # Odd stride visits all 64 masks and preserves the waveform selector.
+        LDWI(0x4fb);PEEK();ADDI(31*4);ST(z);LDWI(0x4fb);POKEA(z)
         LD('buttonState');XORI(255);STW(z)
         LD('pad');XORW(z);ANDW(z);ST(z+1);ANDI(16);BEQ('.fire')
         INC('startSerial')
@@ -26,7 +33,8 @@ def scope():
         INC('fireSerial')
         label('.toggle');LD(z+1);ANDI(64);BEQ('.pad');INC('toggleSerial')
         label('.pad');LD(z+1);ORW('edges');ST('edges');LD(z);ST('pad')
-        LDWI(0x400);LUP(0)
+        LD('irqMask');JNE('fx_mix')
+        label('irqExit');LDWI(0x400);LUP(0)
 
     def switch(bank):
         MOVIW('SYS_ExpanderControl_v4_40','sysFn')
@@ -35,8 +43,10 @@ def scope():
     def stage():
         nohop();label('stage')
         switch(2)
-        MOVIW(0x1000,T3);MOVIW(0x8000,T2);MOVQB(72,R12)
+        MOVIW(0x1000,T3);MOVIW(0x8000,T2);MOVQB(68,R12)
         label('.seed');COPYN(128);COPYN(128);DBNE(R12,'.seed')
+        MOVQB(8,R12)
+        label('.seedTail');COPYN(128);MOVQB(0,T3);INC(T3+1);DBNE(R12,'.seedTail')
         switch(1);RET()
 
         label('unpacked');LD(R9);XORI(7);JNE('cacheSheet')
@@ -131,7 +141,7 @@ def scope():
         label('.read');DEEKV(R16);STW(R8);BEQ('.mute')
         DEEKV(R8);BNE('.note')
         ADDSV(2,R8);DEEKV(R8);DOKE(R16);BRA('.read')
-        label('.mute');LDW(R17);POKEQ(127);LDI(0);RET()
+        label('.mute');MOVQB(127,R14);RET()
         label('.note');STW(T3);LDW(R16);ADDI(4);STW(T2);COPYN(8)
         ADDSV(2,R8);LDW(R8);DOKE(R16)
         LDW(R16);ADDI(6);PEEK();ANDI(1);BEQ('.loaded')
@@ -150,9 +160,9 @@ def scope():
                 LD(b+2);BEQ(advance)
                 STW(R14);LD(b+3);ADDW(R14);ST(b+3);SUBI(255);BLE(play)
                 label(advance);LDW(b+4);SUBI(1);STW(b+4);BNE(play)
-                label(read);MOVQW(b,R16);MOVIW(addr,R17)
+                label(read);MOVQW(b,R16)
                 MOVW('vLR',R19);CALLI('new_note');MOVW(R19,'vLR')
-                LDW(b);BEQ(nxt)
+                LDW(b);BEQ(key)
                 # GT keys fit in 15 bits. Only vibrato uses a bank pointer.
                 label(play);PEEKV(b+8);ST(R14);ANDI(128);BNE(gain)
                 INCV(b+8);BRA('.pitch'+str(i))
@@ -164,7 +174,10 @@ def scope():
                 label('.vib'+str(i));INC(b+7);LD(b+7);XORI(8);BNE('.vkey'+str(i))
                 MOVQB(0,b+7)
                 label('.vkey'+str(i));LDW(R15)
-                label(key);STW(R15);LDWI(addr);POKEA(R14);ADDI(2);DOKEA(R15)
+                label(key);STW(R15)
+                if i:
+                    LD('irqMask');ANDI(1<<i);BNE(nxt)
+                LDWI(addr);POKEA(R14);ADDI(2);DOKEA(R15)
                 label(nxt)
             RET()
         return play
@@ -177,29 +190,60 @@ def scope():
         MOVQW('lanes',T2);MOVQB(4,R18)
         label('.reset');COPYN(4);MOVQW(0,R14);LDW(T2);DOKEA(R14)
         ADDSV(8,T2);DBNE(R18,'.reset')
-        MOVQB(0,'songReq');MOVQB(0,v('fxState')+2)
+        # The first gameplay shot can already be running by the time
+        # the stage music starts. Only synchronous requests reset it here.
+        MOVQB(0,'songReq');LD('irqMask');BNE('.current');MOVQB(0,v('fxState')+2)
         label('.current')
         CALLI('pair0');CALLI('pair2')
-        LD('pending');ORW(v('fxState')+2);ANDI(255);BEQ('.finished')
-        switch(2)
-        LD('pending');BEQ('.resumeFx')
-        SUBI(1);LSLW(2);ADDHI(128);STW(T3);MOVQW('fxState',T2);COPYN(4)
+        switch(1)
+        LD('irqMask');BNE('.finished')
+        CALLI('fx_mix')
+        label('.finished');INC('ticks');POP();RET()
+
+    def mix():
+        # The game feeds one SMS FX row per retrace. In Sound Test the
+        # sequencer calls the same mixer synchronously. An IRQ may land in
+        # COPY, BLIT or a Flight slice: touch neither sysArgs nor vLR/T2/T3.
+        nohop();label('fx_mix')
+        f=v('fxState')
+        LD('pending');ORW(f+2);ANDI(255);BNE('.fx')
+        LD('irqMask');BEQ('.syncExit');MOVQB(128,'irqMask');LDI(0);JEQ('irqExit')
+        label('.fx')
+        LDW('sysFn');STW('irqzp')
+        LDWI('ctrlBits_v5');PEEK();ST('irqBank')
+        LDWI('SYS_ExpanderControl_v4_40');STW('sysFn')
+        LD('irqBank');ANDI(60);ORI(128);SYS(40)
+        LD('pending');BEQ('.continue')
+        SUBI(1);LSLW(2);ADDHI(128);STW(f)
+        ADDI(2);DEEK();STW(f+2);DEEKV(f);STW(f)
         MOVQB(0,'pending')
-        label('.resumeFx')
-        MOVW('fxState',T3);LD(v('fxState')+3);ST(R17+1);MOVQB(250,R17)
-        DEEKV(T3);STW(R15);ADDSV(2,T3);PEEKV(T3);ST(R14);INCV(T3)
-        LDW(R17);POKEA(R14);ADDI(2);DOKEA(R15)
-        PEEKV(T3);ST(R14);INCV(T3);XORI(255);BEQ('.retire')
-        DEEKV(T3);STW(R15);ADDSV(2,T3)
-        LDWI(0x4fa);POKEA(R14);ADDI(2);DOKEA(R15)
-        label('.retire');MOVW(T3,'fxState');DEC(v('fxState')+2)
-        label('.finished');switch(1);INC('ticks');POP();RET()
+        label('.continue')
+        LD('irqMask');BEQ('.sync');LD(f+3);ST('irqMask')
+        label('.sync')
+        DEEKV(f);STW('irqKey');LDW(f);ADDI(2);STW(f);PEEKV(f);ST('irqGain');INCV(f)
+        LD(f+3);ANDI(2);BEQ('.third');LDWI(0x2fa);BRA('.write')
+        label('.third');LDWI(0x3fa)
+        label('.write');POKEA('irqGain');ADDI(2);DOKEA('irqKey')
+        PEEKV(f);ST('irqGain');INCV(f);XORI(255);BEQ('.endFx')
+        DEEKV(f);STW('irqKey');LDW(f);ADDI(2);STW(f)
+        LDWI(0x4fa);POKEA('irqGain');ADDI(2);DOKEA('irqKey')
+        label('.endFx');DEC(f+2)
+        LD('irqBank');SYS(40);LDW('irqzp');STW('sysFn')
+        LD('irqMask');JNE('irqExit')
+        label('.syncExit');RET()
 
     def features():
         nohop();label('features')
         for i,b in enumerate(b'GTR\x01'):
             LDWI(0x09f0+i);LUP(0);XORI(b);BNE('.stock')
-        LDWI(0x09f4);LUP(0);ST('romPath');RET()
+        # Legacy Compact advertises $ff. The lower capability bits alone
+        # cannot identify a ROM with the matching compiled sprite masks.
+        LDWI(0x09f4);LUP(0);XORI(255);BEQ('.compact')
+        XORI(249);BNE('.stock')
+        for i,b in enumerate([70,2]+FLIGHT_TAG):
+            LDWI(0x09f5+i);LUP(0);XORI(b);BNE('.stock')
+        MOVQB(6,'romPath');RET()
+        label('.compact');MOVQB(255,'romPath');RET()
         label('.stock');MOVQB(0,'romPath');RET()
 
     def rotate():
@@ -261,6 +305,13 @@ def scope():
         MOVW(R8,R12);DEEKV(R9);STW(R11)
         LDXW(R16,'saved');BEQ('.first')
         STW(R14);SUBW(R8);STW(R15)
+        # A projectile in the same column sweeps a single vertical
+        # interval. Handle width/height changes on the general path.
+        LD(R15);BNE('.general')
+        LD(R15+1);SUBI(16);BGE('.general')
+        LDXW(R16,'extent');XORW(R11);BNE('.twice')
+        LD(R11+1);ADDW(R15+1);ST(R11+1);BRA('.sweep')
+        label('.general');LDW(R15)
         # Small translations of an unchanged box need one layer scan.
         ADDWI(0x100c);STW(R17);LDWI(0xe0e0);ANDW(R17);BNE('.twice')
         LDXW(R16,'extent');XORW(R11);BNE('.twice')
@@ -270,7 +321,7 @@ def scope():
         LDSB(R15+1);BGE('.height');LD(R14+1);ST(R12+1);LDI(0);SUBW(R15+1);ANDI(255)
         label('.height');ADDW(R11+1);ST(R11+1)
         LD(R11);SUBI(32);BGT('.wideMove')
-        CALLI('uncover')
+        label('.sweep');CALLI('uncover')
         LDXW(R16,'saved');STW(R12);LDXW(R16,'extent');STW(R11)
         LDI(0);JEQ('.blitOld')
         label('.wideMove');MOVW(R8,R12);DEEKV(R9);STW(R11)
@@ -297,16 +348,16 @@ def scope():
         LD('videoY');SUBW(R17);BLT('.lastLook');BRA('.safe')
         label('.replaceNow');LD(R16);SUBI(20);BLT('.spriteWait')
         SUBI(6);BGE('.downWait')
-        MOVIW(101+256*131,R18);BRA('.hold')
-        label('.downWait');MOVIW(50+256*68,R18);BRA('.hold')
+        MOVIW(51+256*81,R18);BRA('.hold')
+        label('.downWait');MOVIW(28+256*46,R18);BRA('.hold')
         label('.spriteWait');LD(R16);SUBI(4);BLT('.guard')
         SUBI(8);BGE('.guard')
         LD(R11+1);SUBI(16);BGT('.largeWait')
         LD(R12+1);SUBI(108);BGT('.seamWait')
-        MOVIW(99+256*133,R18);BRA('.hold')
-        label('.seamWait');MOVIW(150+256*184,R18);BRA('.hold')
-        label('.largeWait');MOVIW(158+256*214,R18);BRA('.hold')
-        label('.guard');MOVIW(100+256*132,R18)
+        MOVIW(55+256*89,R18);BRA('.hold')
+        label('.seamWait');MOVIW(128+256*162,R18);BRA('.hold')
+        label('.largeWait');MOVIW(128+256*184,R18);BRA('.hold')
+        label('.guard');MOVIW(61+256*93,R18)
         label('.hold');CALLI('watch_beam')
         label('.safe')
         MOVW(R12,T2);LDI(0);STXW(R16,'saved')
@@ -347,9 +398,14 @@ def scope():
     def uncover():
         # A 70-row laser can reach either end of the ring. Use X only for those masks.
         nohop();label('uncover');PUSH()
+        LD('romPath');XORI(6);BNE('.scanLayers')
+        label('.nextCover');MOVIW(0xee00,'sysFn');LD(R16);SYS(36);BEQ('.uncovered')
+        STW(R13);CALLI('overlap');BRA('.nextCover')
+        label('.uncovered');POP();RET()
+        label('.scanLayers')
         LDW(R12);ADDWI(0xdfe0);STW(R18)
         MOVIW(0x00c0,R19)
-        LD(R16);SUBI(12);BLT('.wideCheck')
+        LD(R16);SUBI(12);BLT('.midBox')
         SUBI(8);BGE('.bulletCheck')
         LD(R11+1);SUBI(17);BGE('.wideCheck')
         LDWI('weapon');PEEK();XORI(1);BNE('.wideCheck')
@@ -357,6 +413,9 @@ def scope():
         # The bit test wraps at 128 pages. Our ring wraps after 112.
         # A moving shot can sweep over 16 rows. Above page 95
         # its far end may touch a projectile at the beginning of the ring.
+        label('.midBox');LDWI('weapon');PEEK();XORI(1);BNE('.wideCheck')
+        LD(R12+1);SUBI(44);BLT('.wideCheck')
+        LD(R11+1);SUBI(32);BGE('.wideCheck')
         label('.bulletCheck');LD(R12+1);SUBI(96);BGE('.wideCheck')
         label('.narrowCheck')
         MOVQB(64,R19+1)
@@ -422,7 +481,7 @@ def scope():
         # Turn the table over behind the beam. Even the native mapper
         # needs more time than the last two rows to reach the bottom.
         LD('romPath');ANDI(2);BNE('.native')
-        label('.stockWait');LD('videoY');ST(R14);ANDI(1);BNE('.stockWait');LD(R14);SUBI(222);BLT('.stockWait')
+        label('.stockWait');LD('videoY');ST(R14);ANDI(1);BNE('.stockWait');LD(R14);SUBI(216);BLT('.stockWait')
         SUBI(5);BGE('.stockWait');BRA('.roll')
         label('.native');LD('videoY');ST(R14);ANDI(1);BNE('.native');LD(R14);SUBI(232);BLT('.native')
         SUBI(4);BGE('.native')
@@ -452,7 +511,7 @@ def scope():
         # lift() can start the restore immediately, without a pose/swap.
         # Include the old tail when the player moved three rows upward.
         # The full repaint and lift-only paths have different deadlines.
-        MOVQW(99,R19);SUBI(92);BLT('.pass');LD(R18);ADDI(18);STW(R18);MOVQW(162,R19)
+        MOVQW(105,R19);SUBI(100);BLT('.pass');LD(R18);ADDI(18);STW(R18);MOVQW(162,R19)
         label('.pass');LD('videoY');ST(R14);ANDI(1);BNE('.pass')
         LD(R14);SUBW(R18);BLT('.pass');LD(R14);SUBW(R19);BGE('.pass');RET()
 
@@ -483,7 +542,10 @@ def scope():
                 if page in wrap_pages:
                     tag='.wrap'+str(page)+'_'+str(pos)
                     BGE(tag);ADDHI(144);label(tag)
-                if n<=3:
+                if n==5 and page in (SHOT,139):
+                    DOKEI(raw[pos+3]+256*raw[pos+4]);ADDI(2)
+                    DOKEI(raw[pos+5]+256*raw[pos+6]);ADDI(2);POKEQ(raw[pos+7])
+                elif n<=3:
                     if n==1:POKEQ(raw[pos+3])
                     else:
                         DOKEI(raw[pos+3]+256*raw[pos+4])
@@ -508,8 +570,13 @@ def scope():
         label('.force');PUSH();CALLI('swap')
         LDW(R8);STW(R14);STXW(R16,'saved')
         DEEKV(R9);STW(R15);STXW(R16,'extent');ADDSV(2,R9)
+        LDXW(R16,'patches');STW(T2);MOVW(R8,T3)
+        LD('romPath');XORI(6);BNE('.save')
+        LD(R9+1);XORI(130);BEQ('.save')
+        MOVIW(0x6400,'sysFn');SYS(36);BNE('.painted')
+        label('.save')
         LD(R8+1);ADDW(R15+1);ANDI(255);SUBI(128);BGT('.seamSave')
-        LDXW(R16,'patches');STW(T2);MOVW(R8,T3);LDW(R15);BLIT()
+        LDW(R15);BLIT()
         BRA('.normal')
         label('.seamSave');CALLI('save_patch');BRA('.portable')
         label('.normal')
@@ -587,7 +654,15 @@ def scope():
         # take another background save or expose a hole in the landscape.
         LDWI('ground');PEEK();BEQ('.clear')
         LDWI(v('saved')+2);DEEK();BEQ('.clear');STW(R8)
-        MOVIW(v('shot1a')+2,R9)
+        # A stationary capsule already rides the row table. Only an
+        # enemy in its column can have painted over its digit.
+        LDW(R8);SUBI(32);STW(R14);MOVIW(0xc0,R15)
+        for i in range(4):
+            LDWI(v('saved')+4+2*i);DEEK();BEQ('.far'+str(i))
+            SUBW(R14);ANDW(R15);BEQ('.badge')
+            label('.far'+str(i))
+        BRA('.clear')
+        label('.badge');MOVIW(v('shot1a')+2,R9)
         LD(R8+1);SUBI(114);BGT('.wrapBadge')
         LDI(0);JEQ('.normal')
         label('.wrapBadge');LDI(0);JEQ('.portable')
@@ -671,11 +746,14 @@ def scope():
         MOVIW('shot01_m' if friendly else 'tekidan0',R9)
         LDI(0);JEQ('object')
 
+    # Use the portable run painter for the last explosion cel.
+    # Its Flight mask remains available through the cartridge tag.
+    portable={137}
     def table(seam):
         def emit_table():
             label('seamTable' if seam else 'leafTable')
             for page in range(130,FORWARD+1):
-                use=page in (wrap_pages if seam else RUNS)
+                use=page not in portable and page in (wrap_pages if seam else RUNS)
                 words(v('leaf'+str(page)) if use else 0)
         return emit_table
 
@@ -689,7 +767,7 @@ def scope():
         label('.direct');JEQ('.slowRuns')
         STW(R14);CALL(R14);POP();RET()
 
-    code=[('BSS','soundZp',workspace,20,2),('PLACE','soundZp',0,255),('EXPORT','edges'),('EXPORT','soundZp'),('EXPORT','shadow'),('EXPORT','toggleSerial')]
+    code=[('BSS','soundZp',workspace,26,2),('PLACE','soundZp',0,255),('EXPORT','irqMask'),('EXPORT','edges'),('EXPORT','soundZp'),('EXPORT','shadow'),('EXPORT','toggleSerial')]
     for name in ('keep','shift','gameFrame','pad','startSerial','fireSerial','romPath','used','pending','songReq','ticks','fxState'):
         code.append(('EXPORT',name))
     code.append(('DATA','startAt',entries,32,2))
@@ -697,14 +775,15 @@ def scope():
     for seam in (True,False):
         code.append(('DATA','seamTable' if seam else 'leafTable',table(seam),2*(FORWARD-129),2))
     for page,raw in RUNS.items():
+        if page in portable:continue
         code.append(('CODE','leaf'+str(page),leaf(page,raw)))
-    for name in ('heat0','heat1','heat2','lastMusic','turn','grace','lives','player_left','player_right','player_0','player_1','tip','paired','ground','shot1a','patches','fire','balls','ships','blast','foe','redraw','px','py','orb','arm1_0','weapon','power','shot01_m','tekidan0','twin','triple','saved','lastShape','extent','ringTable','origin','phase'):
+    for name in ('heat0','heat1','heat2','lastMusic','turn','grace','lives','player_left','player_right','player_0','player_1','tip','paired','ground','shot1a','patches','fire','balls','ships','blast','foe','redraw','px','py','orb','arm1_0','weapon','power','shot01_m','tekidan0','twin','triple','saved','lastShape','extent','ringTable','phase'):
         code.append(('IMPORT',name))
     for name,fn in [('prepare_flames',flames),('fly_shots',fly_shots),('pilot',pilot),('absent',absent),('ready',ready),('swap',swap),('retire',retire),('watch_beam',watch_beam),('uncover',uncover),('overlap',overlap),('cascade',cascade),('hit_shot',hit_shot),('rivals',rivals),('rival',rival),('object',obj),('behind',behind),('lift',lift),('bolts',bolts),('mend',mend),('bullet',lambda:pellet(True)),('pellet',lambda:pellet(False)),('dispatch',dispatch),('features',features),('audio_start',install),('music_irq',irq),
                     ('map_rows',rotate),('erase',erase),('stamp',stamp),('pose',pose),
                     ('save_patch',lambda:patch(False)),('restore_patch',lambda:patch(True))]:
         code.extend([('EXPORT',name),('CODE',name,fn)])
-    for name,fn in [('bankRuns',bankRuns),('wings',wings),('bank_copy',bank_copy),('scroll',scroll),('stage',stage),('scene',scene),('copyMatch',more),('refill',refill),('play_tick',music),('new_note',lane),('pair0',pair(0)),('pair2',pair(2))]:
+    for name,fn in [('bankRuns',bankRuns),('wings',wings),('bank_copy',bank_copy),('scroll',scroll),('stage',stage),('scene',scene),('copyMatch',more),('refill',refill),('play_tick',music),('fx_mix',mix),('new_note',lane),('pair0',pair(0)),('pair2',pair(2))]:
         code.extend([('EXPORT',name),('CODE',name,fn),('PLACE',name,0x8a0 if name in ['wings','bankRuns','stage','refill','new_note','copyMatch','bank_copy'] else 0x200,0xfff)])
     def lanes():
         label('lanes');space(48)

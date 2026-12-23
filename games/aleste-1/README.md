@@ -2,6 +2,10 @@
 
 本地素材构建。Nokia v1.02 决定关卡数量、事件表和图像，SMS 英文版决定声音。英文 Java ME v1.03 的 MIDI 只用来识别曲目。两个 ROM 使用同一份 GT1。需要 128 KiB RAM 和支持 GTB3 尾块的加载器。仓库里的 JS 入口和魂斗罗 P9 加载器已支持。只读到传统 GT1 结束标记的加载器会丢掉谱数据。
 
+## [Preview 3 下载](https://github.com/denjhang/Gigatron-Dev/releases/tag/aleste-2026.12.23-preview.3)
+
+下载 Aleste-1.html 后可直接离线运行，在页面上选择标准版或 Flight。两个启动包和离线版共用 87,842 字节的 GT1，SHA-256 为 `9970c98757d125a70e288c70a5fbde7c3ee92fedc0ccc806a35611dd946706fb`。构建游戏和 Flight 后运行 `python -I games/aleste-1/package.py`，产物位于 `build/aleste-release-preview3`。见下方演示通关截图、主炮时序与帧率实测。
+
 ## [Preview 2 下载](https://github.com/denjhang/Gigatron-Dev/releases/tag/aleste-2026.12.23-preview.2)
 
 | 标题与菜单 | 第一关演示 |
@@ -24,6 +28,8 @@
 
 ## 构建与运行
 
+Windows 本地构建完成后，双击 [Play-Aleste.cmd](Play-Aleste.cmd) 打开网页版。它会检查本机 8786 端口上的游戏和 ROM，复用匹配的服务或启动新服务。默认选用本地 Flight，缺少 Flight 时用标准 ROM。游玩时保留服务窗口，按 Ctrl+C 可停止。服务停止后再双击即可恢复。已有独立文件时也可以直接双击 `build/Aleste-1.html` 离线游玩。
+
 在仓库根目录执行。构建需 Python、Pillow、项目配置好的 GLCC 和 games 目录下的本地 Nokia JAR 与 SMS ZIP。构建直接读取压缩包，不执行手机端程序。不会下载 ROM、素材或工具。
 
 ```powershell
@@ -44,7 +50,9 @@ python -I emulator/runjs/serve.py aleste-1.gt1 --port 8765
 
 从 START 按两次上，再按 A 进入 SOUND TEST。上下切换 MUSIC 和 SFX，左右循环选号，A（Delete）播放或重播，Start（PageUp）停止，B（Insert）返回。切换类型或编号会停止播放。试听可以临时绕过游戏的 SOUND OFF，退出时遵循原设置。模拟器本身的静音和音量仍然有效。试听页不计演示倒计时。
 
-主菜单连续空闲 300 次刷新后进入 30 秒 AI 演示。计时从菜单就绪开始，地图解压另需约 1 秒。AI 读取敌机、道具和来弹位置，使用正常移动、开火、受伤判定。任意按键回标题，再按一次确认开始。演示不进排行榜，子菜单不触发演示。
+主菜单连续空闲 300 次刷新（约 5 秒）后，AI 从第一关开始，依次完成第二关、第三关和附加关 EX。AI 通过方向和开火输入追踪敌机、拾取道具、躲避来弹，并逐个瞄准 Boss 的存活部件。每关击破 Boss 后会短暂停留，EX 战胜后显示 ALL CLEAR，随后回到标题。保持空闲会再开一轮。
+
+演示中受伤照常扣命并重置武器，耗尽生命时在原地自动续关。演示不写入玩家排行榜，也不修改玩家的无限生命、无敌或选关设置。任意按键退出演示，再按确认即可开始手动游戏。子菜单不触发演示。
 
 新纪录出现时按 A 署名，上下换字母、左右换位置，再按 A 记录。Start 用默认名快速重开，B 放弃并返回。浏览器按同源存储本地前十和选项。GT1 单机版在 RAM 中保留记录。在线分数只在本地 serve.py 进程内共享，服务重启后清空。上传需要在菜单中确认，只提交名字和分数。未连接旧版外部服务器。浏览器支持振动时触发 100 毫秒反馈。
 
@@ -122,8 +130,12 @@ match_songs.py 比较相邻音符的音程，输出每一声部的最长连续�
 ```powershell
 python -I tests/verify.py
 python -I tests/aleste-audio.py --long
+python -I tests/aleste-audio.py --live
+python -I tests/aleste-audio.py build/rom-lab/flight.rom --live
 python -I tests/aleste-audio.py --menu --long
 node tests/aleste-menu.mjs build/emulator/resources/gigatron.rom build/aleste-menu0 --loop --special
+node tests/aleste-menu.mjs build/emulator/resources/gigatron.rom build/aleste-ai-0 --demo
+node tests/aleste-menu.mjs build/rom-lab/flight.rom build/aleste-ai-1 --demo
 node tests/aleste-host.mjs
 node tests/aleste-video.mjs build/emulator/resources/gigatron.rom
 node tests/aleste-video.mjs build/emulator/resources/gigatron.rom --vertical
@@ -145,11 +157,71 @@ node tests/aleste-campaign.mjs build/emulator/resources/gigatron.rom build/alest
 
 --edges 用手柄移动到两侧并开火，检查敌人是否进入新增区域。仅边界道具和受伤用例会注入对象。--pickup 用手柄完成开舱、拾取和发射，--delay=0 至 7 改变开始时机。--weapons 另以注入方式隔离八种道具。每帧逆序撤销精灵，并对 160×112 全部背景像素做核对。
 
+### 换场和无人演示（开发版）
+
+换场时行表暂时让战场的 112 行共用顶栏最后一行。切换前清空该行的 160 个像素，避免文字残留拉成长竖线。菜单回放检查换场时的像素和行表。`--demo` 从开机起始终保持手柄松开，四关都要出现敌机、Boss 和所有部件耐久归零的过关画面，最后检查返回标题及记录未变。`--loop` 在已有玩家记录的菜单流程后再跑一轮完整演示。
+
+### Boss 部件与击破（开发版）
+
+| 第二关出场 | 右下炮台爆炸 | 爆炸后的底座 |
+| --- | --- | --- |
+| ![三枚核心和四座炮台](../../docs/images/aleste-1/demo/boss-2.png) | ![击破右下炮台](../../docs/images/aleste-1/demo/blast-2.png) | ![右下角露出原底图，左侧两座炮台仍在](../../docs/images/aleste-1/demo/damage-2.png) |
+
+Nokia 1.02 的 `c.b(int, boolean)` 在第一、二关都加载 `boss1center` 和 `boss1part`，第三关才换成紫色部件。三关分别有 9、7、5 个可击破目标。GT 把裸机体保留在 Bank 3，将 28×28 的核心和 14×14 的炮台置于其上。部件耗尽耐久时，先恢复它下方的原图，再播放爆炸。最后一个目标被击破后，机体还有一轮连爆。炮门当前使用闭合帧，开合动画和爆炸时序尚未完全对齐手机原版。
+
+`--boss=1`、`--boss=2`、`--boss=3` 跳过前面的敌群，分别检查三场战斗。校验缓存后，在显存副本中按绘制的逆序移除活动精灵，对照出场和击破后两次完整的 112×112 像素。单独的 `--demo` 全程不改游戏状态。
+
+| 附加关 EX | 全部通关 |
+| --- | --- |
+| ![AI 飞入 EX](../../docs/images/aleste-1/demo/ex.png) | ![EX 击破后显示 ALL CLEAR](../../docs/images/aleste-1/demo/all-clear.png) |
+
+### 主炮时序和 Flight 第二版绘制指令（2026-12-23）
+
+Preview 3 GT1 `9970c987`。实战短音效直接由视频中断按每刷新一拍推进。背景音乐继续计时，被音效占用的声道暂缓写入，换场时清除旧音效。启动关卡音乐时保留已经发出的第一枪。试听菜单按单步驱动相同的音效数据。
+
+`--live` 从按下开始键后记录第二声道的音高和增益，每条扫描线采样一次。以本地 SMS 驱动的 $0D 指令为准，对比 GT 能表示的前五档音高。第五档之后频率超过 GT 单声道采样率的一半，保持静音以免出现混叠。测试允许命中或爆炸接管声道。标准 ROM 记录 35 次完整扫频，Flight 记录 45 次，共 410 个音高段（含被打断的发射）。两者各段持续 518 至 523 条扫描线，目标为 521 条。
+
+按《魂斗罗》P9 的九段频谱拟合噪声，另对连续 64 次刷新内的窄带峰值计分。第四声道每次刷新在 64 种异或掩码中前进 31 位。模型中的白噪声控制值 4 和 6 的最强频点功率占比分别从 3.09% 和 3.31% 降至 1.67% 和 1.83%。这是模拟表的分析结果，未测实体扬声器。
+
+Flight ABI 2 将保存原像素与不透明像素绘制合并，跨行仍保留完整背景副本。旧 Flight 标记回退到通用路径。标准 ROM 用直接写入处理五像素弹行。中段自机在换行表前恢复旧位置，下一屏开始时重画。
+
+| ROM | 横向连射，修改前 → 修改后 | 纵向移动，修改后 | 目标 |
+| --- | ---: | ---: | ---: |
+| 标准 | 15.69 → 15.81 FPS | 18.63 FPS | 25 FPS |
+| Flight | 18.13 → 18.75 FPS | 22.50 FPS | 30 FPS |
+
+横向 960 次、纵向 480 次刷新中，完整绘制后自机、敌机、道具、主副武器和敌弹位置都与对应逻辑位置匹配。两条亮扫描线均未测到自机缺失、倒退或地形撕裂。横向测试最长绘制间隔仍为 6 次刷新，部分弹丸连续 1 至 2 次刷新未匹配。标准版主炮未匹配计数由 16 增至 28，Flight 由 16 降至 4。`--target` 仍失败。
+
+### 同一份 GT1 自动选择 ROM（2026-12-23，开发版）
+
+游戏启动时从 ROM 的 $09F0 表读取能力标记。标准 128K7s8 用 vCPU，旧 Compact 保留 SYS_MapRows 和 SYS_Runs。新 Flight ROM 还会核对指令版本和四字节精灵表摘要。版本或素材不匹配时退回标准路径，保留相同的关卡、画幅、射速规则和音乐。每次完成绘制都推进一次操作、碰撞和敌我运动。
+
+Flight 是可选的专用 ROM。它保留 SD 启动和 Loader，把其他内置应用的空间用于预编译精灵和遮挡检查。构建需要 `.local/rom/source` 中通过 `rom/inputs.sha256` 校验的本地源文件。Flight 固件包含预编译的精灵数据，不覆盖标准 ROM。修改精灵后同时重建两项。
+
+```powershell
+python -I scripts/build.py aleste
+python -I rom/flight.py
+node tests/aleste-rom.mjs
+node tests/aleste-video.mjs build/emulator/resources/gigatron.rom --target
+node tests/aleste-video.mjs build/rom-lab/flight.rom --target
+python -I emulator/runjs/serve.py aleste-1.gt1 --compact-rom build/rom-lab/flight.rom --port 8786
+```
+
+访问 [标准 ROM](http://127.0.0.1:8786/?gt1=aleste-1.gt1) 或 [Flight ROM](http://127.0.0.1:8786/?gt1=aleste-1.gt1&rom=compact.rom)。服务的第二个 ROM 沿用 `compact.rom` 这个网址。给 `tests/aleste-rom.mjs` 追加旧 Compact 镜像路径可再验证旧路径。
+
+| GT1 c93b36e5 的完整绘制速率 | 目标 FPS | 横移连射 960 次刷新 | 纵向 480 次刷新 |
+| --- | ---: | ---: | ---: |
+| 标准 128K7s8 | 25 | 15.75 | 18.625 |
+| Compact | 30 | 16.3125 | 20.25 |
+| Flight | 30 | 17.9375 | 22.5 |
+
+两组输入均使用 Mode 2，每次刷新 104,200 个时钟。纵向复测给视频命令追加 `--vertical`。每个完成帧中，自机、敌机、道具、主炮、副武器和敌弹的显示坐标均与模拟坐标相符。两个亮扫描行未测到自机缺失、敌机消失或地图撕裂。横移时仍有弹丸连续 1 至 2 次刷新未匹配，最长绘制间隔为 6 次刷新。严格验收仍失败。
+
 ### Preview 2 之后的滚动接缝修复（2026-12-23）
 
 `--seam` 在第一关注入两发同列主炮，使它们分别落在第 118、16 页，然后每帧撤销所有精灵，逐像素比较底图。Preview 2 在两套 ROM 的第 28 帧均残留了错误像素。分支修正版限制快速排除遮挡的范围，让跨页弹丸走完整检查。两套 ROM 均通过。
 
-横移回放中标准与 Compact 的完整帧率分别为 15.375 和 16.0625，最长滚动间隔为 6 和 5 次刷新。纵向分别为 18.5 和 19 FPS。部分弹丸仍有短暂缺失，横移测试中标准版未匹配次数有所增加。以上为分支结果，下载页仍保留 Preview 2 的程序与实测数据。
+横移回放中标准与 Compact 的完整帧率分别为 15.375 和 16.0625，最长滚动间隔为 6 和 5 次刷新。纵向分别为 18.5 和 19 FPS。部分弹丸仍有短暂缺失，横移测试中标准版未匹配次数有所增加。以上为分支结果，Preview 2 标签仍保留当时的程序与实测数据。
 
 ### 标题、音量与同步绘制（2026-12-23）
 

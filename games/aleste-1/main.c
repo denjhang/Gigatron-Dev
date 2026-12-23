@@ -15,11 +15,16 @@ extern __near byte shadow, romPath, used, keep, shift;
 extern void scroll(unsigned,unsigned,unsigned,unsigned);
 static byte roll(void);
 static byte fxHold;
-unsigned lastShape[16],saved[16], extent[16], ringTable[112] __attribute__((org(0xeb20)));
-byte origin;
+unsigned saved[16] __attribute__((org(0xeb00)));
+unsigned extent[16] __attribute__((org(0xeae0)));
+/* The host clears this page on load. Scores occupy $ec10..$eccd. */
+unsigned lastShape[6] __attribute__((org(0xecd0)));
+unsigned ringTable[112] __attribute__((org(0xeb20)));
+
 byte phase, top, draws, px, py, lives, power, paused, cleared, hits;
 byte lastMusic, level, boss;
-extern __near byte pending,songReq,ticks;
+extern __near byte songReq,ticks,fxState[4];
+extern volatile __near byte pending,irqMask;
 extern void stage(void), scene(unsigned,unsigned), refill(unsigned,unsigned,unsigned,unsigned), play_tick(void);
 byte grace,turn;
 static byte cooldown, sequence, spawn, autoFire, lastStart, lastFire, lastToggle;
@@ -44,7 +49,7 @@ static byte roundBase,burst,direction,charge,rx,ry,drip;
 typedef struct {byte x,y,age; signed char dx,dy;} Arm;
 Arm orb[4];
 static const byte *shape;
-static unsigned bonus,energy,craters,distance;
+static unsigned bonus,energy,distance;
 static byte scoreHigh;
 byte capsule;
 byte ground;
@@ -52,6 +57,7 @@ static const byte *digits[]={num_1,num_2,num_3,num_4,num_5,num_6,num_7,num_8};
 const byte *blast[] = {bom0,bom1,bom2};
 
 byte demo,page;
+static byte bossAim;
 static byte unlimited,invincible,first,extra;
 #define muted (*(volatile byte *)0xed01)
 #define SOUND_TEST 14
@@ -71,8 +77,27 @@ static void publish(void){map_rows(phase);}
 static void blank(void)
 {
     byte i;
+    irqMask=0;fxState[2]=0;
+    /* The transition repeats the bottom HUD scanline over the field.
+       Erase its glyph pixels before pointing even one row at it. */
+    SYS_Fill(0x0f00,0,0x01a0);
     for(i=8;i<120;i++)videoTable[i*2]=15;
     channel1.wavA=channel2.wavA=channel3.wavA=channel4.wavA=127;
+}
+
+extern void bank_copy(unsigned,unsigned,unsigned,unsigned);
+/* The bank 3 sheet retains the bare Nokia hull. A live weapon sits
+   above it until impact, then the same rectangle reveals the socket. */
+static void part(byte j,byte live)
+{
+    const byte *p=targets+18*(boss-1)+j*2;
+    byte core=j==0 || (boss==2 && j<3);
+    byte w=core?28:14,x=p[0]-w/2,y=p[1]-w/2,n=w;
+    unsigned src=live?(core?0xed00:0xf010):0xbc00+y*112+x-24;
+    do{
+        bank_copy(POS(x,y+16),src,w,192);
+        ++y;src+=live?w:112;
+    }while(--n);
 }
 
 static unsigned seam;
@@ -88,8 +113,13 @@ static void background(byte n,byte song)
     seam=n==0?30*112:n==1?15*112:n<4?0:65535u;
     refill(POS(24,127),0xec90,112,seam);
     if(n==7)SYS_Fill(POS(24,48),0,0x3970);
+    if(n>=4 && n<7){
+        byte j;
+        for(j=0;j<pieces;j++)part(j,1);
+    }
     publish();
     pending=0;songReq=song;lastMusic=gameFrame;
+    if(n!=7 && !muted)irqMask=128;
 }
 
 static void print(byte x,byte y,byte color,const char *s)
@@ -121,7 +151,7 @@ static void hud(void)
     if(title || !lives || cleared || paused)validHud=0;
     if(!validHud)SYS_Fill(0x0800,0,0x08a0);
     if(!lives){text(29,7,"GAME OVER   START TO RETRY");return;}
-    if(cleared){text(28,15,"AREA CLEAR   START NEXT");return;}
+    if(cleared){text(28,15,demo?(level==3?"ALL CLEAR":"AREA CLEAR"):"AREA CLEAR   START NEXT");return;}
     if(paused){text(58,63,"PAUSED");return;}
     if(!validHud){
         /* Six blocks with ten blank columns between adjacent readouts. */
@@ -190,8 +220,12 @@ static void hurt(void)
 {
     if(grace || !lives || (!demo && invincible))return;
     if(!demo && !*(byte *)0xed02)++*(volatile byte *)0xec01;
-    grace=45;pending=5;fxHold=18;if(demo || !unlimited)--lives;power=0;rank=weapon=1;energy=800;memset(orb,0,sizeof orb);
-    if(!lives)songReq=7;
+    grace=45;pending=5;fxHold=18;
+    if(demo || !unlimited)--lives;
+    power=0;rank=weapon=1;energy=800;memset(orb,0,sizeof orb);
+    /* Attract mode continues in place after losing the last life.
+       Damage, weapon loss and the recovery timer still apply. */
+    if(!lives){if(demo)lives=3;else songReq=7;}
     hud();
 }
 
@@ -397,23 +431,37 @@ static void encounter(byte which)
 {
     byte j;
     reset_objects();
-    boss=which;craters=0;
+    boss=which;
     pieces=11-2*boss;
     for(j=0;j<pieces;j++)armor[j]=(j==0 || (boss==2 && j<3))?30:8;
     background(boss+3,level==3 || boss==3?9:boss==2?8:5);
     hud();
 }
 
+static byte blastSlot;
+static void detonate(byte x,byte y)
+{
+    Enemy *e=foe+(blastSlot++&3);
+    e->x=x;e->y=y;e->age=e->blast=1;
+    pending=4;fxHold=5;
+}
+
 static void fight(void)
 {
     byte j,damage,remaining=0;
     const byte *p=targets+(boss-1)*18;
+    for(j=0;j<FOES;j++)if(foe[j].age && ++foe[j].blast>5)foe[j].age=0;
     for(j=0;j<pieces;j++,p+=2)if(armor[j]){
         byte x=p[0]-8,y=p[1]-8;
+        /* Track a surviving part for the next demo input. */
+        bossAim=x;
         damage=hit(x,y);
         if(damage){
             if(damage>=armor[j]){
-                armor[j]=0;craters|=1u<<j;pending=4;
+                armor[j]=0;
+                used=32;keep=0;erase();
+                part(j,0);
+                detonate(x,y);
                 award(300);continue;
             }
             armor[j]-=damage;pending=12;
@@ -422,6 +470,14 @@ static void fight(void)
         if(close_to(px-x,py-y,10))hurt();
     }
     if(!remaining){
+        /* The body keeps exploding after its last gun is gone. */
+        if(++burst<=14){
+            if(burst<=9 && !(burst&1)){
+                p=targets+18*(boss-1)+2*(roll()%pieces);
+                detonate(p[0]-8,p[1]-8);
+            }
+            return;
+        }
         cleared=1;award(1000);songReq=10;return;
     }
     if(!--spawn){
@@ -638,7 +694,7 @@ static void render(void)
     byte j;
     /* Upper poses have to be ready ahead of the next scan. Lower poses
        can be replaced just after the new rows arrive. */
-    byte early=py<44;
+    byte early=py<53;
     used=0;
     if(!boss){
         byte n=0;
@@ -671,7 +727,7 @@ static void render(void)
                 behind();
                 /* At mid-screen the split save and paint can miss the row
                    switch. Restore now and save the new pose after scrolling. */
-                if(py<30)pilot();
+                if(py<34)pilot();
                 else{lift();early=0;}
             }
             /* Spend spare visible time on the current PSG tick. */
@@ -689,13 +745,6 @@ static void render(void)
         ready(px+1,py+1);
         if(early)behind();
         else while((signed char)(gameFrame-deadline)<0)audio();
-        if(craters){
-            const byte *p=targets+18*(boss-1);
-            used=32;keep=0;erase();
-            for(j=0;j<pieces;j++,p+=2)if(craters&(1u<<j))
-                SYS_Fill(POS(origin+p[0]-6,p[1]+10),0,0x0c0c);
-            craters=0;
-        }
     }
     if(boss && early){
         pilot();
@@ -705,12 +754,13 @@ static void render(void)
     if(!early){
         pilot();
     }
-    if(redraw==2)mend();
+    if(redraw==2){mend();redraw=1;}
     if(capsule && ground && saved[1])used=4;
     else if(item.y)pose(capsule?shot1a:number?pow_1:pow_c,item.x+(capsule?1:4),item.y+1);
     else absent();
     ground=capsule;
     rivals();
+    if(redraw==2){mend();used=12;}
     if(paired && (!orb[0].y || !fire[paired-1].y || power>=4))paired=0;
     if(paired){
         byte y=orb[0].y+1;
@@ -748,7 +798,7 @@ int main(void)
     channel1.wavX=2;channel2.wavX=2;channel3.wavX=2;channel4.wavX=0;
     channel1.wavA=channel2.wavA=channel3.wavA=channel4.wavA=127;
     for(i=0;i<112;i++)ringTable[i]=16+i;
-    features();shadow=romPath&4;origin=0;
+    features();shadow=romPath&4;
     blank();stage();
     for(i=0;i<80;++i){
         bank_copy(0x1000,0xd780+128*i,128,192);
@@ -765,11 +815,15 @@ int main(void)
             if(page)continue;
             credit=late=0;frame=gameFrame;
         }
+        /* Hold each clear screen for the jingle, then use the same
+           stage entry as START. Only EX returns to the title. */
         if(demo){
-            byte now=gameFrame;
-            idle+=(byte)(now-menuTime);menuTime=now;
-            if(edges || pad || idle>=1800 || !lives || cleared){home();continue;}
-        }else if(lastStart!=startSerial){
+            if(edges || pad){home();continue;}
+            if(!cleared)menuTime=gameFrame;
+            else if((byte)(gameFrame-menuTime)<120)continue;
+            else if(level==3){home();continue;}
+        }
+        if(demo?cleared:lastStart!=startSerial){
             lastStart=startSerial;
             if(!lives){
                 if(slot<10 && !unlocked)name_key(buttonA);

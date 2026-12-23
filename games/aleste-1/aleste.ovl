@@ -5,11 +5,18 @@ segments = [
     (0xfa, 0x0200, 0x100, 0x0500, 0),
     (0x200, 0x0500, None, None, 0),
     (96, 0x08a0, 0x100, 0x10a0, 0),
-    (0x4800, 0x1000, None, None, 5),
-    (68, 0x59bc, 0x100, 0x64bc, 0),
+    (0x4400, 0x1000, None, None, 5),
+    # Bootstrap the last KiB in visible columns, clear of the code below.
+    (128, 0x5400, 0x100, 0x5c00, 5),
+    # Sound Test decodes through $53ff. The 70-row beam uses columns 216..234.
+    # The long beam ends on page $55. Slot 9 (arms 4 and 6) also
+    # ends there. Slot 7 still occupies columns 160..187 through $63.
+    (21, 0x54eb, 0x100, 0x56eb, 0),
+    (68, 0x56bc, 0x100, 0x64bc, 0),
     (160, 0xee60, 0x100, 0xfe60, 0),
     (96, 0x64a0, 0x100, 0x80a0, 0),
-    (0x100, 0x8100, None, None, 0),
+    (0x1d0, 0x8030, None, None, 0),
+    (12, 0xecd0, None, None, 5),
     (0x69c0, 0x8240, None, None, 0),
 ]
 args.lfss = 80

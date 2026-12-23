@@ -174,7 +174,7 @@ static void window(byte save)
 }
 static void pause_game(void)
 {
-    paused=1;silence();
+    irqMask=0;paused=1;silence();
     used=32;keep=0;erase();ground=0;
     base=phase+36;if(base>=112)base-=112;
     if(base>70)base=base>=91?0:70;
@@ -184,6 +184,7 @@ static void pause_game(void)
 static void resume(void)
 {
     window(0);paused=page=validHud=0;hud();sync_keys();lastMusic=gameFrame;
+    if(!muted)irqMask=128;
 }
 static void finish(void)
 {
@@ -246,7 +247,6 @@ static void net(byte action)
 /* Bank 3 normally holds the clean terrain at $bc00. No terrain is needed
    in the player. Reassemble its compressed overlay only on entry. The
    upper 3840 bytes hold the compressed tail between sound tests. */
-extern void bank_copy(unsigned,unsigned,unsigned,unsigned);
 static void test_archive(byte store)
 {
     unsigned p=0xbc00,q=0xf000;
@@ -266,7 +266,7 @@ static char *trackNames[]={"TITLE","STAGE 1","STAGE 2","STAGE 3","BOSS 1","EX ST
 static byte musicChoice,sfxChoice,playing,streamed;
 static unsigned stream,remaining;
 static byte voices,stride;
-extern __near byte fxState[4],lanes[48];
+extern __near byte lanes[48];
 
 static void test_status(byte active)
 {
@@ -535,7 +535,8 @@ static byte steer(void)
 {
     byte i=0,target=72,alt=83,key=0;
     int x,y;
-    if(item.y){target=item.x;if(!capsule)alt=item.y;}
+    if(boss)target=bossAim;
+    else if(item.y){target=item.x;if(!capsule)alt=item.y;}
     else for(i=0;i<FOES;i++){
         Enemy *e=foe+i;
         if(e->age && !e->blast && e->y<70){
@@ -543,7 +544,7 @@ static byte steer(void)
             target=x<0?0:x>144?144:x;break;
         }
     }
-    if(!item.y && i==FOES){target=(idle&128)?132:12;alt=(idle&64)?90:60;}
+    if(!item.y && i==FOES){target=(gameFrame&128)?132:12;alt=(gameFrame&64)?90:60;}
     for(i=0;i<BULLETS;i++)if(balls[i].y){
         y=py+6-balls[i].y;x=balls[i].x+drift[i]*4-px-6;
         if(y>=-3 && y<29 && x>-14 && x<14){

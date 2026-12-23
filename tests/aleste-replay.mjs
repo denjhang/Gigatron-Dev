@@ -40,12 +40,12 @@ const colors = new Uint8Array(112*160);
 let last=0, wraps=0, prevPhase=0, maxSlots=0, bumps=0, active=0;
 const check = (b,msg)=>{if(!b)throw Error(msg+' at draw '+frames.length);};
 function verify() {
-    const phase=get('phase'), top=get('top'), x=get('origin');
-    check(x===0,'invalid origin');
+    const phase=get('phase'), top=get('top');
     if(phase>prevPhase)++wraps;
     prevPhase=phase;
     for(let y=0;y<120;y++){
         const page=ram[256+2*y];
+        check(ram[257+2*y]===0,'horizontal shift at row '+y);
         check(page===(y<8?8+y:16+(phase+y-8)%112),'bad video ring');
         if(y<8)continue;
         colors.set(ram.subarray(page*256,page*256+160),(page-16)*160);
@@ -61,11 +61,11 @@ function verify() {
         const s=symbols.saved+2*i, e=symbols.extent+2*i;
         if(!ram[s+1])continue;
         activeSlots++;
-        const dx=ram[s]-x, dy=ram[s+1]-16, w=ram[e], h=ram[e+1];
+        const dx=ram[s], dy=ram[s+1]-16, w=ram[e], h=ram[e+1];
         check(dx>=0 && dx+w<=160 && dy>=0 && dy<112 && w<=28 && h<=70,'unclipped sprite');
         for(let y=0;y<h;y++){
             const p=ram[symbols.patches+2*i]+256*(ram[symbols.patches+2*i+1]+y);
-            colors.set(ram.subarray(p,p+w),160*((dy+y)%112)+dx+x);
+            colors.set(ram.subarray(p,p+w),160*((dy+y)%112)+dx);
         }
     }
     maxSlots=Math.max(activeSlots,maxSlots);
@@ -384,7 +384,7 @@ if(profile){
     console.log(Object.entries(counts).sort((a,b)=>b[1]-a[1]).slice(0,30).map(([k,v])=>k+':'+(100*v*16/(104200*960)).toFixed(1)).join(' '));
 }
 const fps=60*frames.filter(n=>n>=60).length/900;
-console.log({draws:frames.length,fps,wraps,maxSlots,active,bumps,origin:get('origin'),hits:get('hits'),lives:get('lives')});
+console.log({draws:frames.length,fps,wraps,maxSlots,active,bumps,origin:ram[0x111],hits:get('hits'),lives:get('lives')});
 assert.ok(wraps>=4 && maxSlots>=4 && active>100 && bumps>5 && get('hits')>0 && get('lives')>0);
 for(let n=960;n<1050;n++){
     const key=(n===960 || n===1000)?16:n===1020?64:0;

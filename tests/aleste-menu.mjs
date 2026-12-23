@@ -1,4 +1,4 @@
-// node tests/aleste-menu.mjs [ROM] [dump directory] [--loop] [--special]
+// node tests/aleste-menu.mjs [ROM] [dump directory] [--demo | --loop | --boss=1..3] [--special]
 import {crc32,deflateSync} from 'node:zlib';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
@@ -53,12 +53,24 @@ function screenshot(file) {
         chunk('IDAT',deflateSync(Buffer.concat(rows))),chunk('IEND',Buffer.alloc(0))]));
 }
 
-let clock=0;
+let clock=0, blackoutFrames=0;
+function checkTransition(){
+    // $0f is the last HUD row. Repeating any of its glyphs down
+    // the playfield produces long vertical lines until the next map.
+    if(ram[0x110]!==15 || ram[0x1ee]!==15)return;
+    ++blackoutFrames;
+    assert.ok(!ram.subarray(0xf00,0xfa0).some(c=>c&63),'nonblack repeated HUD at '+clock);
+    for(let x=0;x<160;x++){
+        let count=0;
+        for(let y=8;y<120;y++)if(vga.words[y*2560+x*4]===0xffffffff)count++;
+        assert.ok(count<60,'white column at '+[clock,x]);
+    }
+}
 function scan(key=0,frames=1){
     cpu.inReg=255^key;
     while(frames--){
         for(let i=0;i<104200;i++){cpu.tick();vga.tick();}
-        ++clock;
+        ++clock;checkTransition();
     }
 }
 function snap(tag){if(dir)screenshot(join(dir,tag+'.png'));}
@@ -93,7 +105,114 @@ function soundTest(){
     assert.ok(!muted(),'title music');
     tap(DOWN);tap(DOWN);at(1);
 }
+// Isolated rendering check. Skip only the waves. Let the actual AI fire,
+// then remove moving sprites from a copy of VRAM in reverse paint order.
+function bossPixels(n,alive){
+    const cache=ram.subarray(0x1bc00,0x1f0d4);
+    // Nokia 1.02 base at 7/8 scale followed by center0 and part0.
+    assert.equal(crc32(cache),[0,0x7cdb4eec,0xc51fcb96,0xf8de9a7b][n],'boss bank');
+    const screen=ram.slice(0,0x8000);
+    for(let j=30;j>=0;j-=2){
+        const word=name=>ram[symbols[name]+j]+256*ram[symbols[name]+j+1];
+        let dst=word('saved');
+        if(!dst)continue;
+        const size=word('extent'),w=size&255;
+        let src=word('patches');
+        for(let y=0;y<(size>>8);y++,src+=256,dst+=256){
+            if(dst>=0x8000)dst-=112*256;
+            screen.set(ram.subarray(src,src+w),dst);
+        }
+    }
+    const expected=cache.slice(0,112*112);
+    for(let i=0;alive && i<get('pieces');i++){
+        const offset=symbols.targets+18*(n-1)+2*i;
+        const w=i===0 || (n===2 && i<3)?28:14;
+        const x=ram[offset]-24-w/2, y=ram[offset+1]-w/2;
+        let src=w===28?0x3100:0x3410;
+        for(let row=0;row<w;row++,src+=w)
+            expected.set(cache.subarray(src,src+w),112*(y+row)+x);
+    }
+    let mismatch=0;
+    for(let i=0;i<expected.length;i++){
+        const pos=(16+Math.floor(i/112))*256+24+i%112;
+        if(screen[pos]!==expected[i])mismatch++;
+    }
+    assert.equal(mismatch,0,alive?'boss assembly':'bare hull');
+}
+function bossReplay(n){
+    assert.ok([1,2,3].includes(n));
+    until(()=>get('demo'),320);
+    until(()=>get('draws'),160);
+    ram[symbols.level]=n-1;
+    ram[symbols.sequence]=63;
+    ram[symbols.burst]=0;
+    ram.fill(0,symbols.foe,symbols.foe+32);
+    until(()=>get('boss')===n,350);
+    until(()=>ram[0x110]===15,35);
+    until(()=>ram[0x110]!==15,160);
+    bossPixels(n,true);
+    scan(0,14);snap('boss-'+n);
+    until(()=>ram.subarray(symbols.armor,symbols.armor+get('pieces')).includes(0),500);
+    scan(0,4);snap('blast-'+n);
+    scan(0,36);snap('damage-'+n);
+    until(()=>get('cleared'),4200);
+    scan(0,36);snap('hull-'+n);
+    bossPixels(n,false);
+    console.log('OK Boss',n,'full assembly, damage and bare hull');
+}
+function completeDemo(){
+    const saved=record(), start=clock-get('idle');
+    until(()=>get('demo'),320);
+    assert.equal(clock-start,300,'title idle before demo');
+    const entered=clock;
+    let clears=0, wave=false, boss=false, clear=false, checkpoint=0;
+    let lastStage=-1,lastBoss=-1,previousLives=3,continues=0;
+    for(let frame=0;frame<90000 && get('demo');frame++){
+        // CPU only between screenshots. Never inject input, health or progress.
+        assert.equal(cpu.inReg,255);
+        if(checkpoint || ram[0x110]===15 || get('cleared')){
+            scan();
+            if(checkpoint && !--checkpoint)snap('demo-'+(lastStage+1)+(clear?'-clear':lastBoss?'-boss':'-wave'));
+        }else{
+            for(let t=0;t<104200;t++)cpu.tick();
+            ++clock;
+        }
+        if(!get('demo'))break;
+        const lv=get('level'), b=get('boss'), lives=get('lives');
+        if(previousLives===1 && lives===3)continues++;
+        if(lives)previousLives=lives;
+        if(lv!==lastStage){
+            assert.equal(lv,clears,'unexpected stage');
+            lastStage=lv;lastBoss=0;wave=boss=clear=false;
+        }
+        if(!wave && !b && get('sequence')>=4){
+            wave=true;checkpoint=12;
+            console.log('wave',lv+1,'refresh',clock-entered,'lives',lives);
+        }
+        if(wave && b && !boss && get('armor')>0 && ram[0x110]!==15 && get('pieces')===11-2*b){
+            if(lv<3)assert.equal(b,lv+1);
+            assert.ok(b>=1&&b<=3);
+            boss=true;lastBoss=b;checkpoint=90;
+            console.log('boss',b,'stage',lv+1,'refresh',clock-entered,'lives',lives);
+        }
+        if(get('cleared') && !clear && boss){
+            assert.ok(!ram.slice(symbols.armor,symbols.armor+get('pieces')).some(Boolean));
+            assert.equal(lv,clears++);
+            clear=true;checkpoint=38;
+            console.log('cleared',lv+1,'refresh',clock-entered,'lives',lives);
+        }
+    }
+    assert.equal(clears,4,'all three stages and EX');
+    assert.equal(get('demo'),0,'return after EX');
+    scan(0,90);at(1);
+    assert.deepEqual(record(),saved);
+    assert.ok(blackoutFrames>0);
+    console.log('OK unattended campaign, EX, title and records',{continues,blackoutFrames});
+}
 until(()=>get('page')===1,115);scan(0,8);at(1);snap('start');
+const bossOption=process.argv.find(s=>s.startsWith('--boss='));
+if(bossOption){bossReplay(Number(bossOption.slice(7)));process.exit(0);}
+if(process.argv.includes('--demo')){completeDemo();process.exit(0);}
 // Only the interior of the title changes. Check the six SMS palette steps
 // in VRAM after each completed paint, including the logo and credits.
 const panels=new Set();
@@ -170,14 +289,7 @@ scan(0,25);assert.equal(get('lives'),0);tap(A,100);at(11);
 tap(UP);snap('name');tap(A);at(7);snap('ranked');
 assert.equal(record().subarray(4,7).toString(),'BAA');assert.equal(record()[3],1);
 tap(B);tap(B);at(1,1);tap(UP);at(1);
-if(process.argv.includes('--loop')){
-    const saved=record();
-    until(()=>get('demo'),320);
-    until(()=>!get('demo'),2000);
-    scan(0,85);at(1);
-    assert.deepEqual(record(),saved);
-    console.log('OK unattended demo returned to menu with name and scores intact');
-}
+if(process.argv.includes('--loop'))completeDemo();
 if(process.argv.includes('--special')){
     at(1);tap(A,100);
     ram[symbols.scoreHigh]=3;ram[symbols.lives]=1;ram[symbols.grace]=0;

@@ -8,6 +8,32 @@ from score import tracks
 from music import SONGS,FX,ALL_SONGS,ALL_FX,gtkey,noise,volume
 
 rom=cartridge()
+if '--live' in sys.argv:
+    # Follow actual PSG port writes for shot $0D up to the oscillator limit.
+    rows=Driver(rom).frames(0x0d,25)
+    sweep=[]
+    for row in rows:
+        p,g=row[1]
+        if not g or not gtkey(p):break
+        sweep.append((gtkey(p),volume(g)))
+    assert len(sweep)==5
+    cmd=['node',str(root/'tests/aleste-audio.mjs'),sys.argv[1] if not sys.argv[1].startswith('--') else '','{}','--live']
+    trace=json.loads(subprocess.check_output(cmd))
+    spans=[(a,b-a,(k,g)) for (a,k,g),(b,*_) in zip(trace,trace[1:]) if b-a>2]
+    complete=0
+    widths=[]
+    for i,(t,_,note) in enumerate(spans):
+        if note!=sweep[0] or t>470*521:continue
+        for j,(_,width,value) in enumerate(spans[i:i+len(sweep)]):
+            if value!=sweep[j]:
+                # A hit/explosion can legitimately steal the channel.
+                assert value not in sweep,('skipped pitch',t,j,value)
+                break
+            widths.append(width)
+            if j==len(sweep)-1:complete+=1
+    print('SMS $0D:',complete,'complete shots,',len(widths),'steps,',min(widths),'..',max(widths),'scanlines per step')
+    assert complete>=5 and max(abs(n-521) for n in widths)<=10
+    raise SystemExit
 menu='--menu' in sys.argv
 if menu:
     from music import ALIASES

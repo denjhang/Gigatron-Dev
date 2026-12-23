@@ -108,9 +108,9 @@ def phase(step):
 
 def noise(control,period):
     if control&4:
-        if control!=7:return phase((3700,241,113)[control&3])
+        if control!=7:return phase((3700,245,115)[control&3])
         divs=(16,32,64,96,128,192,256,384,512,768,1024)
-        steps=(3700,241,113,77,52,37,27,16,16,16,18)
+        steps=(3700,245,115,77,54,39,27,18,12,7,5)
         return phase(steps[min(range(len(divs)),key=lambda i:abs(divs[i]-period))])
     return gtkey(16*((16,32,64,period)[control&3]))
 
@@ -128,7 +128,10 @@ def effects(rom):
             body+=binary(key)+bytes([volume(g) if key and k&1 else 127,volume(g) if k&2 else 255])
             if k&2:body+=binary(noise(b,p))
             count+=1
-        headers[4*idx:4*idx+4]=binary(head)+bytes([count,c+1])
+        # Bit 7 enables the refresh-clocked mixer. Low bits reserve the
+        # affected oscillators so music can advance without overwriting FX.
+        assert c in (1,2) and count
+        headers[4*idx:4*idx+4]=binary(head)+bytes([count,128|(1<<c)|(8 if k&2 else 0)])
     return headers+body
 
 def test_bank(rom):
