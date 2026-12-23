@@ -1,0 +1,44 @@
+﻿<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Karateka · 空手道</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0c1017;color:#f5efdf;font:15px/1.6 system-ui,sans-serif}
+main{width:min(94%,800px,max(490px,calc(133vh - 310px)));margin:2vh auto}
+header,nav,footer{display:flex;align-items:center;flex-wrap:wrap;gap:10px}header,footer{justify-content:space-between}
+h1{font: bold 21px Georgia,serif;letter-spacing:3px;margin:0}
+header span{font:12px monospace;letter-spacing:2px;color:#8baccb}
+#screen{margin:12px 0;position:relative;background:black;box-shadow:0 0 0 1px #39414c;aspect-ratio:4/3}
+canvas{width:100%;height:100%;display:block;image-rendering:pixelated}
+#menu{position:absolute;top:66%;width:100%;text-align:center}
+#clock{color:#b2c4d6;font:14px/2 system-ui;margin-top:3px}
+button,select{background:#1a2532;border:1px solid #3f5269;color:inherit;border-radius:5px;font:inherit;padding:6px 11px;cursor:pointer}
+button:hover,select:hover{border-color:#ff973b}button:focus-visible,select:focus-visible{outline:2px solid #ff973b}
+#start{background:#ff881c;color:#131414;font-weight:700;padding:7px 24px;border:0}
+#demo{position:absolute;top:4%;right:3%;background:#080e18da;color:#ffab5e;padding:3px 10px;letter-spacing:2px;font:bold 14px monospace}
+a,kbd{color:#94d6ff}kbd{font:16px monospace}p,footer{color:#b1c2d6}p{margin:10px 0}
+footer{font-size:13px;border-top:1px solid #2b3948;padding-top:8px}
+#status{color:#ffc289;margin-right:auto}
+[hidden]{display:none!important}
+#touch{margin-top:10px;display:grid;grid-template-columns:repeat(5,1fr);gap:6px;touch-action:none}
+@media(pointer:fine){#touch{display:none}}
+@media(max-width:520px){#start{padding:4px 14px}#clock{font-size:12px}nav{gap:6px}button,select{font-size:14px;padding:5px}header span{font-size:10px}}
+</style>
+<main>
+<header><h1>空手道</h1><span>APPLE II　/　1984</span></header>
+<div id="screen">
+<canvas width="560" height="192" aria-label="空手道游戏画面"></canvas>
+<div id="menu"><button id="start" disabled>开始游戏　↵</button><div id="clock">正在读取原盘…</div></div>
+<span id="demo" hidden>DEMO</span>
+</div>
+<nav><span id="status" role="status">标题画面</span>
+<button id="back" hidden>返回标题</button><button id="pause" hidden>暂停</button>
+<button id="sound">开启声音</button>
+<select aria-label="画面比例" id="view"><option value="apple">Apple II 彩色</option><option value="balanced">GT 折中 80%</option><option value="focus">GT 人物 1∶1</option><option value="fit">GT 全景</option></select></nav>
+<div id="touch" hidden><button data-k="ArrowLeft">←</button><button data-k="ArrowRight">→</button><button data-k="q">上拳</button><button data-k="a">中拳</button><button data-k="z">下拳</button><button data-k=" " style="grid-column:span 2">切换架势</button><button data-k="w">上腿</button><button data-k="s">中腿</button><button data-k="x">下腿</button></div>
+<p id="hint">按 <kbd>Enter</kbd> 开始。演示中按开始键或点击画面返回标题。</p>
+<p><kbd>← →</kbd> 移动　<kbd>空格</kbd> 切换架势　<kbd>Q A Z</kbd> 上中下拳　<kbd>W S X</kbd> 上中下腿</p>
+<footer><span>原盘运行 · GT 选项仅改变取景</span><a href="reference.html?scene=0">完整片头</a><a href="reference.html?scene=2">场景对拍</a><a href="listen.html">音乐与语音</a></footer>
+</main>
+<script type="module" src="play.mjs"></script>
+</html>

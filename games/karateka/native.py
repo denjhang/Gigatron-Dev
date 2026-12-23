@@ -1,0 +1,412 @@
+"""Build the native 128K7S8 cartridge from the verified campaign trace."""
+import hashlib
+from itertools import groupby
+import json
+from pathlib import Path
+import runpy
+import shutil
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from disk import OUT,HERE
+from pack_actors import pack_actors
+from pulse import encode,BASE
+
+ROOT=HERE.parents[1]
+
+
+def array(name,data,kind='unsigned char'):
+    return 'static const '+kind+' '+name+'[]={'+','.join(map(str,data))+'};\n'
+
+
+def clip(n,first,last,events):
+    """Keep rows sharing the same *history* on a single video page."""
+    times=json.loads((OUT/f'play-{n}/run.json').read_text())['times']
+    frames=[(OUT/f'cut-{n}-{j}.bin').read_bytes() for j in range(first,last+1)]
+    lines=[tuple(f[x:x+160] for f in frames) for x in range(0,19200,160)]
+    pool=list(dict.fromkeys(lines))
+    assert len(pool)<=60
+    pages=bytes(8+pool.index(line) for line in lines)
+    stream=bytearray()
+    current=[bytearray(row[0]) for row in pool]
+    for k in range(len(frames)):
+        for y,line in enumerate(pool):
+            row=line[k]
+            diff=[x for x in range(160) if current[y][x]!=row[x]]
+            if not diff:continue
+            start=diff[0]&~3
+            end=(diff[-1]+4)&~3
+            stream.extend((8+y,start,(end-start)//4))
+            for x in range(start,end,4):
+                stream.append(sum([0,7,56,63].index(row[x+i])<<(2*i) for i in range(4)))
+            current[y][start:end]=row[start:end]
+        assert b''.join(current[p-8] for p in pages)==frames[k]
+        j=first+k
+        cue=events.get(j,255)
+        # Retain source holds between movements. Music already consumes its time.
+        delay=round((times[j+1][0]-times[j][0])/17055)
+        if cue!=255:delay=max(0,delay-round(clip.tracks[cue]['lines']/521)-2)
+        stream.extend((0,cue,min(delay,254)))
+    stream.append(255)
+    return [line[0] for line in pool],pages,stream
+
+
+def artwork():
+    data=pack_actors(True) if '--card' in sys.argv else bytearray(j>>6 for j in range(256))
+    pointers=[]
+    counts=[]
+    clip.tracks=json.loads((OUT/'gt-audio.json').read_text())['tracks']
+    movies={
+        5:(5,1096,1116,{1100:12,1105:13}),
+        7:(2,179,193,{193:38}),
+        8:(3,0,1,{0:8,1:9}),
+        9:(4,0,5,{0:8,1:9,5:10}),
+        10:(3,148,162,{162:39})
+    }
+    stream=''
+    for idx,name in enumerate(['native-title','scene-2-400','scene-3-310','scene-4-400','scene-5-200',
+                               'native-reunion','native-ending','cut-2-179','cut-3-0','cut-4-0',
+                               'cut-3-148','cut-2-7','cut-3-147','scene-5-1075','chamber','scene-2-8','fort','entry','bars','scene-4-400'] if '--card' in sys.argv else ['native-title','scene-2-400','scene-3-310','scene-4-400','scene-5-200','native-reunion','native-ending','cut-2-179','cut-3-0','cut-4-0','cut-3-148','cut-2-7','cut-3-147','scene-5-1075','chamber']):
+        pages=[]
+        if '--card' in sys.argv and idx in (0,5,6,7,8,9,10,11,12):
+            pointers.append(0);counts.append(0)
+            continue
+        if idx in (17,18):
+            gate=(OUT/'web/pair/play-3.bin').read_bytes()
+            page=3 if idx==17 else 1056
+            pixels=gate[(page-1)*19200:page*19200]
+        elif idx==16:
+            pixels=(OUT/'web/pair/play-2.bin').read_bytes()[35*19200:36*19200]
+        else:pixels=(OUT/(name+'.bin')).read_bytes()
+        assert len(pixels)==19200
+        rows=[pixels[y:y+160] for y in range(0,19200,160)]
+        if idx in (17,18):
+            # Gate room at either camera stop. Keep the door, remove
+            # fighters. At the right stop the moving grille is separate.
+            for y in range(58,102):
+                row=rows[y]
+                if idx==17:rows[y]=row[:40]+bytes([row[145]])*120
+                else:
+                    pillar=(bytes([56])*2+bytes([63])*3) if y<90 else bytes(5)
+                    rows[y]=bytes([row[0]])*110+pillar+bytes([row[0]])*34+row[149:]
+        if idx==16:
+            # Preserve the roof and pillar once the camera leaves the cliff.
+            # Remove the two fighters and shadows. Quantize only static rows.
+            for y in range(58,102):
+                row=rows[y]
+                rows[y]=bytes([row[0]])*132+row[132:]
+        if idx==15:
+            pixels=(OUT/'web/pair/play-2.bin').read_bytes()[8*19200:9*19200]
+            rows=[pixels[y:y+160] for y in range(0,19200,160)]
+            for y in range(58,97):
+                row=rows[y]
+                rows[y]=row[:54]+row[120:132]+row[66:]
+        if '--card' in sys.argv and (1<=idx<=4 or idx>=13):
+            from scenery import draw
+            rows=draw(rows,idx)
+        if idx>=16:
+            from collections import Counter
+            indices=[*range(58),*range(102,112)]
+            import numpy as np
+            while len(freq:=Counter(rows[y] for y in indices))>28:
+                keys=list(freq)
+                a=np.frombuffer(b''.join(keys),dtype='u1').reshape(-1,160)
+                cost=(a[None,:,:]!=a[:,None,:]).sum(axis=2)*np.array(list(freq.values()))[:,None]
+                np.fill_diagonal(cost,100000)
+                cost[keys.index(rows[111]),:]=100000
+                i,j=divmod(int(cost.argmin()),len(keys))
+                for y in indices:
+                    if rows[y]==keys[i]:rows[y]=keys[j]
+        if 1<=idx<=4 or idx>=13:
+            pool=[]
+            for y,row in enumerate(rows):
+                if 58<=y<102:
+                    p=36+y-58
+                elif y>=112:
+                    p=124+[0,0,1,2,3,2,1,0][y-112]
+                else:
+                    if row not in pool:pool.append(row)
+                    p=8+pool.index(row)
+                pages.extend((p,0))
+            assert len(pool)<=28,len(pool)
+            # Clear moving shadows on the floor. Keep the original stair edges.
+            for y in range(89,102) if idx<14 and '--card' not in sys.argv else ():
+                row=rows[y]
+                c=max(set(row),key=row.count)
+                rows[y]=row[:12]+bytes([c])*136+row[148:]
+            rows=pool+[bytes(160)]*(28-len(pool))+rows[58:102]
+        elif idx in movies:
+            rows,video,commands=clip(*movies[idx])
+            pages=[v for p in video for v in (p,0)]
+            stream+=array(f'movie{idx}',commands)
+        else:
+            unique=list(dict.fromkeys(rows))
+            assert len(unique)<=60
+            for row in rows:pages.extend([8+unique.index(row),0])
+            rows=unique
+        pointers.append(32768+len(data))
+        counts.append(len(rows))
+        for index,row in enumerate(rows):
+            if idx==16 and index==28:
+                fort='#define FORT_BODY '+str(32768+len(data))+'\n'
+                fort+=array('fortFloor',[row[0] for row in rows[59:66]])
+                fortPages=pages
+            for color,run in groupby(row):
+                n=len(list(run))
+                if color not in (0,7,56,63):
+                    data.extend((0,n,color))
+                    continue
+                code=[0,7,56,63].index(color)<<6
+                while n:
+                    w=min(63,n)
+                    data.append(code+w)
+                    n-=w
+        assert len(pages)==240
+        if idx==15:
+            artwork.cliff_table=bytes(pages)
+        data+=bytes(pages[::2])
+        print(name,len(data)+32768-pointers[-1])
+    h=('' if '--card' in sys.argv else stream)+array('screens',pointers,'unsigned')+array('rows',counts)
+    if '--card' in sys.argv:h+=fort
+    if '--card' in sys.argv:
+        # Align the source of each 240-byte video table for BLIT.
+        for name,table in [('blackTable',[0x7c,0]*120),('fortTable',fortPages),
+                           ('fortTemp',[p+72 if 8<=p<36 else p for p in fortPages])]:
+            data+=bytes(-len(data)%256)
+            h+='#define %s %d\n'%(name,32768+len(data))
+            data+=bytes(table)
+    else:h+=array('blackTable',[0x7c,0]*120)
+    for name,base in [('buffer0',36),('buffer1',80)]:
+        h+=array(name,[v for j in range(120 if base==8 else 44) for v in (j+base,0)])
+    if '--card' in sys.argv:
+        # The video tables leave just 16 bytes to the page boundary.
+        # Put the 128 + 128 + 3 byte decoder here so each BLIT fits.
+        from film import lut
+        data+=bytes(-len(data)%256)
+        h+='#define pixelLUT %d\n'%(32768+len(data))
+        data+=lut()
+    blocks=[]
+    samples=[]
+    for track in json.loads((OUT/'gt-audio.json').read_text())['tracks'][16:23 if '--card' in sys.argv else 37]:
+        from card import cartridge_pcm
+        source=cartridge_pcm(track) if '--card' in sys.argv else (OUT/track['name']/'gt.pcm').read_bytes()
+        samples.append(32768+len(data))
+        blocks.append(track['blocks'])
+        source=source.ljust(32*track['blocks'],b' ')
+        if track['name'].startswith('voice'):
+            for k in range(0,len(source),4):
+                a,b,c,d=source[k:k+4]
+                assert (a|b|c|d)<64
+                triple=(a|((d>>4)<<6),b|((d>>2&3)<<6),c|((d&3)<<6))
+                assert (a,b,c,d)==(*(q&63 for q in triple),sum((q>>6)<<(4-2*j) for j,q in enumerate(triple)))
+                data+=bytes(triple)
+        else:data+=source
+    return h+array('sampleData',samples,'unsigned')+array('blocks',blocks),data
+
+
+def tables(bank=None):
+    data=[(OUT/f'{n}.ram').read_bytes() for n in range(2,6)]
+    m=data[0]
+    h=''
+    for name,p,q in [('animation',0x6300,0x6400),('body_map',0x70c6,0x70f0),
+                     ('limits',0x6c6c,0x6c71),('reach',0x7300,0x745c)]:
+        assert all(a[p:q]==m[p:q] for a in data),name
+        h+=array(name,m[p:q])
+    h+=array('ai',b''.join(a[0xbfe1:0xbffe] for a in data))
+    poses=json.loads((OUT/'native-poses.json').read_text())['poses']
+    h+=array('upper_ids',[next((k for k,(lo,hi) in enumerate(poses) if lo==j),255) for j in range(42)])
+    h+=array('heads',[x for a in poses for x in a])
+    controls=(OUT/'play-2/pad.bin').read_bytes()
+    cuts=[(180,214)]+[(lo,hi) for _,s,lo,hi in json.loads((HERE/'entrances.json').read_bytes()) if s==2]
+    codes=[0,1,128,192,136,132,2,72]
+    keys=[codes.index(mask) for i,mask in enumerate(controls,1) if i>=9 and not any(lo<=i<=hi for lo,hi in cuts)]
+    h+='#define CLIFF_INPUTS '+str(len(keys))+'\n'
+    cuts=[(149,183)]+[(lo,hi) for _,s,lo,hi in json.loads((HERE/'entrances.json').read_bytes()) if s==3]
+    keys.extend(codes.index(mask) for i,mask in enumerate((OUT/'play-3/pad.bin').read_bytes(),1)
+                if i>=3 and not any(lo<=i<=hi for lo,hi in cuts))
+    h+='#define GATE_INPUTS '+str(len(keys))+'\n'
+    # The palace starts at the last gate tick and ends with the falcon.
+    keys.extend(codes.index(mask) for mask in (OUT/'play-4/pad.bin').read_bytes()[6:])
+    h+='#define PALACE_INPUTS '+str(len(keys))+'\n'
+    # A three-bit button index and a five-bit run length. The first
+    # stationary page is displayed before the first controller poll.
+    assert len(keys)==4163 and keys[0]==0
+    packed=bytearray()
+    for key,run in groupby(keys[1:]):
+        n=len(list(run))
+        while n:
+            count=min(32,n)
+            packed.append(key+8*(count-1))
+            n-=count
+    assert [b&7 for b in packed for _ in range(1+(b>>3))]==keys[1:]
+    if bank is None:h+=array('cliffKeys',packed)
+    else:
+        h+='#define cliffKeys %d\n'%(32768+len(bank))
+        bank+=packed
+    h+=array('cliffButtons',codes)
+    tactics=list(map(int,(HERE/'world.h').read_text().split('tactic[18]={')[1].split('}')[0].split(',')))
+    h+=array('combat_range',[(11 if i<7 or i==17 else 10)+v%5-2 for i,v in enumerate(tactics)])
+    h+=array('attack_keys',[(128 if v<15 else 64)+[0,8,4][v//5%3] for v in tactics])
+    return h
+
+
+def levels():
+    data=bytearray()
+    for size in [16368,20460]:
+        for i in range(size//256+1+(size==16368)):
+            q=lambda low: (63*(i*256+low)+size//2)//size
+            k=next((j for j in range(1,256) if q(j)!=q(0)),0)
+            data.extend([q(0) if k else q(0)-1,k])
+    return data
+
+
+def correction():
+    lut=bytearray()
+    for i in range(64):
+        quant=lambda a: (a*63+8184)//16368
+        a=i*256
+        k=next((j for j in range(1,256) if quant(a+j)!=quant(a)),0)
+        adjustment=((quant(a)-i)*256+(256-k if k else 0))&65535
+        lut+=adjustment.to_bytes(2,'little')
+    return lut
+
+
+def compile_game(header,bank2,bank3,extra=()):
+    card='--card' in sys.argv
+    if card:
+        from card import pack
+        sectors,sizes,card_bytes=pack()
+        header+='#define CARD 1\n'+array('sectors',sectors,'unsigned')+array('sizes',sizes,'unsigned')
+        from film import art
+        if '--listen' not in sys.argv:
+            # Keep the actual video table alongside the seven moving cels.
+            # The first frame is just the live cliff and its health meter.
+            header+='#define CLIMB %d\n'%(len(card_bytes)//512)
+            card_bytes+=artwork.cliff_table.ljust(512,b'\0')
+            climb=art(11,2,1,8)
+            (OUT/'film-art-11.bin').write_bytes(climb)
+            for j in range(1,8):
+                frame=climb[j*19200:(j+1)*19200]
+                rect=bytearray()
+                for y in range(120):
+                    row=frame[y*160:(y+1)*160]
+                    base=climb[y*160:(y+1)*160]
+                    if 58<=y<102:
+                        assert row[:40]+row[72:]==base[:40]+base[72:]
+                        rect+=row[40:72]
+                    else:assert row==base
+                card_bytes+=rect.ljust(1536,b'\0')
+        else:header+='#define CLIMB 0\n'
+        times=json.loads((OUT/'play-2/run.json').read_bytes())['times']
+        v=[round((t[0]-times[0][0])*6250000/(1023000*104200)) for t in times[:8]]
+        header+=array('climbHold',[b-a for a,b in zip(v,v[1:])])
+        # Derive animation time from the original HGR switches. Keep the
+        # first 25 intervals individually, then group by opponent and move.
+        from check_cadence import original,apple_steps
+        from statistics import mean
+        times={}
+        for scene in range(2,6):
+            steps=apple_steps(scene)
+            rows=original(scene)
+            for (i,key,_),(j,other,_) in zip(rows,rows[1:]):
+                if key==other and j==i+1:
+                    times.setdefault(key[1:],[]).append(steps[i])
+        header+=array('landingPace',[round(31250*apple_steps(2)[i]) for i in range(9,34)],'unsigned')
+        for name,action,default in [('duel','duel',.196),('fall','down',.19),('walk','travel',.17),('door','door',.21)]:
+            values=[round(31250*mean(times.get((i,action),[default]))) for i in (range(12,16) if name=='door' else range(18))]
+            assert min(values)>0 and max(values)<32000,values
+            header+=array(name+'Pace',values,'unsigned')
+        header+='#define FILM %d\n'%(len(card_bytes)//512)
+        program,starts,cache=b'',{},{}
+    else:program,starts,cache=encode()
+    args=[]
+    idx=[]
+    for j in range(40):
+        idx.append(len(args))
+        args+=cache.get(j,[])+[0]
+    if not card:
+        header+=array('preloads',args,'unsigned')+array('loadpos',idx,'unsigned')
+        header+=array('scores',[starts.get(i,0) for i in range(40)],'unsigned')
+    if card:
+        # DEMO PLAY, one 32-dot gold-on-black line per screen row.
+        glyphs={'D':[6,5,5,5,6],'E':[7,4,6,4,7],'M':[5,7,7,5,5],
+                'O':[7,5,5,5,7],'P':[6,5,6,4,4],'L':[4,4,4,4,7],
+                'A':[2,5,7,5,5],'Y':[5,5,2,2,2]}
+        banner=bytearray(160)
+        for j,c in enumerate('DEMOPLAY'):
+            for y,bits in enumerate(glyphs[c]):
+                for x in range(3):
+                    if bits&(4>>x):banner[y*32+j*4+(j>=4)+x]=15
+        assert len(bank3)<=0x7f60
+        bank3=bank3.ljust(0x7f60,b'\0')+banner
+    header+='#define AUDITION %d\n'%(int(sys.argv[-1])+1 if '--listen' in sys.argv else 0)
+    area=program.ljust(8192,b'\0')+levels()+bytes(32-j//4 for j in range(128))+correction()
+    name='karateka-listen' if '--listen' in sys.argv else 'karateka'
+    if card:name+='-sd'
+    elif '--candidate' in sys.argv:name+='-m2'
+    tools=runpy.run_path(str(ROOT/'scripts/build.py'))
+    cc=tools['GLCC']/'lib/gigatron-lcc/glcc'
+    overlay=(ROOT/'games/block-shooter/game.ovl').read_text()
+    overlay+='\nsegments[-1:] = [(0xdc0,0x8240,None,None,0),(0xd00,0x9000,None,None,7),(0x3300,0x9d00,None,None,0),(0x2300,0xd000,None,None,7),(0xcfc,0xf300,None,None,0)]\n'
+    if card:overlay=overlay.replace('(0x2300,0xd000,None,None,7),(0xcfc,0xf300,None,None,0)','(0x500,0xd000,None,None,7),(0xb00,0xd500,None,None,0),(0x600,0xe000,None,None,7),(0x19fc,0xe600,None,None,0)')
+    print('bank 2',len(bank2))
+    assert len(bank2)<=(15360 if card else 32768) and len(bank3)<=32768
+    with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+        work=Path(tmp)
+        (work/'native.ovl').write_text(overlay)
+        (work/'assets.h').write_text(header)
+        sources=['game.c','display.s','card.s' if card else 'pulse.s',*extra]
+        for f in (*sources,'film.h','card.h','motion.h','combat.h','reaction.h','world.h'):
+            if (HERE/f).exists():shutil.copyfile(HERE/f,work/f)
+        compile=tools['compile_gt1']
+        compile.__globals__['BUILD']=work
+        compile(cc,work,name,'native.ovl',sources)
+        gt=work/(name+'.gt1')
+        data=gt.read_bytes()
+        pos=0
+        # A zero-page segment is legal at the very start of a GT1.
+        while pos==0 or data[pos]:
+            addr=int.from_bytes(data[pos:pos+2],'big')
+            size=data[pos+2] or 256
+            assert not (2048<=addr<32768)
+            pos+=3+size
+        assert pos==len(data)-3
+        pages=b''.join(bytes([(8+i//256 if i<30720 else 144+(i-30720)//256),0,len(bank2[i:i+256])%256])+bank2[i:i+256]
+                       for i in range(0,len(bank2),256))
+        if card:area=b''
+        pages+=b''.join(bytes([BASE//256+i//256,0,len(area[i:i+256])%256])+area[i:i+256]
+                        for i in range(0,len(area),256))
+        data=data[:pos]+pages+data[pos:]+b'GTB3'+bank3.ljust(32768,b'\0')
+        gt.write_bytes(data)
+        side=work/(gt.name+'.map.json')
+        meta=json.loads(side.read_text())
+        meta['sha256']=hashlib.sha256(data).hexdigest()
+        if card and '--listen' not in sys.argv:
+            # __near byte operations encode a single address byte. Refuse
+            # a linker layout that spills hot state into ordinary RAM.
+            layout={f['name']:f for f in meta['fragments']}
+            for key in ('working','valid','video_ticks','stage','state','front',
+                        'screen','ready','shown','quick','playing','phase','tune'):
+                f=layout[key]
+                assert 0x36<=f['start']<f['end']<=0x80,(key,f)
+            from film import build
+            image=work/'karateka.vhd'
+            image.write_bytes(card_bytes)
+            build(meta,image)
+            meta['sd_sha256']=hashlib.sha256(image.read_bytes()).hexdigest()
+            image.replace(OUT.parent/image.name)
+        elif card:
+            (OUT.parent/'karateka-listen.vhd').write_bytes(card_bytes)
+        side.write_text(json.dumps(meta,indent=2))
+        side.replace(OUT.parent/side.name)
+        gt.replace(OUT.parent/gt.name)
+        print(name,len(data),'bytes',meta['sha256'])
+
+
+if __name__=='__main__':
+    if '--card' not in sys.argv:sys.argv.insert(1,'--card')
+    if '--art' in sys.argv:subprocess.run(['node',HERE/'native_art.mjs'],check=True)
+    h,b=artwork()
+    compile_game(h+tables(b),b,pack_actors())

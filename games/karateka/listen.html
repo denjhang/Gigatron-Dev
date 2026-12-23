@@ -1,0 +1,135 @@
+﻿<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Karateka · 原盘与 GT 试听</title>
+<style>
+body{background:#0d111a;color:#edf4fd;margin:0 auto;max-width:820px;font:16px/1.6 system-ui;padding:0 16px}
+header{position:sticky;top:0;background:#0d111afc;padding:18px 0 12px;border-bottom:1px solid #334354}
+h1{font:700 25px Georgia,serif;letter-spacing:2px;margin:0}a{color:#87d2ff}
+small,span,p{color:#a4b9d2}p{margin:.4em 0}progress{accent-color:#ffad70;flex:1;height:14px}
+article,nav{display:flex;align-items:center;gap:12px}nav{justify-content:space-between;flex-wrap:wrap}
+article{padding:12px 0;border-bottom:1px solid #243249}
+article div{flex:1}strong{color:#ffad70;font-variant-numeric:tabular-nums}
+button{font:inherit;color:#dfebf8;border:1px solid #47596c;border-radius:6px;padding:7px 12px;background:#162130;cursor:pointer}
+button:hover{border-color:#87d2ff}button[aria-pressed=true]{background:#ffad70;color:#111925}
+#playing{font-size:15px;color:#ffad70;margin:10px 0}footer{margin:20px 0 40px}
+@media(max-width:560px){article{flex-wrap:wrap;gap:8px}article div{flex-basis:80%}nav{gap:6px}button{padding:6px 9px}}
+</style>
+<header>
+<nav><h1>KARATEKA</h1><a href="/">返回游戏</a></nav>
+<p>Apple II 原盘与 GT 标准 ROM 输出对比</p>
+<nav><button data-group="voice">语音 14</button><button data-group="fx">音效 7</button><button data-group="music">音乐 19</button><a id="album" download>下载 GT 合辑</a></nav>
+<div id="playing" role="status">点「对比」先听原盘，间隔 0.4 秒再听 GT。</div>
+<nav><span id="time">0.00 s</span><progress max="1" value="0"></progress><a href="apple23.wav" id="download" download>保存 WAV</a><button id="stop">停止</button></nav>
+<audio controls hidden style="width:100%"></audio>
+<a href="karateka-voice-ab.wav" download>下载 14 组语音对比 WAV</a>
+</header>
+<p id="intro"></p>
+<main></main>
+<footer><small>左侧时长为 Apple II，右侧为 GT。语音与短音效每次从头播放。音乐播放时可以在两个版本间接续切换。若声音被暂停，可保存 WAV 在本机播放。</small></footer>
+<script>
+const tracks=/*TRACKS*/;
+const $=s=>document.querySelector(s);
+const bar=$('progress'), statusLine=$('#playing'), time=$('#time');
+const info={
+  voice:'原盘同一段 1 位采样，按 7 种速度和两种起始位播放。23、24 较慢，26 最快。',
+  fx:'原程序的 7 个短音效入口。编号与 GT1 画面底部一致。',
+  music:'16 段乐谱。37–39 单独保留跨页读取影响发声时刻的 3 个版本。'
+};
+const player=$('audio');
+let current=-1,ctx,source,started,serial=0;
+function stop(){
+  ++serial;
+  player.pause();player.hidden=true;
+  if(source){source.onended=null;source.stop();source=null;}
+  bar.value=0;time.textContent='0.00 s';
+  $('article [aria-pressed=true]')?.setAttribute('aria-pressed','false');
+}
+$('#stop').onclick=()=>{stop();statusLine.textContent='已停止';};
+function update(id){
+  if(id!==serial||!source)return;
+  bar.value=(ctx.currentTime-started)/source.buffer.duration;
+  time.textContent=ctx.state==='running'?(bar.value*source.buffer.duration).toFixed(2)+' s':'浏览器已暂停声音';
+  requestAnimationFrame(()=>update(id));
+}
+async function load(url){
+  const response=await fetch(url,{cache:'no-store'});
+  if(!response.ok)throw Error(response.status);
+  const bytes=await response.arrayBuffer();
+  const v=new DataView(bytes), sampleRate=v.getUint32(24,true);
+  const buffer=ctx.createBuffer(1,(bytes.byteLength-44)/2,sampleRate);
+  const samples=buffer.getChannelData(0);
+  for(let k=0;k<samples.length;k++)samples[k]=v.getInt16(44+2*k,true)/32768;
+  return buffer;
+}
+async function play(t,key,button){
+  let offset=t.group==='music' && key!=='ab' && current===t.id ?
+    (source?Math.max(0,ctx.currentTime-started):!player.hidden&&!player.ended?player.currentTime:0):0;
+  stop();current=t.id;
+  const id=serial;
+  button.setAttribute('aria-pressed','true');
+  const urls=(key==='ab'?['apple','gt']:[key]).map(k=>k+t.id+'.wav');
+  const file=key+t.id+'.wav';
+  $('#download').href=file;
+  ctx??=new AudioContext();
+  await Promise.race([ctx.resume().catch(()=>{}),new Promise(resolve=>setTimeout(resolve,250))]);
+  if(id!==serial)return;
+  if(ctx.state!=='running'){
+    player.hidden=false;player.src=file;
+    statusLine.textContent=t.id+'　'+button.textContent+'　'+t.title;
+    player.onended=()=>{button.setAttribute('aria-pressed','false');time.textContent='已播完';bar.value=1;};
+    player.ontimeupdate=()=>{if(!player.hidden&&player.duration){
+      time.textContent=player.currentTime.toFixed(2)+' s';bar.value=player.currentTime/player.duration;
+    }};
+    if(offset)player.currentTime=offset;
+    try{await player.play()}catch(err){
+      if(id===serial)statusLine.textContent='可点下方播放器重试，或点「保存 WAV」听当前选择。';
+    }
+    return;
+  }
+  const buffers=await Promise.all(urls.map(load));
+  if(id!==serial)return;
+  const volume=ctx.createGain();volume.gain.value=0.45;volume.connect(ctx.destination);
+  function start(i){
+    if(id!==serial)return;
+    const buffer=buffers[i];
+    source=ctx.createBufferSource();source.buffer=buffer;
+    source.connect(volume);
+
+    statusLine.textContent=String(t.id).padStart(2,'0')+'　'+(urls[i].startsWith('gt')?'GT':'Apple II')+'　'+t.title;
+    source.onended=()=>{
+      if(id!==serial)return;
+      bar.value=1;source=null;
+      if(i+1<buffers.length){time.textContent='接下来听 GT';setTimeout(()=>start(i+1),400);}
+      else{time.textContent='已播完';button.setAttribute('aria-pressed','false');volume.disconnect();}
+    };
+    if(offset>=buffer.duration)offset=0;
+    started=ctx.currentTime-offset;
+    source.start(0,offset);offset=0;update(id);
+  }
+  start(0);
+}
+function show(group){
+  stop();
+  for(const b of document.querySelectorAll('[data-group]'))b.setAttribute('aria-pressed',String(b.dataset.group===group));
+  $('#album').href='karateka-'+group+'.wav';
+  $('#intro').textContent=info[group];
+  statusLine.textContent='点「对比」先听原盘，间隔 0.4 秒再听 GT。';
+  $('main').replaceChildren();
+  for(const t of tracks.filter(t=>t.group===group)){
+    const row=document.createElement('article');
+    const number=String(t.id).padStart(2,'0');
+    row.innerHTML='<strong>'+number+'</strong><div>'+t.title+'<br><small>'+t.apple.toFixed(4)+' s　/　'+t.gt.toFixed(4)+' s</small></div>';
+    for(const [key,label] of [['apple','Apple II'],['gt','GT'],['ab','对比']]){
+      const b=document.createElement('button');
+      b.textContent=label;b.setAttribute('aria-label',number+' '+label);
+      b.onclick=()=>play(t,key,b).catch(()=>{statusLine.textContent='无法播放，可保存 WAV 试听';});
+      row.append(b);
+    }
+    $('main').append(row);
+  }
+  $('#download').href='apple'+tracks.find(t=>t.group===group).id+'.wav';
+  window.scrollTo(0,0);
+}
+for(const b of document.querySelectorAll('[data-group]'))b.onclick=()=>show(b.dataset.group);
+show('voice');
+</script></html>

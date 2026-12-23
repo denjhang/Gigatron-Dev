@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Karateka · Apple II 彩色参考</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0d111a;color:#eaf0f6;font:16px/1.6 system-ui,sans-serif}
+main{width:min(800px,94%,max(480px,calc(130vh - 320px)));margin:3vh auto}header,nav,footer{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header,footer{justify-content:space-between}h1{font:700 27px Georgia,serif;letter-spacing:3px;margin:0}small,footer{color:#a8b9cd;font-size:13px}
+canvas{display:block;width:100%;aspect-ratio:4/3;background:#000;image-rendering:pixelated;margin:16px auto;border:1px solid #374254}
+button,select{background:#1b2535;border:1px solid #35455e;color:inherit;border-radius:6px;padding:8px 13px;font:inherit;cursor:pointer}
+button:hover,select:hover{border-color:#80cfff}button:first-child{background:#ff9b50;color:#0d111a;font-weight:700}kbd{color:#8ad7ff}a{color:#8ad7ff}
+#info{color:#ffba85;font:14px monospace}p{color:#c4cfde}footer{border-top:1px solid #28354b;padding-top:9px}
+</style>
+<main>
+<header><h1>KARATEKA</h1><select id="view" aria-label="画面比例"><option value="balanced">GT 折中 80%</option><option value="focus">GT 人物 1∶1</option><option value="fit">GT 全屏缩放</option><option value="apple">Apple II 彩色原图</option></select>
+<select id="scene" aria-label="启动位置"><option value="2">山崖</option><option value="3">城门</option><option value="4">宫殿</option><option value="5">决战</option><option value="1">月夜城堡</option><option value="0">片头</option><option value="boot">磁盘冷启动</option></select></header>
+<canvas width="560" height="192"></canvas>
+<nav><button id="play">开始</button><button id="next">下一次翻页</button>
+<select id="rate" aria-label="速度"><option value="1">原速</option><option value="4">4 倍速</option><option value="12">12 倍速</option></select>
+<button id="mute">静音</button><button id="save">保存显存</button><button id="reset">重启</button></nav>
+<p>场景直达已启用键盘。冷启动时按 <kbd>K</kbd> 选择键盘。用 <kbd>← →</kbd> 移动，<kbd>空格</kbd> 切换架势。格斗时 <kbd>Q A Z</kbd> 出拳，<kbd>W S X</kbd> 出腿，分别对应上、中、下三段。</p>
+<footer><a href="/">KARATEKA</a><span id="info">正在读取本地磁盘…</span><span>GT 为构图预览　·　加速和逐帧时静音　·　<a href="apple/LICENSE">Apple2js</a> / <a href="cpu/LICENSE">cpu6502</a></span></footer>
+</main>
+<script type="module">
+import {layout} from './viewport.mjs';
+import {machine} from './machine.mjs';
+const $=id=>document.getElementById(id);
+const ctx=document.querySelector('canvas').getContext('2d');
+const response=await fetch('karateka.dsk');
+if(!response.ok) throw Error('本地磁盘读取失败');
+const disk=await response.arrayBuffer();
+let count=0,running=false,last=0,audio,until=0,muted=false;
+let visible=1,positions;
+const {cpu,io,render,bytes}=machine({disk,context:ctx,onPage:n=>{count++;visible=n;positions=[bytes[0x62],bytes[0x72],bytes[0xb6],bytes[0xb7]];}});
+
+const scene=new URLSearchParams(location.search).get("scene") ?? "2";
+$("scene").value=scene;
+$("scene").onchange=()=>location.search="?scene="+$("scene").value;
+if(/^[0-5]$/.test(scene)){
+    const n=Number(scene);
+    const m=new Uint8Array(await (await fetch(n+".ram")).arrayBuffer());
+    bytes.set(m.subarray(0,0xc000));
+    bytes[0xc4]=1;
+    const state={pc:[0xb77c,0x250,0x2b4,0xb700,0xb700,0x1bf9][n],s:32,a:0,x:0,y:0,sp:255,cycles:0};
+    if(n===5) Object.assign(state,{s:m[0x1e5],a:128,x:0xd5,y:1,sp:0xe7});
+    cpu.setState(state);
+    visible=n<2?2:1;
+    if(n===2 || n===3 || n===4) cpu.stepCycles(1000000);
+    io.tick();
+}
+$("view").value=Number(scene)>=2 ? "balanced":"apple";
+$("view").onchange=paint;
+paint();
+function paint(){
+    const source=render(visible);
+    const view=$("view").value, native=view==="apple";
+    const w=native?560:160,h=native?192:120;
+    if(ctx.canvas.width!==w){ctx.canvas.width=w;ctx.canvas.height=h;}
+    const frame=native?source:new ImageData(layout(source.data,view,...(positions??[bytes[0x62],bytes[0x72],bytes[0xb6],bytes[0xb7]])),w,h);
+    ctx.putImageData(frame,0,0);
+    $('info').textContent='PC $'+cpu.getPC().toString(16).toUpperCase().padStart(4,'0')+
+      '　PAGE '+visible+'　翻页 '+count+'　'+(cpu.getCycles()/1023000).toFixed(2)+' s';
+}
+function run(value){
+    running=value;last=performance.now();$('play').textContent=running?'暂停':'继续';
+    if(!audio && running){
+        audio=new AudioContext();
+        io.sampleRate(audio.sampleRate,1024);
+        io.addSampleListener(samples=>{
+            if(!running || muted || +$('rate').value!==1 || audio.state!=='running')return;
+            const b=audio.createBuffer(1,samples.length,audio.sampleRate);
+            b.copyToChannel(Float32Array.from(samples,x=>x*0.28),0);
+            const source=audio.createBufferSource();
+            source.buffer=b;source.connect(audio.destination);
+            until=Math.max(until,audio.currentTime+0.025);
+            source.start(until);until+=b.duration;
+        });
+    }
+    if(running) audio.resume();
+}
+function loop(now){
+    if(running){
+        const elapsed=Math.max(0,Math.min(65,now-last)); last=now;
+        cpu.stepCycles(Math.round(1023*elapsed*+$('rate').value));io.tick();paint();
+    }
+    requestAnimationFrame(loop);
+}
+$('play').onclick=()=>run(!running);
+$('next').onclick=()=>{
+    run(false);
+    const prev=count,end=cpu.getCycles()+12000000;
+    while(count===prev && cpu.getCycles()<end)cpu.step();
+    io.tick();paint();
+};
+$('mute').onclick=()=>{muted=!muted;$('mute').textContent=muted?'恢复声音':'静音';};
+$('reset').onclick=()=>location.reload();
+$('save').onclick=()=>{
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob([bytes.slice(visible*8192,visible*8192+8192)]));
+    a.download='karateka-'+count+'.hgr';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+window.addEventListener('keydown',e=>{
+    if(e.ctrlKey||e.altKey||e.metaKey)return;
+    const code=({ArrowLeft:8,ArrowRight:21,Escape:27,Enter:13})[e.key] ??
+        (e.key.length===1?e.key.toUpperCase().charCodeAt(0):0);
+    if(code && code<128){e.preventDefault();io.keyDown(code);}
+});
+window.addEventListener('keyup',()=>io.keyUp());
+document.addEventListener('visibilitychange',()=>{if(document.hidden)run(false);});
+$('info').textContent='磁盘已装入　·　按开始运行';
+requestAnimationFrame(loop);
+</script></html>

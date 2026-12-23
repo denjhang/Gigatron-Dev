@@ -1,0 +1,24 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><title>Karateka | 逐帧检查</title>
+<style>
+*{box-sizing:border-box}body{margin:24px auto;max-width:1600px;padding:0 24px;background:#0b1019;color:#e1e8f3;font:15px system-ui}
+header,nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{justify-content:space-between}
+h1{font-size:21px;margin:0}h2{font-size:15px;margin:0;font-weight:500;color:#79d3e2}section{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:16px 0}
+.inspect{display:flex;align-items:center;min-height:26px;gap:20px;flex-wrap:wrap}canvas{cursor:crosshair;display:block;width:100%;aspect-ratio:4/3;background:black;image-rendering:pixelated;margin:8px 0;border:1px solid #3b485c}
+small,output{white-space:pre-wrap;color:#afc0db;font:14px/1.55 monospace}button,select,input{background:#182336;color:#eff5ff;border:1px solid #33445a;border-radius:6px;padding:8px 10px;font-size:14px}
+button{cursor:pointer}button:hover{border-color:#72cad9}button.primary{background:#e2a65c;border-color:#e2a65c;color:#080d12}
+footer{line-height:1.7;color:#9caec5}nav{margin:14px 0}#status{color:#fcc989}a{color:#73d6e6}#seek{flex:1;min-width:160px;accent-color:#e2a65c}input[type=number]{width:90px}
+@media(max-width:740px){section{grid-template-columns:repeat(2,1fr)}}
+</style>
+<header><h1>Karateka　逐帧检查</h1><a href="gt/index_128k.html?gt1=karateka-sd.gt1">运行 GT ↗</a><a href="pair.html">打开双机操控 ↗</a></header>
+<nav><select id="build" aria-label="GT 版本"><option value="verified">Mode 2 · 全程演示</option><option value="input">Mode 2 · 手柄回放</option><option value="mixed">Mode 2 · 手动首战 55 步</option><option value="m2">Mode 2 初测</option><option value="baseline">旧版 Mode 3</option></select>
+<select id="scene" aria-label="原盘场景"><option>片头</option><option>序章快照</option><option>山崖</option><option>闸门</option><option>鹰</option><option>决战与结局</option></select>
+<select id="filter" aria-label="范围"><option value="all">逐帧</option><option value="pose">动作或状态不同</option><option value="diff">像素不同</option><option value="noGT">没有配对的 GT 帧</option><option value="extra">GT 多出的帧</option><option value="sound">声音触发</option><option value="soundDiff">触发不同</option><option value="scanDiff">扫描与提交不同</option><option value="unsettled">无完整刷新</option><option value="suspect">可疑刷新</option><option value="vga">所有 VGA 刷新</option></select>
+<label><input type="checkbox" id="hgr">原始 HGR</label><a id="scenes" download hidden>分关统计 CSV</a><a id="csv" download>帧表 CSV</a><a id="scans" download>实扫 CSV</a><a id="audio" download>音频 CSV</a><a id="movies" download hidden>过场时长 CSV</a><a id="link">当前帧链接</a></nav>
+<nav><button id="back">← 上一帧</button><button class="primary" id="next">下一帧 →</button><input type="range" aria-label="位置" id="seek" min="0" value="0"><span id="pos"></span><label id="target">翻页</label><input aria-label="帧号" id="jump" type="number" min="0"><button id="go">跳转</button></nav>
+<output id="totals"></output><div id="status">读取帧记录…</div>
+<output id="cues" hidden></output><div class="inspect"><a id="actual" hidden>查看该次 VGA 刷新</a><output id="pixel"></output></div>
+<section><article><h2 id="a">Apple II　原盘</h2><canvas width="160" height="120" id="ref"></canvas><output id="left"></output></article>
+<article><h2>GT　VGA 实扫 · 每组首行</h2><canvas width="160" height="120" id="gt"></canvas><output id="mid"></output></article>
+<article><h2>差异　<span style="color:#ff6969">左侧独有</span> / <span style="color:#60dffa">右侧独有</span> / <span style="color:#ffbc54">异色</span></h2><canvas width="160" height="120" id="diff"></canvas><output id="right"></output></article></section>
+<footer>← → 逐帧移动。按遭遇开始后的动作序号配对，取提交后扫描到人物区首行的首次刷新。SD 版片头及过场按原盘翻页编号配对，旧版按完整稳定画面次序配对。缺配不代表程序中一定没有该动作。两机时钟独立。状态比较双方的上下身、横坐标、架势和血量。<br>声音编号按触发先后排列。原盘首帧前的声音另列，换景与战斗路线偏差会影响触发位置。<br>差图使用 160 × 120 彩色目标图。战斗区统计第 58 至 101 行。刷新模式逐次比较扫描前显存和真实输出，换页、血条更新及可见线间的差异均可能被标出。<br><small id="info"></small></footer>
+<script type="module" src="frames.mjs"></script></html>

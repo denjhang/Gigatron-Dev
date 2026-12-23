@@ -1,0 +1,36 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Karateka · 画面对照</title>
+<style>
+body{max-width:1640px;margin:auto;padding:3vw;background:#0d121c;color:#f2f6fa;font:16px/1.6 system-ui}
+h1{font-size:21px;margin:0 0 16px}nav{display:flex;gap:6px;flex-wrap:wrap}main{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin:16px 0}
+canvas{width:100%;image-rendering:pixelated;display:block;aspect-ratio:4/3;background:black}
+button{border:0;border-radius:5px;padding:8px 12px;background:#212c3f;color:#d5e3ef;cursor:pointer}
+button[aria-pressed=true]{background:#f0b466;color:#0d121c}
+div{color:#a9c9dd}a{color:#8fd8e4}small{display:block;color:#9eacc1}footer{margin-top:12px;color:#e4ebf5}
+@media(max-width:820px){main{grid-template-columns:1fr}}
+</style>
+<h1>Karateka　山崖与城门 · 画面对照</h1>
+<nav></nav>
+<main><div>Apple II　原盘彩色 HGR<canvas width="560" height="192"></canvas></div><div>GT　改前实扫<canvas width="160" height="120"></canvas></div><div>GT　改后实扫<canvas width="160" height="120"></canvas></div></main>
+<footer></footer><small>两版 GT 均为标准 ROM、Mode 2、同一手柄路线。GT 按 160×120 输出，人物取景比原盘大。可用左右方向键切换。</small>
+<p><a id="step">逐帧检查</a>　<a href="pair.html">双机操控</a>　<a href="nes/index.html?frame=480">日版 WebNES</a></p>
+<script type="module">
+import {machine} from './machine.mjs';
+const [meta,raw]=await Promise.all([fetch('pair/surfaces.json',{cache:'no-store'}).then(r=>r.json()),fetch('pair/surfaces.bin',{cache:'no-store'}).then(r=>r.arrayBuffer())]);
+const contexts=Array.from(document.querySelectorAll('canvas'),c=>c.getContext('2d')),vm=machine({context:contexts[0]});
+const names=['','','山崖','闸门','宫殿','决战'];
+const buttons=meta.cases.map(([s,i],j)=>{const b=document.createElement('button');b.textContent=names[s]+' '+i;b.onclick=()=>show(j);document.querySelector('nav').append(b);return b});
+let at=0;
+function show(j){
+ at=(j+buttons.length)%buttons.length;const [s,i,v,diff]=meta.cases[at],p=46592*at;
+ buttons.forEach((b,k)=>b.setAttribute('aria-pressed',k===at));
+ vm.bytes.set(new Uint8Array(raw,p,8192),8192);contexts[0].putImageData(vm.render(1),0,0);
+ for(let k=0;k<2;k++){
+  const ctx=contexts[k+1],a=ctx.createImageData(160,120),src=new Uint8Array(raw,p+8192+19200*k,19200);
+  src.forEach((c,n)=>a.data.set([(c&3)*85,(c>>2&3)*85,(c>>4)*85,255],4*n));ctx.putImageData(a,0,0);
+ }
+ document.querySelector('footer').textContent=names[s]+'第 '+i+' 页　GT 刷新 '+v+'　'+(diff?'与原盘动作有差异，本页仅比较画面':'双方十项人物状态一致');
+ document.getElementById('step').href='frames.html?build=input&scene='+s+'&id='+i;
+}
+onkeydown=e=>{if(e.key==='ArrowRight')show(at+1);if(e.key==='ArrowLeft')show(at-1)};
+show(0);
+</script></html>

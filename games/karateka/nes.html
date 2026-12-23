@@ -1,0 +1,41 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><title>Karateka · 日版画面对照</title>
+<style>body{margin:2vh auto;width:min(94vw,800px);background:#0b1018;color:#dce5f0;font:16px/1.6 system-ui}canvas{width:100%;max-height:69vh;object-fit:contain;image-rendering:pixelated;display:block;background:black}button{background:#253345;color:white;border:none;border-radius:6px;padding:9px 16px;font-size:16px;margin:12px 4px 4px 0}button:first-child{background:#fcbb68;color:#111}p{color:#aab8cd;margin:4px 0}strong{float:right}</style>
+<strong id="status">载入中</strong>Karateka　日版 · WebNES
+<canvas width="256" height="240"></canvas>
+<div><button id="start">开始</button><button id="pause">暂停</button><button id="step">走一帧</button><button id="run">向右跑 60 帧</button><button onclick="location.reload()">复位</button></div>
+<p>Enter 开始　Shift 选择　方向键移动　X / Z 对应 A / B　空格暂停</p>
+<script src="webnes.js"></script><script type="module">
+const $=x=>document.getElementById(x),ctx=document.querySelector('canvas').getContext('2d');
+const img=ctx.createImageData(256,240),pixels=new Uint32Array(img.data.buffer),priority=new Uint8Array(pixels.length);
+const N=window.Nes;
+N.dbLookup=(_,done)=>done(null,null);N.calculateSha1=()=>'ROM_DIGEST';
+const board=new N.mainboard({writeToBuffer(layer,i,c){if(layer+1>=priority[i]){priority[i]=layer+1;pixels[i]=c|0xff000000}}});
+board.enableSound(false);
+const cart=new N.cartridge(board),rom=new Uint8Array(await (await fetch('game.nes')).arrayBuffer());
+await new Promise((ok,fail)=>cart._loadData('Karateka (J).nes',rom,e=>e?fail(e):ok()));
+board.loadCartridge(cart);
+const pad=board.inputdevicebus.getJoypad(0);
+let f=0,keys=0,playing=true,until=0;
+function advance(mask){
+ for(let i=0;i<8;i++)pad.pressButton(i,!!(mask&(1<<i)));
+ pixels.fill(board.renderBuffer.pickColour(board.ppu.getBackgroundPaletteIndex())|0xff000000);
+ board.renderBuffer.clearBuffer();priority.fill(0);board.doFrame();f++;
+}
+function display(){
+ ctx.putImageData(img,0,0);$('status').textContent='第 '+f+' 帧';$('pause').textContent=playing?'暂停':'继续';
+}
+function tick(t){
+ if(playing){if(!until||t-until>100)until=t;
+ while(t>=until){advance(keys);until+=1000/60}display()}requestAnimationFrame(tick)
+}
+$('pause').onclick=()=>{playing=!playing;display()};
+$('start').onclick=()=>{for(let i=0;i<5;i++)advance(8);playing=true;display()};
+$('step').onclick=()=>{playing=false;advance(keys);display()};
+$('run').onclick=()=>{playing=false;for(let i=0;i<60;i++)advance(128);display()};
+const codes={KeyX:1,KeyZ:2,ShiftLeft:4,Enter:8,ArrowUp:16,ArrowDown:32,ArrowLeft:64,ArrowRight:128};
+onkeydown=e=>{if(e.code==='Space'||codes[e.code])e.preventDefault();if(e.code==='Space'&&!e.repeat)$('pause').click();keys|=codes[e.code]||0};
+onkeyup=e=>keys&=~codes[e.code];onblur=()=>keys=0;
+const stop=Number(new URLSearchParams(location.search).get('frame'));
+if(stop>0&&stop<10000){playing=false;while(f<stop)advance(f>=75&&f<80?8:f>=320?128:0);display()}
+requestAnimationFrame(tick);
+</script></html>

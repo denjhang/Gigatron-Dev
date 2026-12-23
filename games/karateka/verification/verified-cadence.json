@@ -1,0 +1,1452 @@
+{
+  "hash": "8303a5af9b64c444e786df2b4db74762077ae25514ed7ae742179a1364ee94dc",
+  "sdHash": "20d86821485d14ce9dd10afd79f3a30d5ac1f2e802ef46d4feae6e4d1876e284",
+  "film": {
+    "title_story": {
+      "paired": 222,
+      "possible": 222,
+      "apple_wall_s": 41.751,
+      "gt_wall_s": 43.597
+    },
+    "villain": {
+      "paired": 115,
+      "possible": 115,
+      "apple_wall_s": 34.761,
+      "gt_wall_s": 33.077
+    },
+    "climb": {
+      "paired": 7,
+      "possible": 7,
+      "apple_wall_s": 1.187,
+      "gt_wall_s": 1.234
+    }
+  },
+  "stages": {
+    "2": {
+      "apple_actions": 1955,
+      "gt_actions": 1955,
+      "state_matches": 1955,
+      "pose_matches": 1955,
+      "classification_differences": [],
+      "missing_scans": 0,
+      "paired": {
+        "count": 1931,
+        "apple": {
+          "count": 1931,
+          "mean_ms": 154.42,
+          "median_ms": 145.69,
+          "quiet_count": 1429,
+          "quiet_ms": 155.44,
+          "wall_ms": 163.29,
+          "wall_s": 315.318
+        },
+        "gt": {
+          "count": 1931,
+          "mean_ms": 156.91,
+          "median_ms": 146.98,
+          "quiet_count": 1435,
+          "quiet_ms": 155.72,
+          "wall_ms": 167.17,
+          "wall_s": 322.803
+        },
+        "motion": {
+          "drift_pct": 1.615,
+          "mae_ms": 21.22,
+          "p95_ms": 54.65
+        },
+        "wall": {
+          "drift_pct": 2.374,
+          "mae_ms": 22.25,
+          "p95_ms": 58.75
+        }
+      }
+    },
+    "3": {
+      "apple_actions": 1231,
+      "gt_actions": 1231,
+      "state_matches": 1231,
+      "pose_matches": 1231,
+      "classification_differences": [],
+      "missing_scans": 0,
+      "paired": {
+        "count": 1215,
+        "apple": {
+          "count": 1215,
+          "mean_ms": 174.06,
+          "median_ms": 171.28,
+          "quiet_count": 963,
+          "quiet_ms": 178.04,
+          "wall_ms": 186.59,
+          "wall_s": 226.711
+        },
+        "gt": {
+          "count": 1215,
+          "mean_ms": 177.59,
+          "median_ms": 166.72,
+          "quiet_count": 964,
+          "quiet_ms": 175.9,
+          "wall_ms": 191.94,
+          "wall_s": 233.208
+        },
+        "motion": {
+          "drift_pct": 2.032,
+          "mae_ms": 31.73,
+          "p95_ms": 80.12
+        },
+        "wall": {
+          "drift_pct": 2.866,
+          "mae_ms": 32.97,
+          "p95_ms": 82.4
+        }
+      }
+    },
+    "4": {
+      "apple_actions": 977,
+      "gt_actions": 977,
+      "state_matches": 964,
+      "pose_matches": 977,
+      "classification_differences": [
+        292,
+        293,
+        294,
+        295,
+        296,
+        297,
+        298,
+        299,
+        300,
+        301,
+        302,
+        303,
+        304
+      ],
+      "missing_scans": 0,
+      "paired": {
+        "count": 948,
+        "apple": {
+          "count": 948,
+          "mean_ms": 215.14,
+          "median_ms": 227.07,
+          "quiet_count": 709,
+          "quiet_ms": 212.33,
+          "wall_ms": 232.22,
+          "wall_s": 220.144
+        },
+        "gt": {
+          "count": 948,
+          "mean_ms": 218.97,
+          "median_ms": 233.41,
+          "quiet_count": 710,
+          "quiet_ms": 214.55,
+          "wall_ms": 238.46,
+          "wall_s": 226.056
+        },
+        "motion": {
+          "drift_pct": 1.781,
+          "mae_ms": 20.87,
+          "p95_ms": 58.92
+        },
+        "wall": {
+          "drift_pct": 2.685,
+          "mae_ms": 22.78,
+          "p95_ms": 66.18
+        }
+      }
+    },
+    "5": {
+      "apple_actions": 1096,
+      "gt_actions": 249,
+      "state_matches": 0,
+      "pose_matches": 0,
+      "classification_differences": [],
+      "missing_scans": 0,
+      "paired": {
+        "count": 0
+      }
+    }
+  },
+  "intervals": [
+    {
+      "scene": 2,
+      "encounter": 0,
+      "action": "down",
+      "apple": {
+        "count": 6,
+        "mean_ms": 208.33,
+        "median_ms": 208.33,
+        "quiet_count": 5,
+        "quiet_ms": 209.93,
+        "wall_ms": 281.83,
+        "wall_s": 1.691
+      },
+      "gt": {
+        "count": 6,
+        "mean_ms": 213.55,
+        "median_ms": 208.4,
+        "quiet_count": 5,
+        "quiet_ms": 206.73,
+        "wall_ms": 291.76,
+        "wall_s": 1.751
+      }
+    },
+    {
+      "scene": 2,
+      "encounter": 0,
+      "action": "duel",
+      "apple": {
+        "count": 138,
+        "mean_ms": 236.57,
+        "median_ms": 233.61,
+        "quiet_count": 96,
+        "quiet_ms": 236.67,
+        "wall_ms": 247.8,
+        "wall_s": 34.197
+      },
+      "gt": {
+        "count": 137,
+        "mean_ms": 243.69,
+        "median_ms": 233.41,
+        "quiet_count": 97,
+        "quiet_ms": 240.63,
+        "wall_ms": 256.77,
+        "wall_s": 35.178
+      }
+    },
+    {
+      "scene": 2,
+      "encounter": 0,
+      "action": "travel",
+      "apple": {
+        "count": 42,
+        "mean_ms": 214.66,
+        "median_ms": 186.05,
+        "quiet_count": 34,
+        "quiet_ms": 220.17,
+        "wall_ms": 215.15,
+        "wall_s": 9.036
+      },
+      "gt": {
+        "count": 42,
+        "mean_ms": 215.35,
+        "median_ms": 216.74,
+        "quiet_count": 34,
+        "quiet_ms": 215.76,
+        "wall_ms": 215.94,
+        "wall_s": 9.07
+      }
+    },
+    {
+      "scene": 2,
+      "encounter": 1,
+      "action": "down",
+      "apple": {
+        "count": 6,
+        "mean_ms": 108.09,
+        "median_ms": 108.18,
+        "quiet_count": 5,
+        "quiet_ms": 109.44,
+        "wall_ms": 181.59,
+        "wall_s": 1.09
+      },
+      "gt": {
+        "count": 6,
+        "mean_ms": 113.52,
+        "median_ms": 108.37,
+        "quiet_count": 5,
+        "quiet_ms": 106.7,
+        "wall_ms": 191.73,
+        "wall_s": 1.15
+      }
+    },
+    {
+      "scene": 2,
+      "encounter": 1,
+      "action": "duel",
+      "apple": {
+        "count": 243,
+        "mean_ms": 131.24,
+        "median_ms": 125.08,
+        "quiet_count": 192,
+        "quiet_ms": 131.95,
+        "wall_ms": 138.63,
+        "wall_s": 33.688
+      },
+      "gt": {
+        "count": 243,
+        "mean_ms": 134.3,
+        "median_ms": 133.38,
+        "quiet_count": 194,
+        "quiet_ms": 133.89,
+        "wall_ms": 142.91,
+        "wall_s": 34.728
+      }
+    },
+    {
+      "scene": 2,
+      "encounter": 1,
+      "action": "travel",
+      "apple": {
+        "count": 18,
+        "mean_ms": 137.94,
+        "median_ms": 141.8,
+        "quiet_count": 16,
+        "quiet_ms": 137.22,
+        "wall_ms": 138.23,
+        "wall_s": 2.488
+      },
+      "gt": {
+        "count": 18,
+        "mean_ms": 137.49,
+        "median_ms": 133.38,
+        "quiet_count": 15,
+        "quiet_ms": 137.82,
+        "wall_ms": 138.01,
+        "wall_s": 2.484
+      }
+    },
+    {
+      "scene": 2,
+      "encounter": 2,
+      "action": "down",
+      "apple": {
+        "count": 6,
+        "mean_ms": 117.78,
+        "median_ms": 118.26,
+        "quiet_count": 5,
+        "quiet_ms": 119.96,
+        "wall_ms": 191.27,
+        "wall_s": 1.148
+      },
+      "gt": {
+        "count": 6,
+        "mean_ms": 124.63,
+        "median_ms": 116.7,
+        "quiet_count": 5,
+        "quiet_ms": 116.7,
+        "wall_ms": 202.84,
+        "wall_s": 1.217
+      }
+    },
+    {
+      "scene": 2,
+      "encounter": 2,
+      "action": "duel",
+      "apple": {
+        "count": 207,
+        "mean_ms": 138.8,
+        "median_ms": 139.96,
+        "quiet_count": 165,
+        "quiet_ms": 139.41,
+        "wall_ms": 147.11,
+        "wall_s": 30.452
+      },
+      "gt": {
+        "count": 207,
+        "mean_ms": 141.87,
+        "median_ms": 133.38,
+        "quiet_count": 166,
+        "quiet_ms": 140.61,
+        "wall_ms": 151.5,
+        "wall_s": 31.36
+      }
+    },
+    {
+      "scene": 2,
+      "encounter": 2,
+      "action": "travel",
+      "apple": {
+        "count": 18,
+        "mean_ms": 139.63,
+        "median_ms": 141.27,
+        "quiet_count": 15,
+        "quiet_ms": 140.38,
+        "wall_ms": 140.06,
+        "wall_s": 2.521
+      },
+      "gt": {
+        "count": 18,
+        "mean_ms": 138.42,
+        "median_ms": 133.38,
+        "quiet_count": 15,
+        "quiet_ms": 140.04,
+        "wall_ms": 138.93,
+        "wall_s": 2.501
+      }
+    },
+    {
+      "scene": 2,
+      "encounter": 3,
+      "action": "down",
+      "apple": {
+        "count": 6,
+        "mean_ms": 104.42,
+        "median_ms": 104.5,
+        "quiet_count": 5,
+        "quiet_ms": 105.76,
+        "wall_ms": 177.92,
+        "wall_s": 1.068
+      },
+      "gt": {
+        "count": 6,
+        "mean_ms": 110.74,
+        "median_ms": 100.03,
+        "quiet_count": 5,
+        "quiet_ms": 103.37,
+        "wall_ms": 188.95,
+        "wall_s": 1.134
+      }
+    },
+    {
+      "scene": 2,
+      "encounter": 3,
+      "action": "duel",
+      "apple": {
+        "count": 390,
+        "mean_ms": 131.83,
+        "median_ms": 128.32,
+        "quiet_count": 283,
+        "quiet_ms": 134.01,
+        "wall_ms": 137.7,
+        "wall_s": 53.703
+      },
+      "gt": {
+        "count": 390,
+        "mean_ms": 133.4,
+        "median_ms": 133.38,
+        "quiet_count": 283,
+        "quiet_ms": 134.08,
+        "wall_ms": 140.43,
+        "wall_s": 54.768
+      }
+    },
+    {
+      "scene": 2,
+      "encounter": 3,
+      "action": "travel",
+      "apple": {
+        "count": 18,
+        "mean_ms": 135.44,
+        "median_ms": 140.25,
+        "quiet_count": 16,
+        "quiet_ms": 134.88,
+        "wall_ms": 135.73,
+        "wall_s": 2.443
+      },
+      "gt": {
+        "count": 18,
+        "mean_ms": 134.71,
+        "median_ms": 133.38,
+        "quiet_count": 15,
+        "quiet_ms": 135.6,
+        "wall_ms": 135.23,
+        "wall_s": 2.434
+      }
+    },
+    {
+      "scene": 2,
+      "encounter": 4,
+      "action": "down",
+      "apple": {
+        "count": 6,
+        "mean_ms": 114.23,
+        "median_ms": 114.67,
+        "quiet_count": 5,
+        "quiet_ms": 116.42,
+        "wall_ms": 187.73,
+        "wall_s": 1.126
+      },
+      "gt": {
+        "count": 6,
+        "mean_ms": 121.85,
+        "median_ms": 116.7,
+        "quiet_count": 5,
+        "quiet_ms": 116.7,
+        "wall_ms": 200.06,
+        "wall_s": 1.2
+      }
+    },
+    {
+      "scene": 2,
+      "encounter": 4,
+      "action": "duel",
+      "apple": {
+        "count": 230,
+        "mean_ms": 141.8,
+        "median_ms": 141.44,
+        "quiet_count": 163,
+        "quiet_ms": 145.46,
+        "wall_ms": 150.96,
+        "wall_s": 34.72
+      },
+      "gt": {
+        "count": 230,
+        "mean_ms": 145.11,
+        "median_ms": 146.98,
+        "quiet_count": 163,
+        "quiet_ms": 144.63,
+        "wall_ms": 155.85,
+        "wall_s": 35.845
+      }
+    },
+    {
+      "scene": 2,
+      "encounter": 4,
+      "action": "travel",
+      "apple": {
+        "count": 18,
+        "mean_ms": 135.26,
+        "median_ms": 137.13,
+        "quiet_count": 15,
+        "quiet_ms": 135.59,
+        "wall_ms": 135.69,
+        "wall_s": 2.442
+      },
+      "gt": {
+        "count": 18,
+        "mean_ms": 134.72,
+        "median_ms": 133.38,
+        "quiet_count": 15,
+        "quiet_ms": 135.6,
+        "wall_ms": 135.23,
+        "wall_s": 2.434
+      }
+    },
+    {
+      "scene": 2,
+      "encounter": 5,
+      "action": "down",
+      "apple": {
+        "count": 6,
+        "mean_ms": 129.99,
+        "median_ms": 130.49,
+        "quiet_count": 5,
+        "quiet_ms": 131.38,
+        "wall_ms": 203.48,
+        "wall_s": 1.221
+      },
+      "gt": {
+        "count": 6,
+        "mean_ms": 135.75,
+        "median_ms": 133.38,
+        "quiet_count": 5,
+        "quiet_ms": 130.04,
+        "wall_ms": 213.96,
+        "wall_s": 1.284
+      }
+    },
+    {
+      "scene": 2,
+      "encounter": 5,
+      "action": "duel",
+      "apple": {
+        "count": 310,
+        "mean_ms": 172.32,
+        "median_ms": 171.67,
+        "quiet_count": 219,
+        "quiet_ms": 174.78,
+        "wall_ms": 179.71,
+        "wall_s": 55.711
+      },
+      "gt": {
+        "count": 310,
+        "mean_ms": 174.35,
+        "median_ms": 166.72,
+        "quiet_count": 221,
+        "quiet_ms": 173.96,
+        "wall_ms": 183.12,
+        "wall_s": 56.768
+      }
+    },
+    {
+      "scene": 2,
+      "encounter": 5,
+      "action": "travel",
+      "apple": {
+        "count": 18,
+        "mean_ms": 219.63,
+        "median_ms": 237.0,
+        "quiet_count": 15,
+        "quiet_ms": 218.28,
+        "wall_ms": 220.06,
+        "wall_s": 3.961
+      },
+      "gt": {
+        "count": 18,
+        "mean_ms": 219.0,
+        "median_ms": 216.74,
+        "quiet_count": 15,
+        "quiet_ms": 218.96,
+        "wall_ms": 219.51,
+        "wall_s": 3.951
+      }
+    },
+    {
+      "scene": 2,
+      "encounter": 6,
+      "action": "down",
+      "apple": {
+        "count": 6,
+        "mean_ms": 143.24,
+        "median_ms": 143.77,
+        "quiet_count": 5,
+        "quiet_ms": 144.06,
+        "wall_ms": 216.74,
+        "wall_s": 1.3
+      },
+      "gt": {
+        "count": 6,
+        "mean_ms": 149.64,
+        "median_ms": 150.05,
+        "quiet_count": 5,
+        "quiet_ms": 143.38,
+        "wall_ms": 227.85,
+        "wall_s": 1.367
+      }
+    },
+    {
+      "scene": 2,
+      "encounter": 6,
+      "action": "duel",
+      "apple": {
+        "count": 225,
+        "mean_ms": 165.11,
+        "median_ms": 165.64,
+        "quiet_count": 153,
+        "quiet_ms": 166.98,
+        "wall_ms": 175.05,
+        "wall_s": 39.386
+      },
+      "gt": {
+        "count": 225,
+        "mean_ms": 166.72,
+        "median_ms": 166.72,
+        "quiet_count": 154,
+        "quiet_ms": 166.18,
+        "wall_ms": 178.43,
+        "wall_s": 40.146
+      }
+    },
+    {
+      "scene": 2,
+      "encounter": 6,
+      "action": "travel",
+      "apple": {
+        "count": 15,
+        "mean_ms": 135.59,
+        "median_ms": 137.57,
+        "quiet_count": 13,
+        "quiet_ms": 136.98,
+        "wall_ms": 135.93,
+        "wall_s": 2.039
+      },
+      "gt": {
+        "count": 15,
+        "mean_ms": 135.18,
+        "median_ms": 133.38,
+        "quiet_count": 13,
+        "quiet_ms": 135.94,
+        "wall_ms": 135.6,
+        "wall_s": 2.034
+      }
+    },
+    {
+      "scene": 3,
+      "encounter": 7,
+      "action": "down",
+      "apple": {
+        "count": 6,
+        "mean_ms": 117.94,
+        "median_ms": 118.94,
+        "quiet_count": 5,
+        "quiet_ms": 120.51,
+        "wall_ms": 191.43,
+        "wall_s": 1.149
+      },
+      "gt": {
+        "count": 6,
+        "mean_ms": 124.63,
+        "median_ms": 116.7,
+        "quiet_count": 5,
+        "quiet_ms": 116.7,
+        "wall_ms": 202.84,
+        "wall_s": 1.217
+      }
+    },
+    {
+      "scene": 3,
+      "encounter": 7,
+      "action": "duel",
+      "apple": {
+        "count": 138,
+        "mean_ms": 209.36,
+        "median_ms": 203.78,
+        "quiet_count": 111,
+        "quiet_ms": 218.63,
+        "wall_ms": 222.98,
+        "wall_s": 30.772
+      },
+      "gt": {
+        "count": 137,
+        "mean_ms": 215.49,
+        "median_ms": 216.74,
+        "quiet_count": 110,
+        "quiet_ms": 213.55,
+        "wall_ms": 231.34,
+        "wall_s": 31.693
+      }
+    },
+    {
+      "scene": 3,
+      "encounter": 7,
+      "action": "travel",
+      "apple": {
+        "count": 19,
+        "mean_ms": 185.53,
+        "median_ms": 182.17,
+        "quiet_count": 16,
+        "quiet_ms": 186.89,
+        "wall_ms": 185.94,
+        "wall_s": 3.533
+      },
+      "gt": {
+        "count": 19,
+        "mean_ms": 185.54,
+        "median_ms": 183.39,
+        "quiet_count": 16,
+        "quiet_ms": 186.52,
+        "wall_ms": 186.02,
+        "wall_s": 3.534
+      }
+    },
+    {
+      "scene": 3,
+      "encounter": 8,
+      "action": "down",
+      "apple": {
+        "count": 6,
+        "mean_ms": 140.31,
+        "median_ms": 125.87,
+        "quiet_count": 5,
+        "quiet_ms": 133.67,
+        "wall_ms": 213.81,
+        "wall_s": 1.283
+      },
+      "gt": {
+        "count": 6,
+        "mean_ms": 146.86,
+        "median_ms": 141.71,
+        "quiet_count": 5,
+        "quiet_ms": 140.04,
+        "wall_ms": 225.07,
+        "wall_s": 1.35
+      }
+    },
+    {
+      "scene": 3,
+      "encounter": 8,
+      "action": "duel",
+      "apple": {
+        "count": 203,
+        "mean_ms": 171.05,
+        "median_ms": 155.82,
+        "quiet_count": 171,
+        "quiet_ms": 175.58,
+        "wall_ms": 183.16,
+        "wall_s": 37.181
+      },
+      "gt": {
+        "count": 203,
+        "mean_ms": 175.19,
+        "median_ms": 166.72,
+        "quiet_count": 171,
+        "quiet_ms": 170.72,
+        "wall_ms": 188.98,
+        "wall_s": 38.362
+      }
+    },
+    {
+      "scene": 3,
+      "encounter": 8,
+      "action": "travel",
+      "apple": {
+        "count": 18,
+        "mean_ms": 172.66,
+        "median_ms": 178.23,
+        "quiet_count": 15,
+        "quiet_ms": 172.1,
+        "wall_ms": 173.09,
+        "wall_s": 3.116
+      },
+      "gt": {
+        "count": 18,
+        "mean_ms": 171.77,
+        "median_ms": 166.72,
+        "quiet_count": 15,
+        "quiet_ms": 172.28,
+        "wall_ms": 172.28,
+        "wall_s": 3.101
+      }
+    },
+    {
+      "scene": 3,
+      "encounter": 9,
+      "action": "down",
+      "apple": {
+        "count": 6,
+        "mean_ms": 98.91,
+        "median_ms": 98.81,
+        "quiet_count": 5,
+        "quiet_ms": 101.58,
+        "wall_ms": 172.41,
+        "wall_s": 1.034
+      },
+      "gt": {
+        "count": 6,
+        "mean_ms": 105.18,
+        "median_ms": 100.03,
+        "quiet_count": 5,
+        "quiet_ms": 100.03,
+        "wall_ms": 183.39,
+        "wall_s": 1.1
+      }
+    },
+    {
+      "scene": 3,
+      "encounter": 9,
+      "action": "duel",
+      "apple": {
+        "count": 240,
+        "mean_ms": 173.2,
+        "median_ms": 173.88,
+        "quiet_count": 191,
+        "quiet_ms": 176.31,
+        "wall_ms": 186.66,
+        "wall_s": 44.799
+      },
+      "gt": {
+        "count": 240,
+        "mean_ms": 176.76,
+        "median_ms": 166.72,
+        "quiet_count": 191,
+        "quiet_ms": 174.31,
+        "wall_ms": 192.35,
+        "wall_s": 46.165
+      }
+    },
+    {
+      "scene": 3,
+      "encounter": 9,
+      "action": "travel",
+      "apple": {
+        "count": 18,
+        "mean_ms": 168.47,
+        "median_ms": 174.88,
+        "quiet_count": 15,
+        "quiet_ms": 167.32,
+        "wall_ms": 168.9,
+        "wall_s": 3.04
+      },
+      "gt": {
+        "count": 18,
+        "mean_ms": 168.06,
+        "median_ms": 166.72,
+        "quiet_count": 15,
+        "quiet_ms": 167.83,
+        "wall_ms": 168.57,
+        "wall_s": 3.034
+      }
+    },
+    {
+      "scene": 3,
+      "encounter": 10,
+      "action": "down",
+      "apple": {
+        "count": 6,
+        "mean_ms": 116.43,
+        "median_ms": 115.9,
+        "quiet_count": 5,
+        "quiet_ms": 118.2,
+        "wall_ms": 189.93,
+        "wall_s": 1.14
+      },
+      "gt": {
+        "count": 6,
+        "mean_ms": 121.85,
+        "median_ms": 116.7,
+        "quiet_count": 5,
+        "quiet_ms": 116.7,
+        "wall_ms": 200.06,
+        "wall_s": 1.2
+      }
+    },
+    {
+      "scene": 3,
+      "encounter": 10,
+      "action": "duel",
+      "apple": {
+        "count": 247,
+        "mean_ms": 159.26,
+        "median_ms": 147.45,
+        "quiet_count": 175,
+        "quiet_ms": 164.9,
+        "wall_ms": 171.33,
+        "wall_s": 42.319
+      },
+      "gt": {
+        "count": 247,
+        "mean_ms": 162.49,
+        "median_ms": 166.72,
+        "quiet_count": 176,
+        "quiet_ms": 161.23,
+        "wall_ms": 176.57,
+        "wall_s": 43.614
+      }
+    },
+    {
+      "scene": 3,
+      "encounter": 10,
+      "action": "travel",
+      "apple": {
+        "count": 18,
+        "mean_ms": 191.3,
+        "median_ms": 178.19,
+        "quiet_count": 15,
+        "quiet_ms": 184.28,
+        "wall_ms": 191.74,
+        "wall_s": 3.451
+      },
+      "gt": {
+        "count": 18,
+        "mean_ms": 191.21,
+        "median_ms": 190.16,
+        "quiet_count": 15,
+        "quiet_ms": 190.06,
+        "wall_ms": 191.73,
+        "wall_s": 3.451
+      }
+    },
+    {
+      "scene": 3,
+      "encounter": 11,
+      "action": "down",
+      "apple": {
+        "count": 6,
+        "mean_ms": 151.58,
+        "median_ms": 152.06,
+        "quiet_count": 5,
+        "quiet_ms": 152.98,
+        "wall_ms": 225.08,
+        "wall_s": 1.35
+      },
+      "gt": {
+        "count": 6,
+        "mean_ms": 157.98,
+        "median_ms": 150.05,
+        "quiet_count": 5,
+        "quiet_ms": 150.05,
+        "wall_ms": 236.19,
+        "wall_s": 1.417
+      }
+    },
+    {
+      "scene": 3,
+      "encounter": 11,
+      "action": "duel",
+      "apple": {
+        "count": 199,
+        "mean_ms": 180.89,
+        "median_ms": 178.88,
+        "quiet_count": 161,
+        "quiet_ms": 182.41,
+        "wall_ms": 192.61,
+        "wall_s": 38.329
+      },
+      "gt": {
+        "count": 199,
+        "mean_ms": 184.78,
+        "median_ms": 183.39,
+        "quiet_count": 161,
+        "quiet_ms": 184.22,
+        "wall_ms": 198.39,
+        "wall_s": 39.479
+      }
+    },
+    {
+      "scene": 3,
+      "encounter": 11,
+      "action": "gate",
+      "apple": {
+        "count": 86,
+        "mean_ms": 166.56,
+        "median_ms": 165.56,
+        "quiet_count": 69,
+        "quiet_ms": 166.72,
+        "wall_ms": 167.89,
+        "wall_s": 14.438
+      },
+      "gt": {
+        "count": 86,
+        "mean_ms": 166.73,
+        "median_ms": 166.72,
+        "quiet_count": 69,
+        "quiet_ms": 166.72,
+        "wall_ms": 168.46,
+        "wall_s": 14.488
+      }
+    },
+    {
+      "scene": 4,
+      "encounter": 12,
+      "action": "door",
+      "apple": {
+        "count": 36,
+        "mean_ms": 205.7,
+        "median_ms": 223.04,
+        "quiet_count": 27,
+        "quiet_ms": 197.74,
+        "wall_ms": 209.62,
+        "wall_s": 7.546
+      },
+      "gt": {
+        "count": 23,
+        "mean_ms": 210.96,
+        "median_ms": 200.06,
+        "quiet_count": 16,
+        "quiet_ms": 211.53,
+        "wall_ms": 218.19,
+        "wall_s": 5.018
+      }
+    },
+    {
+      "scene": 4,
+      "encounter": 12,
+      "action": "down",
+      "apple": {
+        "count": 6,
+        "mean_ms": 139.52,
+        "median_ms": 139.88,
+        "quiet_count": 5,
+        "quiet_ms": 141.02,
+        "wall_ms": 213.01,
+        "wall_s": 1.278
+      },
+      "gt": {
+        "count": 6,
+        "mean_ms": 146.86,
+        "median_ms": 141.71,
+        "quiet_count": 5,
+        "quiet_ms": 140.04,
+        "wall_ms": 225.07,
+        "wall_s": 1.35
+      }
+    },
+    {
+      "scene": 4,
+      "encounter": 12,
+      "action": "duel",
+      "apple": {
+        "count": 277,
+        "mean_ms": 160.09,
+        "median_ms": 163.88,
+        "quiet_count": 223,
+        "quiet_ms": 159.04,
+        "wall_ms": 169.3,
+        "wall_s": 46.896
+      },
+      "gt": {
+        "count": 277,
+        "mean_ms": 164.35,
+        "median_ms": 166.72,
+        "quiet_count": 223,
+        "quiet_ms": 163.28,
+        "wall_ms": 175.21,
+        "wall_s": 48.532
+      }
+    },
+    {
+      "scene": 4,
+      "encounter": 12,
+      "action": "travel",
+      "apple": {
+        "count": 13,
+        "mean_ms": 214.77,
+        "median_ms": 205.92,
+        "quiet_count": 12,
+        "quiet_ms": 205.42,
+        "wall_ms": 248.69,
+        "wall_s": 3.233
+      },
+      "gt": {
+        "count": 25,
+        "mean_ms": 215.73,
+        "median_ms": 216.74,
+        "quiet_count": 22,
+        "quiet_ms": 213.7,
+        "wall_ms": 234.74,
+        "wall_s": 5.869
+      }
+    },
+    {
+      "scene": 4,
+      "encounter": 13,
+      "action": "door",
+      "apple": {
+        "count": 20,
+        "mean_ms": 211.93,
+        "median_ms": 210.63,
+        "quiet_count": 17,
+        "quiet_ms": 212.35,
+        "wall_ms": 232.76,
+        "wall_s": 4.655
+      },
+      "gt": {
+        "count": 20,
+        "mean_ms": 217.84,
+        "median_ms": 216.74,
+        "quiet_count": 17,
+        "quiet_ms": 216.74,
+        "wall_ms": 240.08,
+        "wall_s": 4.802
+      }
+    },
+    {
+      "scene": 4,
+      "encounter": 13,
+      "action": "down",
+      "apple": {
+        "count": 6,
+        "mean_ms": 213.85,
+        "median_ms": 214.35,
+        "quiet_count": 5,
+        "quiet_ms": 215.26,
+        "wall_ms": 287.35,
+        "wall_s": 1.724
+      },
+      "gt": {
+        "count": 6,
+        "mean_ms": 219.11,
+        "median_ms": 216.74,
+        "quiet_count": 5,
+        "quiet_ms": 213.4,
+        "wall_ms": 297.32,
+        "wall_s": 1.784
+      }
+    },
+    {
+      "scene": 4,
+      "encounter": 13,
+      "action": "duel",
+      "apple": {
+        "count": 145,
+        "mean_ms": 244.34,
+        "median_ms": 242.69,
+        "quiet_count": 102,
+        "quiet_ms": 246.33,
+        "wall_ms": 258.86,
+        "wall_s": 37.535
+      },
+      "gt": {
+        "count": 145,
+        "mean_ms": 249.2,
+        "median_ms": 250.08,
+        "quiet_count": 102,
+        "quiet_ms": 247.96,
+        "wall_ms": 266.06,
+        "wall_s": 38.579
+      }
+    },
+    {
+      "scene": 4,
+      "encounter": 13,
+      "action": "travel",
+      "apple": {
+        "count": 13,
+        "mean_ms": 202.41,
+        "median_ms": 193.48,
+        "quiet_count": 12,
+        "quiet_ms": 193.06,
+        "wall_ms": 236.34,
+        "wall_s": 3.072
+      },
+      "gt": {
+        "count": 13,
+        "mean_ms": 204.78,
+        "median_ms": 200.06,
+        "quiet_count": 11,
+        "quiet_ms": 201.58,
+        "wall_ms": 241.1,
+        "wall_s": 3.134
+      }
+    },
+    {
+      "scene": 4,
+      "encounter": 14,
+      "action": "door",
+      "apple": {
+        "count": 7,
+        "mean_ms": 209.8,
+        "median_ms": 210.27,
+        "quiet_count": 7,
+        "quiet_ms": 209.8,
+        "wall_ms": 209.8,
+        "wall_s": 1.469
+      },
+      "gt": {
+        "count": 7,
+        "mean_ms": 223.88,
+        "median_ms": 216.74,
+        "quiet_count": 7,
+        "quiet_ms": 223.88,
+        "wall_ms": 223.88,
+        "wall_s": 1.567
+      }
+    },
+    {
+      "scene": 4,
+      "encounter": 14,
+      "action": "down",
+      "apple": {
+        "count": 6,
+        "mean_ms": 201.82,
+        "median_ms": 202.29,
+        "quiet_count": 5,
+        "quiet_ms": 203.34,
+        "wall_ms": 285.56,
+        "wall_s": 1.713
+      },
+      "gt": {
+        "count": 6,
+        "mean_ms": 209.33,
+        "median_ms": 200.06,
+        "quiet_count": 5,
+        "quiet_ms": 200.06,
+        "wall_ms": 300.1,
+        "wall_s": 1.801
+      }
+    },
+    {
+      "scene": 4,
+      "encounter": 14,
+      "action": "duel",
+      "apple": {
+        "count": 149,
+        "mean_ms": 243.98,
+        "median_ms": 244.44,
+        "quiet_count": 113,
+        "quiet_ms": 245.77,
+        "wall_ms": 260.68,
+        "wall_s": 38.842
+      },
+      "gt": {
+        "count": 149,
+        "mean_ms": 249.63,
+        "median_ms": 250.08,
+        "quiet_count": 113,
+        "quiet_ms": 247.57,
+        "wall_ms": 269.1,
+        "wall_s": 40.096
+      }
+    },
+    {
+      "scene": 4,
+      "encounter": 14,
+      "action": "travel",
+      "apple": {
+        "count": 13,
+        "mean_ms": 202.42,
+        "median_ms": 193.63,
+        "quiet_count": 12,
+        "quiet_ms": 193.06,
+        "wall_ms": 236.34,
+        "wall_s": 3.072
+      },
+      "gt": {
+        "count": 13,
+        "mean_ms": 204.78,
+        "median_ms": 200.06,
+        "quiet_count": 11,
+        "quiet_ms": 201.58,
+        "wall_ms": 241.1,
+        "wall_s": 3.134
+      }
+    },
+    {
+      "scene": 4,
+      "encounter": 15,
+      "action": "door",
+      "apple": {
+        "count": 7,
+        "mean_ms": 211.63,
+        "median_ms": 212.08,
+        "quiet_count": 7,
+        "quiet_ms": 211.63,
+        "wall_ms": 211.63,
+        "wall_s": 1.481
+      },
+      "gt": {
+        "count": 7,
+        "mean_ms": 226.26,
+        "median_ms": 216.74,
+        "quiet_count": 7,
+        "quiet_ms": 226.26,
+        "wall_ms": 226.26,
+        "wall_s": 1.584
+      }
+    },
+    {
+      "scene": 4,
+      "encounter": 15,
+      "action": "down",
+      "apple": {
+        "count": 6,
+        "mean_ms": 202.28,
+        "median_ms": 201.95,
+        "quiet_count": 5,
+        "quiet_ms": 203.5,
+        "wall_ms": 275.78,
+        "wall_s": 1.655
+      },
+      "gt": {
+        "count": 6,
+        "mean_ms": 207.99,
+        "median_ms": 200.06,
+        "quiet_count": 5,
+        "quiet_ms": 200.06,
+        "wall_ms": 286.2,
+        "wall_s": 1.717
+      }
+    },
+    {
+      "scene": 4,
+      "encounter": 15,
+      "action": "duel",
+      "apple": {
+        "count": 160,
+        "mean_ms": 240.36,
+        "median_ms": 238.15,
+        "quiet_count": 116,
+        "quiet_ms": 241.57,
+        "wall_ms": 256.15,
+        "wall_s": 40.984
+      },
+      "gt": {
+        "count": 160,
+        "mean_ms": 244.98,
+        "median_ms": 233.41,
+        "quiet_count": 118,
+        "quiet_ms": 242.31,
+        "wall_ms": 263.42,
+        "wall_s": 42.147
+      }
+    },
+    {
+      "scene": 4,
+      "encounter": 16,
+      "action": "hawk",
+      "apple": {
+        "count": 97,
+        "mean_ms": 250.03,
+        "median_ms": 246.51,
+        "quiet_count": 53,
+        "quiet_ms": 250.51,
+        "wall_ms": 279.11,
+        "wall_s": 27.073
+      },
+      "gt": {
+        "count": 97,
+        "mean_ms": 250.71,
+        "median_ms": 250.08,
+        "quiet_count": 54,
+        "quiet_ms": 245.76,
+        "wall_ms": 283.6,
+        "wall_s": 27.509
+      }
+    },
+    {
+      "scene": 5,
+      "encounter": 17,
+      "action": "down",
+      "apple": {
+        "count": 5,
+        "mean_ms": 189.66,
+        "median_ms": 191.92,
+        "quiet_count": 4,
+        "quiet_ms": 192.56,
+        "wall_ms": 277.86,
+        "wall_s": 1.389
+      },
+      "gt": {
+        "count": 21,
+        "mean_ms": 192.28,
+        "median_ms": 183.39,
+        "quiet_count": 19,
+        "quiet_ms": 189.53,
+        "wall_ms": 392.98,
+        "wall_s": 8.253
+      }
+    },
+    {
+      "scene": 5,
+      "encounter": 17,
+      "action": "duel",
+      "apple": {
+        "count": 83,
+        "mean_ms": 196.15,
+        "median_ms": 194.24,
+        "quiet_count": 56,
+        "quiet_ms": 197.77,
+        "wall_ms": 201.57,
+        "wall_s": 16.731
+      },
+      "gt": {
+        "count": 188,
+        "mean_ms": 201.61,
+        "median_ms": 200.06,
+        "quiet_count": 142,
+        "quiet_ms": 200.77,
+        "wall_ms": 215.67,
+        "wall_s": 40.546
+      }
+    },
+    {
+      "scene": 5,
+      "encounter": 17,
+      "action": "duel-pre-965",
+      "apple": {
+        "count": 963,
+        "mean_ms": 229.38,
+        "median_ms": 229.3,
+        "quiet_count": 649,
+        "quiet_ms": 231.26,
+        "wall_ms": 233.51,
+        "wall_s": 224.87
+      },
+      "gt": {
+        "count": 0
+      }
+    },
+    {
+      "scene": 5,
+      "encounter": 17,
+      "action": "princess",
+      "apple": {
+        "count": 41,
+        "mean_ms": 195.84,
+        "median_ms": 189.17,
+        "quiet_count": 32,
+        "quiet_ms": 194.05,
+        "wall_ms": 287.45,
+        "wall_s": 11.786
+      },
+      "gt": {
+        "count": 35,
+        "mean_ms": 196.11,
+        "median_ms": 200.06,
+        "quiet_count": 28,
+        "quiet_ms": 195.9,
+        "wall_ms": 196.73,
+        "wall_s": 6.886
+      }
+    }
+  ]
+}

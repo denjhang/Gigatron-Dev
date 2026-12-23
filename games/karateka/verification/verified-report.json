@@ -1,0 +1,164 @@
+{
+  "gt1": "8303a5af9b64c444e786df2b4db74762077ae25514ed7ae742179a1364ee94dc",
+  "sd": "20d86821485d14ce9dd10afd79f3a30d5ac1f2e802ef46d4feae6e4d1876e284",
+  "rom": "3b3be025f31b1e9158d61b37ef7393e4fcd536f43ce89e707823c307e43c1e59",
+  "manual": false,
+  "commits": 4412,
+  "refreshes": 65455,
+  "first": 5495,
+  "last": 63289,
+  "gateActions": 1231,
+  "gateCues": 398,
+  "palaceActions": 977,
+  "palaceCues": 385,
+  "physicalScans": 4412,
+  "lifeMeterPatterns": 216,
+  "edgeChecks": 1293,
+  "cliffActions": 1955,
+  "cliffCues": 683,
+  "cliffMatchedOriginalCues": 683,
+  "firstKiai": {
+    "apple": [
+      2,
+      31,
+      23
+    ],
+    "commit": 23,
+    "scan": 6121
+  },
+  "sharedTowerTheme": {
+    "apple": [
+      0,
+      233,
+      0
+    ],
+    "gtBeforeFirstFlip": [
+      1,
+      0
+    ]
+  },
+  "retiredAttractPages": [
+    345,
+    511
+  ],
+  "cueDifferences": {
+    "theme shared with tower": 1,
+    "replaced attract loop": 37,
+    "different triggers": 111,
+    "unpaired Apple page": 271
+  },
+  "firstDivergence": [
+    5,
+    1
+  ],
+  "openingPages": 339,
+  "openingScans": 4687,
+  "otherMoviePages": 222,
+  "movieErrors": 0,
+  "audioTriggers": 1563,
+  "dacLines": 4991549,
+  "dacErrors": 0,
+  "campaignMusic": [
+    0,
+    2,
+    4,
+    7,
+    38,
+    4,
+    4,
+    4,
+    4,
+    4,
+    4,
+    8,
+    9,
+    4,
+    7,
+    39,
+    4,
+    4,
+    4,
+    4,
+    8,
+    9,
+    10,
+    4,
+    4,
+    4,
+    4,
+    4,
+    14,
+    12,
+    13,
+    15
+  ],
+  "mixedByScreen": {},
+  "differentLines": 0,
+  "spanSeconds": 963.5467,
+  "appleTiming": {
+    "paired": {
+      "intervals": 4150,
+      "appleSeconds": 803.7687,
+      "gtSeconds": 826.6228,
+      "appleUpdatesPerSecond": 5.1632,
+      "gtUpdatesPerSecond": 5.0204,
+      "gtToAppleDuration": 1.0284,
+      "slowerGTIntervals": 2350
+    },
+    "duel": {
+      "intervals": 3500,
+      "appleSeconds": 639.3998,
+      "gtSeconds": 657.8584,
+      "appleUpdatesPerSecond": 5.4739,
+      "gtUpdatesPerSecond": 5.3203,
+      "gtToAppleDuration": 1.0289,
+      "slowerGTIntervals": 1993
+    },
+    "unpaired": 261,
+    "byScene": {
+      "2": {
+        "intervals": 1947,
+        "appleSeconds": 332.3186,
+        "gtSeconds": 340.318,
+        "appleUpdatesPerSecond": 5.8588,
+        "gtUpdatesPerSecond": 5.7211,
+        "gtToAppleDuration": 1.0241,
+        "slowerGTIntervals": 1090
+      },
+      "3": {
+        "intervals": 1227,
+        "appleSeconds": 237.0176,
+        "gtSeconds": 244.1608,
+        "appleUpdatesPerSecond": 5.1768,
+        "gtUpdatesPerSecond": 5.0254,
+        "gtToAppleDuration": 1.0301,
+        "slowerGTIntervals": 704
+      },
+      "4": {
+        "intervals": 976,
+        "appleSeconds": 234.4325,
+        "gtSeconds": 242.144,
+        "appleUpdatesPerSecond": 4.1632,
+        "gtUpdatesPerSecond": 4.0307,
+        "gtToAppleDuration": 1.0329,
+        "slowerGTIntervals": 556
+      }
+    }
+  },
+  "longAudioSeconds": 116.9605,
+  "completeActionScans": 4412,
+  "changedActions": 4384,
+  "changedActionFPS": 4.5499,
+  "p95ActionMs": 333.141,
+  "eventsLate": 25,
+  "fullFPS": 4.5779,
+  "duelFPS": 5.2205,
+  "audit": {
+    "noGT": 1019,
+    "diff": 4966,
+    "equal": 7,
+    "suspect": 0,
+    "scanDiff": 0,
+    "noStable": 0
+  }
+}

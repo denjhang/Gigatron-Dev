@@ -1,0 +1,25 @@
+<!doctype html><html lang="zh"><meta charset="UTF-8"><title>Karateka | 双机逐帧对拍</title>
+<style>
+*{box-sizing:border-box}body{margin:22px auto;max-width:1320px;padding:0 22px;background:#0b1019;color:#e1e8f3;font:15px system-ui}
+header,nav,.tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header{justify-content:space-between}
+h1{font-size:21px;margin:0}h2{font-size:15px;margin:0;font-weight:500;color:#79d3e2}section{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:16px 0 6px}
+canvas{display:block;width:100%;aspect-ratio:4/3;background:black;image-rendering:pixelated;margin:8px 0;border:1px solid #3b485c}
+small,output,#log{color:#99acc8;font:14px monospace}output{line-height:1.6}button,select,input{background:#182336;color:#eff5ff;border:1px solid #33445a;border-radius:6px;padding:8px 12px;font-size:14px}
+button{cursor:pointer}button:hover{border-color:#72cad9}button.primary{background:#e2a65c;border-color:#e2a65c;color:#080d12}
+footer{line-height:1.7;color:#9caec5}nav{margin:12px 0}#log{color:#fcc989}a{color:#73d6e6}
+</style>
+<header><h1>Karateka　双机逐帧对拍</h1><div class="tools">
+<select id="version" aria-label="GT 版本"><option value="sd">Mode 2 · SD 完整片头</option><option value="m2">Mode 2 测试版</option><option value="baseline">上一版 Mode 3</option></select>
+<button id="boot">片头重启</button><button id="fight">手动首战</button><select id="gate" aria-label="闸门接手位置"><option value="3">守卫入场 · 3</option><option value="245">飞鹰俯冲 · 245</option><option value="1214">接近闸门 · 1214</option><option value="1230">落闸前 · 1230</option></select><button id="resume">手动闸门</button><a href="gt/index_128k.html?gt1=karateka-sd.gt1">独立 GT ↗</a><a href="frames.html">检查全部帧 ↗</a></div></header>
+<section><article><h2>APPLE II　原盘程序 · Apple2js</h2><canvas id="left" width="560" height="192"></canvas><output id="as"></output></article>
+<article><h2>GIGATRON　标准 128K7S8 · VGA 引脚</h2><canvas id="right" width="160" height="120"></canvas><output id="gs"></output></article></section>
+<nav><button class="primary" id="run">连续运行</button><button id="chapter">进入故事概要</button><button id="up">↑ 回卷</button><button id="down">↓ 加速</button><button id="both">双方各走一帧</button><button id="astep">Apple 翻页</button><button id="gstep">GT 动作帧</button><button id="vga">GT 刷新</button>
+<button id="audio">开启 GT 声音</button><small id="level"></small>
+<label><input type="checkbox" id="raw">显示暗扫描线</label><span id="log">加载中</span></nav>
+<nav id="pad"></nav>
+<details><summary>复听首战喊声 · 实际 GT 扫描输出 / Apple II 原盘</summary>
+<nav>GT · 首战第 23 次提交（含前后各 80 毫秒） <audio controls preload="none" src="pair/edges-kiai.wav"></audio>
+Apple II · 原盘 <audio controls preload="none" src="apple23.wav"></audio></nav></details>
+<footer>按右键起跑，空格同时按下 A+B，停步并切换架势，格斗时按左右键移动。Q / A / Z 出拳，W / S / X 出腿。暂停时点击招式后，两台机器各执行一次动作。连续运行时可按住方向键。<br>
+片头按空格进入概要，再按进入月下塔楼。按住 ↑ 回卷，↓ 加速。左侧片头按 GT 进度显示原盘 HGR 快照。月下塔楼之后依次播放反派、公主和攀崖镜头，按键不会略过。战斗画面连续运行 5 秒无人输入会进入 DEMO PLAY。“手动闸门”载入原盘与 GT 手柄路线的双机存档。各走一帧按翻页与提交分开计数，动作单步用提交时的模拟器副本预扫一整次 VGA，避免消耗下一次输入。GT 刷新可单独查看当前实扫。声音来自右侧 GT 的 OUTX，连续运行和单步均可听。「手动首战」从月下塔楼播放到可操作时暂停。向右跑到守卫前可听到喊声。</footer>
+<script type="module" src="pair.mjs"></script></html>
