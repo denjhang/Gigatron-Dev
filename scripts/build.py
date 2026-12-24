@@ -168,6 +168,8 @@ def main():
             shutil.copyfile(ROOT / 'examples/scrolling-test/scrolling.c', work / 'scrolling.c')
             name, overlay, sources = 'scrolling', None, ['scrolling.c']
         compile_gt1(cc, work, name, overlay, sources, args.target == 'music')
+        if args.target == 'aleste':
+            compile_gt1(cc, work, 'aleste-1-standard', overlay, ['main.c', 'engine-standard.s'])
 
 
 def build_volumes(cc, demo, pack, volumes, target):
@@ -326,7 +328,7 @@ def compile_gt1(cc, work, name, overlay, sources, music=False, tracks=None):
     diagnostics, _, report = result.stdout.partition(b'\nFragment map')
     if diagnostics.strip():
         sys.stdout.buffer.write(diagnostics.rstrip() + b'\n')
-    if name == 'aleste-1':
+    if name in ('aleste-1', 'aleste-1-standard'):
         with gt1.open('ab') as stream:
             stream.write((work / 'music.bank').read_bytes())
     digest = hashlib.sha256(gt1.read_bytes()).hexdigest()

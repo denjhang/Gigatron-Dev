@@ -42,7 +42,7 @@ signed char drift[BULLETS];
 typedef struct { byte x,y; } Dot;
 typedef struct { byte x,y,kind,age,blast,hp,delay; signed char dx; } Enemy;
 Dot fire[SHOTS], balls[BULLETS], item;
-extern void mend(void),bolts(void),linked_arm(void);
+extern void mend(void),bolts(void),linked_arm(void),repairIf(void);
 Enemy foe[FOES] __attribute__((org(0xece0)));
 const byte *ships[] = {0,zako1,zako2,zako3,zako4,zako5_0,zako6,zako7,zako8,zako9_0,hodai_base};
 static const byte *arms[]={arm1_0,arm2c,arm8b,arm1_0,arm1_0,arm6a,arm7,arm8a};
@@ -277,13 +277,12 @@ static void remove_arm(Arm *a)
     }
 }
 
-extern Arm *arm_contact(unsigned,unsigned,unsigned);
-byte arm_hit(byte x,byte y,byte radius)
+/* Only a live secondary hit returns from the vCPU scan through C.
+   Keep weapon-specific consumption and the energy reset in one place. */
+unsigned resolve_arm(Arm *a,unsigned damage)
 {
-    Arm *a=arm_contact(x,y,radius);
-    if(!a)return 0;
     if(weapon==1 || weapon==5 || weapon==6)remove_arm(a);
-    return 1;
+    return damage+1;
 }
 
 static void home_in(Arm *a)
@@ -420,12 +419,7 @@ static void launch(byte keys,byte step)
     lastFire=fireSerial;
 }
 
-extern int hit_shot(unsigned,unsigned);
-static byte hit(byte x,byte y)
-{
-    byte damage=hit_shot(x,y);
-    return damage+arm_hit(x,y,8);
-}
+extern unsigned hit(unsigned x,unsigned y);
 
 static void encounter(byte which)
 {
@@ -528,62 +522,22 @@ static void wave(Enemy *e)
     spawn=burst?20:k==2?1:30-level+roll()%12;
 }
 
+extern unsigned move_foe(Enemy *e);
 static void enemies(void)
 {
-    byte i,k,damage,active=0;
+    byte k,damage,active=0;
     Enemy *e;
     if(spawn && --spawn && !(foe[0].age | foe[1].age | foe[2].age | foe[3].age) && sequence<63)return;
-    for(i=0,e=foe;i<FOES;i++,e++){
+    for(e=foe;e<foe+FOES;e++){
         if(!e->age){
             if(spawn || (sequence>=63 && !burst))continue;
             wave(e);
             if(!e->age)continue;
         }
-        ++active;
+        active=1;
         if(e->blast){if(++e->blast>5)e->age=0;continue;}
-        k=e->kind;
-        if(k!=1)++e->age;
-        switch(k){
-        case 1:{
-            unsigned delta=(byte)e->dx+(e->age&31);
-            e->y+=delta>>5;
-            e->age=32|(delta&31);
-            break;
-        }
-        case 2:{
-            /* 2 * .65 * 7/8 = 1 + 11/80. One unit was added above. */
-            byte step=1;
-            e->age+=10;
-            if(e->age>80){e->age-=80;++step;}
-            e->y+=step;
-            e->x+=e->dx<0?-step:step;
-            break;
-        }
-        case 3:case 5:case 9:
-            if(e->age<17)e->y+=3;
-            else if(e->age>26)e->y-=2;
-            if(k==5)e->x+=px>e->x?1:-1;
-            break;
-        case 4:
-            /* 3 horizontally and 1/2 vertically before p() and scaling. */
-            {
-                static const byte stride[]={2,2,1,2,2,1,2};
-                byte step;
-                if(e->age==8)e->age=1;
-                step=stride[e->age-1];
-                if(e->dx>0){
-                    e->x+=step;
-                    if(e->x>=144){e->x=144;e->dx=-1;}
-                }else if(e->x<=step){e->x=0;e->dx=1;}
-                else e->x-=step;
-                if(e->age==1 || e->age==4)++e->y;
-            }
-            break;
-        case 6:case 10: e->y+=2;break;
-        case 7:++e->y;break;
-        default:e->y+=2;break;
-        }
-        if(e->x>144 || e->y>((k==2 || k==6 || k==10)?85:90)){e->age=0;continue;}
+        k=move_foe(e);
+        if(!k)continue;
         if(!--e->delay){
             if(k!=8 && e->y<=85)attack(e->x+6,e->y+15,k==7);
             e->delay=k==2?16:k==4?27+(roll()&3):reload[roll()>>5];
@@ -601,7 +555,11 @@ static void enemies(void)
                 award(reward[k]+(level==3?0:20*level));
             }
         }
-        if(!e->blast && close_to(px-e->x,py-e->y,7)){e->blast=1;hurt();}
+        /* In-bounds coordinates differ by at most 144. A byte
+           window handles both signs without widening each axis. */
+        if((byte)(e->x-px+6)<13 && (byte)(e->y-py+6)<13 && !e->blast){
+            e->blast=1;hurt();
+        }
     }
     if(!active && !burst && sequence==63 && lives)encounter(level==3?1+roll()%3:level+1);
 }
@@ -658,7 +616,8 @@ static void draw_arm(Arm *a)
     pose(shape,x,y);
 }
 static byte deadline,submitted;
-#define DEFER_PILOT 4
+#define PROBE_PILOT 64
+#define DEFER_PILOT 66
 #define BEAM_Y (*(volatile __near byte *)9)
 const unsigned scrollStep[]={0,34,68,102,137,171,205,239,273,307,341,375,410};
 static void render(void)
@@ -684,11 +643,16 @@ static void render(void)
                     number=1+(((roll()>>3)^drawSeed)&7);capsule=1;label_item();
                 }
             }
-            /* On stock, leave the lower third untouched until after
+            /* Leave the lowest poses (more on stock) untouched until after
                scrolling. Slots 0 and 1 belong to the pilot and item.
-               Before the item pass only 0 or 2 is a normal cursor. */
-            if(shadow || py<78)ready(px+1,py+1);
-            else used=DEFER_PILOT;
+               Probe while there is still time before the row change.
+               A hit during the probe requests a normal pass after it. */
+            if(py<78 || (shadow && py<88))ready(px+1,py+1);
+            else if(BEAM_Y<180){
+                used=PROBE_PILOT;
+                ready(px+1,py+1);
+                if(used==PROBE_PILOT)used=0;
+            }else used=DEFER_PILOT;
             if(early){
                 behind();
                 /* Flight saves and paints together. On the portable path,
@@ -701,7 +665,14 @@ static void render(void)
                 ++lastMusic;play_tick();
             }
             scroll(n,seam);
-            if(used==DEFER_PILOT){ready(px+1,py+1);used=0;}
+            if(used==DEFER_PILOT){
+                /* The beam has just returned to the top. Flight can
+                   use the single-sprite guard (32 is past all slots).
+                   Stock keeps the longer guard for overlapping layers. */
+                used=shadow?32:4;
+                ready(px+1,py+1);
+                used=0;
+            }
         }else{
             ready(px+1,py+1);
             if(early){behind();pilot();}
@@ -721,7 +692,8 @@ static void render(void)
     if(!early){
         pilot();
     }
-    if(redraw&2){mend();used=2;redraw=1;}
+    /* Repair both upper ships and pellets exposed by the pilot. */
+    if(redraw!=1){repairIf();used=2;}
     if(capsule && ground && saved[1])used=4;
     else if(item.y)pose(capsule?shot1a:number?pow_1:pow_c,item.x+(capsule?1:4),item.y+1);
     else if(saved[1])absent();else used=4;

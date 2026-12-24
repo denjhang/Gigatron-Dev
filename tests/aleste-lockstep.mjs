@@ -1,4 +1,4 @@
-// node tests/aleste-lockstep.mjs [comparison.gt1 comparison.rom] [--axes]
+// node tests/aleste-lockstep.mjs [comparison.gt1 comparison.rom] [--axes] [--pixels]
 // Same 320 movement steps on both ROMs. The real-time VGA tests remain
 // mandatory because this measures complete game updates, not flicker.
 import {createHash} from 'node:crypto';
@@ -11,7 +11,8 @@ const game=new URL('aleste-1.gt1',build);
 const stock=new URL('emulator/resources/gigatron.rom',build);
 const flight=new URL('rom-lab/flight.rom',build);
 const axes=process.argv.includes('--axes');
-const args=process.argv.slice(2).filter(a=>a!=='--axes');
+const pixels=process.argv.includes('--pixels');
+const args=process.argv.slice(2).filter(a=>a!=='--axes' && a!=='--pixels');
 const steps=axes?160:320;
 function direction(frame){
     // Travel diagonally through both limits before testing each pad
@@ -46,7 +47,7 @@ function replay(gtPath,romPath){
         for(let i=0;i<104200;i++)cpu.tick();
     }
     cpu.inReg=255;
-    const states=[],durations=[];
+    const states=[],durations=[],fields=[];
     let prev=0,last=0,key=0;
     const pad=s.soundZp+9;
     for(let clock=0;states.length<=steps;clock++){
@@ -63,18 +64,34 @@ function replay(gtPath,romPath){
         last=clock;
         key=direction(states.length);
         assert.ok(ram[s.lives] && !ram[s.title]);
+        // Hash the 160 visible columns in video-table order at each
+        // completed draw. This complements the live VGA coverage test.
+        if(pixels){
+            const field=createHash('sha256');
+            for(let y=8;y<120;y++){
+                const row=ram[256+y*2]<<8;
+                field.update(ram.subarray(row,row+160));
+            }
+            fields.push(field.digest('hex'));
+        }
         states.push(ranges.flatMap(([name,len])=>Array.from(ram.subarray(s[name],s[name]+len))));
     }
     const fps=steps*60*104200/durations.reduce((a,b)=>a+b);
     const hash=createHash('sha256').update(Buffer.from(states.flat())).digest('hex');
     console.log(map.sha256.slice(0,8),String(romPath).split('/').at(-1),
         fps.toFixed(3)+' FPS',hash.slice(0,12));
-    return states;
+    return {states,fields};
 }
 const gt=game;
 const expected=replay(gt,stock);
-function compare(states){
-    for(let i=0;i<states.length;i++)assert.deepEqual(states[i],expected[i],'state at frame '+i);
+function compare({states,fields}){
+    assert.equal(states.length,expected.states.length);
+    for(let i=0;i<states.length;i++)assert.deepEqual(states[i],expected.states[i],'state at frame '+i);
+    if(pixels){
+        assert.equal(fields.length,states.length);
+        for(let i=0;i<fields.length;i++)assert.equal(fields[i],expected.fields[i],'field at frame '+i);
+        console.log(fields.length+' playfields matched');
+    }
 }
 compare(replay(gt,flight));
 if(args[0]){

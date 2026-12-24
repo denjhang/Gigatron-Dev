@@ -235,7 +235,12 @@ def scope():
     def features():
         nohop();label('features')
         for i,b in enumerate(b'GTR\x01'):
-            LDWI(0x09f0+i);LUP(0);XORI(b);BNE('.stock')
+            LDWI(0x09f0+i)
+            # Keep the same instruction width and sprite addresses in both
+            # builds. A zero signature always selects the portable renderer.
+            if STANDARD_ONLY:LDI(0)
+            else:LUP(0)
+            XORI(b);BNE('.stock')
         # Legacy Compact advertises $ff. The lower capability bits alone
         # cannot identify a ROM with the matching compiled sprite masks.
         LDWI(0x09f4);LUP(0);XORI(255);BEQ('.compact')
@@ -249,7 +254,11 @@ def scope():
         LDWI(0x09f6);LUP(0);XORI(3);BNE('.noMove');LDWI(v('.swapCall')+1);DOKEI('fastSwap')
         label('.noMove');RET()
         label('.compact');MOVQB(255,'romPath');RET()
-        label('.stock');MOVQB(0,'romPath');RET()
+        label('.stock');MOVQB(0,'romPath')
+        # Patch the full-shot JEQ once. Its operand is the vPC before
+        # the fetch, with the two-byte increment confined to the low byte.
+        target=v('stock_round')
+        LDWI(v('.roundJump')+1);DOKEI((target&0xff00)|((target-2)&255));RET()
 
     def rotate():
         nohop();label('map_rows')
@@ -367,7 +376,7 @@ def scope():
         # the painter reaches its slot. Give it an extra scan margin.
         MOVIW(106+256*134,R18);LD('used');SUBW(R16);BLE('.hold')
         MOVIW(37+256*65,R18);LD('romPath');XORI(6);BEQ('.hold')
-        MOVIW(51+256*81,R18);BRA('.hold')
+        MOVIW(54+256*84,R18);BRA('.hold')
         label('.downWait')
         # A pellet uncovered by another sprite waits for its own pass.
         MOVIW(76+256*88,R18);LD('used');SUBW(R16);BLE('.hold')
@@ -400,8 +409,10 @@ def scope():
         MOVIW(162+256*218,R18);LDI(0);JEQ('.hold')
         label('small_ship');LD('shadow');BEQ('.stock_ship')
         MOVIW(52+256*86,R18);LDI(0);JEQ('.hold')
+        # Short, non-wrapping ships only. Hold through the last row
+        # plus a two-line margin, retaining the wider seam guard above.
         label('.stock_ship')
-        MOVIW(88+256*122,R18);LDI(0);JEQ('.hold')
+        MOVIW(80+256*114,R18);LDI(0);JEQ('.hold')
 
     def watch_beam():
         # R18 describes the exclusion window measured from the old
@@ -442,8 +453,8 @@ def scope():
         label('.scanLayers')
         LDW(R12);ADDWI(0xdfe0);STW(R18)
         MOVIW(0x00c0,R19)
-        LD(R16);SUBI(12);BLT('.midBox')
-        SUBI(8);BGE('.bulletCheck')
+        LD(R16);SUBI(20);BGE('.bulletCheck')
+        ADDI(8);BLT('.midBox')
         LD(R11+1);SUBI(32);BGE('.wideCheck')
         LD('extraArms');BNE('.wideCheck')
         BRA('.bulletCheck')
@@ -486,7 +497,14 @@ def scope():
         label('.checkY');LDSB(R14+1);BGE('.positiveY');ADDI(112)
         label('.positiveY');STW(R17);LD(R11+1);SUBW(R17);BGT('.touch')
         LD(R15+1);ADDW(R17);SUBI(112);BLE('.miss')
-        label('.touch');PUSH()
+        label('.touch')
+        # During a bottom-of-screen probe, defer any destructive work
+        # until the outgoing scan has finished.
+        LD('used');ANDI(64);BEQ('.take')
+        # Return through the saved caller of uncover, skipping the
+        # rest of the layer scan as soon as a single overlap is found.
+        MOVQB(66,'used');POP();RET()
+        label('.take');PUSH()
         # Bit 1 requests a pellet repair, bit 2 an enemy repair.
         LD(R13);SUBI(26);BLT('.lostShip')
         LDWI('redraw');PEEK();ORI(2);BRA('.request')
@@ -604,19 +622,32 @@ def scope():
         def draw():
             label('leaf'+str(page));PUSH()  # GLCC inter-page hops use vLR
             pos=2
+            # DOKEI and POKEQ preserve vAC. Reuse the previous store
+            # address until COPYN or the short-shot exit clobbers it.
+            cursor=None
             while raw[pos+2]:
                 x,y,n=raw[pos:pos+3]
                 tryhop(30)
                 if page in (SHOT,FORWARD) and y==7:
                     tag='.fullShot'+str(page)+'_'+str(pos)
                     LD(R9);SUBI(160);BLT(tag);POP();RET();label(tag)
-                LDWI(x+256*y);ADDW(R8)
-                if page in wrap_pages and y:
+                    cursor=None
+                at=x+256*y
+                if cursor is None:
+                    if at:LDWI(at);ADDW(R8)
+                    else:LDW(R8)
+                else:
+                    delta=at-cursor
+                    if not delta%256:ADDHI(delta//256)
+                    elif 0<delta<256:ADDI(delta)
+                    else:ADDWI(delta)
+                if page in wrap_pages and y and (cursor is None or cursor//256!=y):
                     tag='.wrap'+str(page)+'_'+str(pos)
                     BGE(tag);ADDHI(144);label(tag)
                 # Literal stores avoid setting up a span copy for the
                 # short fixed runs. Numbered badges change in RAM.
-                if 4<=n<=6 and page not in (149,153):
+                literal=n<=3 or (n<=6 and page not in (149,153))
+                if literal and n>=4:
                     for j in range(0,n,2):
                         if j:ADDI(2)
                         if j+1<n:DOKEI(raw[pos+3+j]+256*raw[pos+4+j])
@@ -628,6 +659,7 @@ def scope():
                         if n==3:ADDI(2);POKEQ(raw[pos+5])
                 else:
                     STW(T2);MOVIW((page<<8)+offset+pos+3,T3);COPYN(n)
+                cursor=at+((n-1)&~1) if literal else None
                 pos+=3+n
             POP();RET()
         return draw
@@ -765,31 +797,91 @@ def scope():
         label('.drawShip');LDI(0);JEQ('object')
 
     def arm_contact():
-        # P9 fall_target: walk the live records in place. Reject an
-        # empty slot before computing either radius. R8/R9 are bytes
-        # promoted to unsigned words, including clipped enemy pellets.
-        nohop();label('arm_contact')
-        MOVIW('orb',R11);LDWI('slots');PEEK();STW(R12)
+        # Enemy rounds test just the secondary pool. Other targets enter
+        # after the primary scan with its damage (zero or one) in R15.
+        nohop();label('arm_hit');MOVQW(0,R15)
+        label('.checkArm');MOVIW('orb',R11);LDWI('slots');PEEK();STW(R12)
         label('.testArm');DEEKV(R11);STW(R13);LD(R13+1);BEQ('.nextArm')
         for axis,origin,delta in [('rx',R8,0),('ry',R9,1)]:
             LDWI(axis);PEEK();ADDW(R10);STW(R14)
             LD(R13+delta);SUBW(origin);ADDW(R14);SUBI(1);BLT('.nextArm')
             SUBW(R14);SUBW(R14);ADDI(1);BGE('.nextArm')
-        LDW(R11);RET()
+        MOVW(R11,R8);MOVW(R15,R9);LDI(0);JEQ('resolve_arm')
         label('.nextArm');ADDSV(5,R11);DBNE(R12,'.testArm')
-        LDI(0);RET()
+        LDW(R15);RET()
 
     def hit_shot():
-        nohop();label('hit_shot')
-        LD(R8);SUBI(3);STW(R8);LD(R9);SUBI(12);STW(R9)
+        # Preserve the target in R8/R9 across both tests. Only consume
+        # the first main shot, then allow one secondary hit on the same tick.
+        nohop();label('hit')
+        LD(R8);SUBI(3);STW(R12);LD(R9);SUBI(12);STW(R13)
+        MOVQW(8,R10);MOVQW(0,R15)
         for j in range(3):
             skip='.miss'+str(j)
             LDWI(v('fire')+2*j);DEEK();STW(R11)
-            LD(R11+1);BEQ(skip);SUBW(R9);ANDI(255);SUBI(27);BGE(skip)
-            LD(R11);SUBW(R8);ANDI(255);SUBI(18);BGE(skip)
-            LDWI(v('fire')+2*j+1);POKEQ(0);LDI(1);RET()
+            LD(R11+1);BEQ(skip);SUBW(R13);ANDI(255);SUBI(27);BGE(skip)
+            LD(R11);SUBW(R12);ANDI(255);SUBI(18);BGE(skip)
+            LDWI(v('fire')+2*j+1);POKEQ(0);MOVQW(1,R15);BRA('.secondaryHit')
             label(skip)
-        LDI(0);RET()
+        label('.secondaryHit');LDI(0);JEQ('.checkArm')
+
+    def move_foe():
+        # e = {x,y,kind,age,blast,hp,delay,dx}. Keep the two front
+        # words live while stepping. X and Y always wrap independently.
+        nohop();label('move_foe')
+        DEEKV(R8);STW(R9);LDW(R8);ADDI(2);DEEK();STW(R10)
+        LDW(R8);ADDI(7);STW(R12)
+        LD(R10);SUBI(1);BEQ('.dive')
+        INC(R10+1);LD(R10);SUBI(2);BEQ('.diagonal')
+        SUBI(2);JEQ('foe_step')
+        LD(R10);SUBI(6);BEQ('.turret');SUBI(4);BEQ('.turret')
+        LD(R10);SUBI(3);BEQ('.hover');SUBI(2);BEQ('.hover')
+        SUBI(4);BEQ('.hover')
+        LD(R10);XORI(7);BEQ('.oneDown')
+        INC(R9+1)
+        label('.oneDown');INC(R9+1);LDI(0);JEQ('.clipFoe')
+        label('.turret');INC(R9+1);INC(R9+1);LDI(0);JEQ('.clipTall')
+        label('.hover');LD(R10+1);SUBI(17);BGE('.rise')
+        LD(R9+1);ADDI(3);ST(R9+1);BRA('.trackX')
+        label('.rise');SUBI(9);BLE('.trackX');LD(R9+1);SUBI(2);ST(R9+1)
+        label('.trackX');LD(R10);XORI(5);JNE('.clipFoe')
+        LD(R9);STW(R11);LDWI('px');PEEK();SUBW(R11);BLE('.trackLeft')
+        INC(R9);LDI(0);JEQ('.clipFoe')
+        label('.trackLeft');DEC(R9);LDI(0);JEQ('.clipFoe')
+        # Fixed-point dive speed, five fractional bits in age.
+        label('.dive');LD(R10+1);ANDI(31);STW(R11);PEEKV(R12);ADDW(R11);STW(R11)
+        ANDI(31);ORI(32);ST(R10+1)
+        LDW(R11);LSLW(3);STW(R11);LD(R11+1);ADDW(R9+1);ST(R9+1)
+        LDI(0);JEQ('.clipFoe')
+        # Diagonal formation advances 1 + 11/80 per step.
+        label('.diagonal');MOVQW(1,R13);LD(R10+1);ADDI(10);ST(R10+1)
+        SUBI(80);BLE('.diagonalX');ST(R10+1);INC(R13)
+        label('.diagonalX');LD(R9+1);ADDW(R13);ST(R9+1)
+        PEEKV(R12);ANDI(128);BNE('.diagLeft')
+        LD(R9);ADDW(R13);ST(R9);LDI(0);JEQ('.clipTall')
+        label('.diagLeft');LD(R9);SUBW(R13);ST(R9);LDI(0);JEQ('.clipTall')
+
+    def foe_step():
+        # Horizontal scout: seven-step stride and reflected edges.
+        nohop();label('foe_step')
+        LD(R10+1);XORI(8);BNE('.stride');MOVQB(1,R10+1)
+        label('.stride');LD(R10+1);SUBI(1);BEQ('.drop');SUBI(3);BNE('.goAcross')
+        label('.drop');INC(R9+1)
+        label('.goAcross');LD(R10+1);ADDWI(v('.strides')-1);PEEK();STW(R13)
+        PEEKV(R12);BEQ('.goLeft');ANDI(128);BNE('.goLeft')
+        LD(R9);ADDW(R13);ST(R9);SUBI(144);BLT('.clipFoe')
+        MOVQB(144,R9);LDW(R12);POKEQ(255);BRA('.clipFoe')
+        label('.goLeft');LD(R9);SUBW(R13);BLE('.bounce')
+        ST(R9);BRA('.clipFoe')
+        label('.bounce');MOVQB(0,R9);LDW(R12);POKEQ(1)
+        label('.clipFoe');LD(R9+1);SUBI(90);BRA('.clipY')
+        label('.clipTall');LD(R9+1);SUBI(85)
+        label('.clipY');BGT('.goneFoe');LD(R9);SUBI(144);BLE('.writeFoe')
+        label('.goneFoe');MOVQB(0,R10+1)
+        label('.writeFoe');LDW(R8);DOKEA(R9);ADDI(2);DOKEA(R10)
+        LD(R10+1);BEQ('.noFoe');LD(R10)
+        label('.noFoe');RET()
+        label('.strides');bytes(2,2,1,2,2,1,2)
 
     def rivals():
         nohop();label('rivals');PUSH()
@@ -909,6 +1001,36 @@ def scope():
         label('.cropPair');MOVIW('muzzle',R9);LDI(0);JEQ('object')
         label('.fullPair');MOVIW('forward',R9);LDI(0);JEQ('object')
 
+    def stock_round():
+        # As with P9's dedicated pellet painter, specialize the common
+        # size. Only full-size shots moving up the same column qualify.
+        # oldY - newY in [0,15] and oldY <= 114 keep both boxes in range.
+        assert RUNS[SHOT][1][:2]==[5,14]
+        # Crop changes, slot reuse and seam crossings use the general path.
+        nohop();label('stock_round')
+        LD(R8+1);STW(R11);LD('shift');ADDW(R11);SUBI(112);BGE('.shotY');ADDI(112)
+        label('.shotY');ADDI(16);ST(R8+1)
+        LD('used');STW(R16);LDXW(R16,'saved');STW(R12)
+        SUBW(R8);STW(R15);ANDI(255);JNE('stamp')
+        LD(R15+1);SUBI(16);JGE('stamp')
+        LD(R12+1);SUBI(114);JGT('stamp')
+        MOVIW(0x0e05,R11);LDXW(R16,'extent');XORW(R11);JNE('stamp')
+        PUSH();LD(R16);ADDI(2);ST('used')
+        # Same column, including any pellets layered on top.
+        LD(R15+1);ADDI(14);ST(R11+1);MOVW(R8,R12);CALLI('uncover')
+        LDXW(R16,'saved');STW(R12)
+        LD('shift');STW(R18);LD(R12+1);SUBW(R18);SUBI(16)
+        BGE('.shotLine');ADDI(112)
+        label('.shotLine');LSLW();ADDI(16);STW(R17)
+        # Shorter lead for this path, same 30-unit trailing guard.
+        MOVIW(40+256*70,R18);CALLI('watch_beam')
+        MOVW(R12,T2);LDXW(R16,'patches');STW(T3)
+        LDWI(0x0e05);BLIT()
+        # BLIT preserves T3. Save the new background in that same slot.
+        MOVW(T3,T2);MOVW(R8,T3);LDWI(0x0e05);BLIT()
+        LDW(R8);STXW(R16,'saved')
+        ADDSV(2,R9);POP();LDI(0);JEQ('leaf'+str(SHOT))
+
     def pellet(friendly):
         name='bullet' if friendly else 'pellet'
         nohop();label(name)
@@ -928,7 +1050,9 @@ def scope():
             label('.crop');MOVIW('tip',R9);LDI(0);JEQ('object')
             label('.fullRound')
         MOVIW('shot01_m' if friendly else 'tekidan0',R9)
-        LDI(0);JEQ('object')
+        LDI(0)
+        if friendly:label('.roundJump')
+        JEQ('object')
 
     # Use the portable run painter for the last explosion cel.
     # Its Flight mask remains available through the cartridge tag.
@@ -959,9 +1083,9 @@ def scope():
     for page,raw in RUNS.items():
         if page in portable:continue
         code.append(('CODE','leaf'+str(page),leaf(page,raw)))
-    for name in ('heat0','heat1','heat2','lastMusic','turn','grace','shotFraction','gunPhase','fxHold','lives','player_left','player_right','player_0','player_1','tip','forward','muzzle','paired','ground','shot1a','patches','fire','balls','drift','arm_hit','hurt','ships','blast','foe','redraw','px','py','shipX','shipY','orb','slots','rx','ry','arm1_0','weapon','power','shot01_m','tekidan0','twin','triple','saved','lastShape','extent','ringTable','phase','top','scrollFrac','scrollStep','speed'):
+    for name in ('heat0','heat1','heat2','lastMusic','turn','grace','shotFraction','gunPhase','fxHold','lives','player_left','player_right','player_0','player_1','tip','forward','muzzle','paired','ground','shot1a','patches','fire','balls','drift','resolve_arm','hurt','ships','blast','foe','redraw','px','py','shipX','shipY','orb','slots','rx','ry','arm1_0','weapon','power','shot01_m','tekidan0','twin','triple','saved','lastShape','extent','ringTable','phase','top','scrollFrac','scrollStep','speed'):
         code.append(('IMPORT',name))
-    for name,fn in [('prepare_flames',flames),('fly_shots',fly_shots),('linked_arm',linked_arm),('steer_ship',steer_ship),('step_balls',step_balls),('ball_hit',ball_hit),('pilot',pilot),('absent',absent),('ready',ready),('swap',swap),('retire',retire),('wait_upper',wait_upper),('watch_beam',watch_beam),('uncover',uncover),('overlap',overlap),('cascade',cascade),('arm_contact',arm_contact),('hit_shot',hit_shot),('rivals',rivals),('badgeCheck',badgeCheck),('rival',rival),('object',obj),('behind',behind),('lift',lift),('bolts',bolts),('repairIf',repairIf),('mend',mend),('bullet',lambda:pellet(True)),('pellet',lambda:pellet(False)),('dispatch',dispatch),('features',features),('audio_start',install),('music_irq',irq),
+    for name,fn in [('prepare_flames',flames),('fly_shots',fly_shots),('linked_arm',linked_arm),('steer_ship',steer_ship),('step_balls',step_balls),('ball_hit',ball_hit),('pilot',pilot),('absent',absent),('ready',ready),('swap',swap),('retire',retire),('wait_upper',wait_upper),('watch_beam',watch_beam),('uncover',uncover),('overlap',overlap),('cascade',cascade),('arm_hit',arm_contact),('hit',hit_shot),('move_foe',move_foe),('foe_step',foe_step),('rivals',rivals),('badgeCheck',badgeCheck),('rival',rival),('object',obj),('behind',behind),('lift',lift),('bolts',bolts),('repairIf',repairIf),('mend',mend),('stock_round',stock_round),('bullet',lambda:pellet(True)),('pellet',lambda:pellet(False)),('dispatch',dispatch),('features',features),('audio_start',install),('music_irq',irq),
                     ('row_source',row_source),('advance_camera',advance_camera),('map_rows',rotate),('erase',erase),('stamp',stamp),('pose',pose),
                     ('save_patch',lambda:patch(False)),('restore_patch',lambda:patch(True))]:
         code.extend([('EXPORT',name),('CODE',name,fn)])

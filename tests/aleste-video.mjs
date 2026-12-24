@@ -1,4 +1,4 @@
-// node tests/aleste-video.mjs [ROM] [--vertical | --short] [--target]
+// node tests/aleste-video.mjs [ROM] [--standard] [--vertical | --short] [--target]
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -8,8 +8,9 @@ import {findSysExec,loadGt1} from '../emulator/runjs/resources/gt1.js';
 
 const root = new URL('../build/',import.meta.url);
 const rom = readFileSync(process.argv.slice(2).find(s=>!s.startsWith("--")) || new URL('emulator/resources/gigatron.rom',root));
-const gt = readFileSync(new URL('aleste-1.gt1',root));
-const map = JSON.parse(readFileSync(new URL('aleste-1.gt1.map.json',root)));
+const game = process.argv.includes('--standard') ? 'aleste-1-standard.gt1' : 'aleste-1.gt1';
+const gt = readFileSync(new URL(game,root));
+const map = JSON.parse(readFileSync(new URL(game+'.map.json',root)));
 assert.equal(createHash('sha256').update(gt).digest('hex'),map.sha256);
 const symbols = Object.fromEntries(map.fragments.map(f=>[f.name,f.start]));
 const cpu = new Gigatron({ramAddressWidth:17});

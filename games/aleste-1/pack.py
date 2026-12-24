@@ -381,7 +381,9 @@ def pack():
         Path('music.bank').write_bytes(b'GTB3'+data.ljust(0x5780,b'\0')+archive[0x4800:]+bytes(120)+b'ALESTE01')
         template=(source/'engine.s').read_text(encoding='ascii')
         tag=sha256(repr(runs).encode('ascii')).digest()[:4]
-        Path('engine.s').write_text(f'SHOT = {shot}; FLIGHT_TAG = {list(tag)}\nFORWARD = {forward}\nDIAGONAL = {diagonal}\nRUNS = {runs!r}\n'+template,encoding='ascii')
+        header = f'SHOT = {shot}; FLIGHT_TAG = {list(tag)}\nFORWARD = {forward}\nDIAGONAL = {diagonal}\nRUNS = {runs!r}\n'
+        for name, standard in [('engine.s', False), ('engine-standard.s', True)]:
+            Path(name).write_text(header + f'STANDARD_ONLY = {standard}\n' + template, encoding='ascii')
         print(f'#define TEST_ROWS {rows}\n#define MUSIC_COUNT {len(ALL_SONGS)}\n'
               f'#define SFX_COUNT {len(ALL_FX)}\n#define LIVE_FX {len(FX)}\n'
               f'#define SILENT_TRACK {SILENT}',file=out)
