@@ -1,0 +1,22 @@
+GAL22V10
+R1U5EXT
+
+CLK A12 A13 A14 A15 FSEL BANKEN B0 B1 A0 A1 GND
+STD_N N0 N1 N2 N3 RA15 RA16 RA17 RA18 NC NC VCC
+
+; CLK = /AUXCTRL, positive edge. R2: the four N pins go to U6.
+; The asynchronous reset term is common to all four registers.
+AR = /STD_N * A0 * A1
+N0.R = FSEL * A12 + /FSEL * N0
+N1.R = FSEL * A13 + /FSEL * N1
+N2.R = FSEL * A14 + /FSEL * N2
+N3.R = FSEL * A15 + /FSEL * N3
+; B=0 selects N, otherwise B. BANKEN=0 selects bank zero.
+RA15 = BANKEN * B0 + BANKEN * /B1 * N0
+RA16 = BANKEN * B1 + BANKEN * /B0 * N1
+RA17 = BANKEN * /B0 * /B1 * N2
+RA18 = BANKEN * /B0 * /B1 * N3
+
+DESCRIPTION
+ATF22V10C, DIP24, regular mode. Pins 22/23 unused. R2: keep outputs 18..21 unconnected. Only U6 drives the SRAM high address.
+Any standard CTRL with low bits 11 clears N. Device F is reserved.

@@ -1,0 +1,29 @@
+GAL22V10
+R2FAST15
+
+A15 A7 A8 A9 A10 A11 A12 A13 A14 ZP_N B0 GND
+B1 N0 N1 N2 RA15 RA16 RA17 RA18 N3 NC NC VCC
+
+; GAL22V10D-15LP. All outputs combinational. Pin 1 is an address input.
+; Inverted SOP fits 12 or 13 terms. ZP_N=0 enables page exchange.
+; No BANKEN input and no output-to-output feedback.
+/RA15 = /B0 * B1 + /B0 * /N0
+      + A15 * /ZP_N * A7 * /A8 * /A9 * /A10 * /A11 * /A12 * /A13 * /A14
+      + /A15 * ZP_N + /A15 * /A7 + /A15 * A8 + /A15 * A9 + /A15 * A10
+      + /A15 * A11 + /A15 * A12 + /A15 * A13 + /A15 * A14
+/RA16 = /B1 * B0 + /B1 * /N1
+      + A15 * /ZP_N * A7 * /A8 * /A9 * /A10 * /A11 * /A12 * /A13 * /A14
+      + /A15 * ZP_N + /A15 * /A7 + /A15 * A8 + /A15 * A9 + /A15 * A10
+      + /A15 * A11 + /A15 * A12 + /A15 * A13 + /A15 * A14
+/RA17 = B0 + B1 + /N2
+      + A15 * /ZP_N * A7 * /A8 * /A9 * /A10 * /A11 * /A12 * /A13 * /A14
+      + /A15 * ZP_N + /A15 * /A7 + /A15 * A8 + /A15 * A9 + /A15 * A10
+      + /A15 * A11 + /A15 * A12 + /A15 * A13 + /A15 * A14
+/RA18 = B0 + B1 + /N3
+      + A15 * /ZP_N * A7 * /A8 * /A9 * /A10 * /A11 * /A12 * /A13 * /A14
+      + /A15 * ZP_N + /A15 * /A7 + /A15 * A8 + /A15 * A9 + /A15 * A10
+      + /A15 * A11 + /A15 * A12 + /A15 * A13 + /A15 * A14
+
+DESCRIPTION
+R2 only. U6 pins 17/18/19/20 -> U1 pins 31/2/30/1.
+Disconnect the older U5 pins 18 to 21 from SRAM. Do not parallel outputs.

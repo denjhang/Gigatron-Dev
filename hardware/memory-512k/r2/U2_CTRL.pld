@@ -1,0 +1,23 @@
+GAL22V10
+R1U2CTRL
+
+CLK PA_N MISO1 MISO0 A4 A3 A2 A1 A0 OE_N WE_N GND
+MISOX SCLK OEP_N OER_N WER_N PORT0 SS0_N SS1_N SCK AUX_N STD_N VCC
+
+; R1 U2: LB3361 Retro v7 compatible. Pin 23 is wired back to pin 1.
+; *_N is the physical active-low pin. / preceding an equation inverts its output.
+/STD_N = /OE_N * /WE_N * A2 + /OE_N * /WE_N * A3
+/AUX_N = /OE_N * /WE_N * /A3 * /A2 * /A1 * /A0
+SCLK.R = A0
+/SS0_N.R = /A2
+/SS1_N.R = /A3
+SCK.R = A0 * A4 + /A0 * /A4
+PORT0 = MISO0 * /SS0_N + MISO1 * /SS1_N + MISOX * SS0_N * SS1_N
+/WER_N = /WE_N * OE_N
+/OEP_N = /OE_N * /PA_N * /A4 * /A3 * /A2 * /A1 * /A0 * SCLK
+/OER_N = /OE_N * PA_N + /OE_N * A4 + /OE_N * A3 + /OE_N * A2
+       + /OE_N * A1 + /OE_N * A0 + /OE_N * /SCLK
+
+DESCRIPTION
+ATF22V10C, DIP24, regular mode, no power-down. Pin 14 is off-board NC.
+PORT0 is the selected MISO bit. A native CTRL must be followed by a RAM read or CTRL.

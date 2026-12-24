@@ -1,0 +1,4 @@
+*.jed binary
+*.svg -text -diff
+*.pld text eol=lf
+*.sv text eol=lf
