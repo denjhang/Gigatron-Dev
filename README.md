@@ -1,6 +1,6 @@
 # Fly for Gigatron 128K
 
-[Preview 1](https://github.com/denjhang/Gigatron-Dev/releases/tag/fly-2026.12.25-preview.1) · [中文说明与构建步骤](games/fly/README.md) · [Source](games/fly/)
+[Preview 1](https://github.com/denjhang/Gigatron-Dev/releases/tag/fly-2026.12.25-preview.1) · [Build and test guide](games/fly/README.md) · [Source](games/fly/)
 
 Fly a twin-engine jet through a chain of islands on the Gigatron. Follow the channel between the snow peaks, climb above the ridge and watch the coastline turn beneath you. A ridge can hide the target and break your lock.
 

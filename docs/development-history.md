@@ -775,3 +775,7 @@ PLAY 右侧按 50 Hz 乐曲拍数显示当前时间、总时间和进度，循�
 
 - 为 [Fly 首次预发布](https://github.com/denjhang/Gigatron-Dev/releases/tag/fly-2026.12.25-preview.1) 准备配套的 fly3d.rom、fly-world.gt1、16 秒 MP4 和 SHA256SUMS.txt。分支首页、[中文说明](../games/fly/README.md) 和预发布说明均使用本版模拟器输出的四张截图。保留模型来源说明，原始素材包不随仓库分发。
 - 提交前运行 python -I tests/verify.py，四项构建校验均通过。复核发布用 ROM、GT1 和映射的 SHA-256，重跑专用 ROM 的 256 航向地形像素校验及持续开火加力回放。实体机尚待验证。标准 ROM 仅用于源码中的地形对照，预发布的 GT1 需要配套固件。
+
+### 2026-12-25 Fly English documentation
+
+- The Fly branch landing page and the game guide now use English throughout. The Preview 1 notes link to the English guide. Checked both README files for local links, screenshot paths and untranslated text. This documentation update leaves the original release tag and binaries intact.
