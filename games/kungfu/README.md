@@ -1,6 +1,6 @@
 # GT Kung Fu · Build and test guide
 
-[Preview 6 with both GT1 files and source](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.23-preview.6/GT-Kung-Fu-128K7-2026.12.23-preview.6.zip) · [Controls](../../README.md#controls) · [Main screenshot gallery](../../README.md#mode-1-screenshots) · [Frame rates](#performance)
+[Preview 7 with both GT1 files and source](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.24-preview.7/GT-Kung-Fu-128K7-2026.12.24-preview.7.zip) · [Controls](../../README.md#controls) · [Main screenshot gallery](../../README.md#mode-1-screenshots) · [Frame rates](#performance)
 
 | Stage 1 · Wang | Stage 3 · Chen |
 | :---: | :---: |
@@ -34,7 +34,7 @@ Use Python 3 with Pillow and Node.js 24. Keep the complete WebNES project next t
 
 ### Build and run
 
-For Preview 6, [select GLCC 2.7](#glcc-and-the-128k-memory-map) before running the commands below. The shared 2.6.37 installation in the example layout is optional when you set `GLCC_ROOT`.
+For Preview 7, [select GLCC 2.7](#glcc-and-the-128k-memory-map) before running the commands below. The shared 2.6.37 installation in the example layout is optional when you set `GLCC_ROOT`.
 
 ```sh
 python games/kungfu/build.py
@@ -53,9 +53,9 @@ The first build uses WebNES to capture source frames, audio events and character
 
 ### GLCC and the 128K memory map
 
-Preview 6 was built with [GLCC 2.7 at bc2964fa](https://github.com/lb3361/gigatron-lcc/commit/bc2964fa0c8db2c4ee850400c102c26c059e4e5b). To reproduce these binaries, set `GLCC_ROOT` to the directory that contains `lib/gigatron-lcc/glcc`. The game build sets `LCCDIR` for the compiler process so the Python driver finds the matching tools on Windows.
+Preview 7 was built with [GLCC 2.7 at bc2964fa](https://github.com/lb3361/gigatron-lcc/commit/bc2964fa0c8db2c4ee850400c102c26c059e4e5b). To reproduce these binaries, set `GLCC_ROOT` to the directory that contains `lib/gigatron-lcc/glcc`. The game build sets `LCCDIR` for the compiler process so the Python driver finds the matching tools on Windows.
 
-If `GLCC_ROOT` is unset, the build falls back to GLCC 2.6.37 in the shared toolchain directory. That version reproduces Preview 5. To build Preview 6 with GLCC 2.7 installed under `build/glcc-current`, run these commands in PowerShell from the project root.
+If `GLCC_ROOT` is unset, the build falls back to GLCC 2.6.37 in the shared toolchain directory. That version reproduces Preview 5. To build Preview 7 with GLCC 2.7 installed under `build/glcc-current`, run these commands in PowerShell from the project root.
 
 ```powershell
 $env:GLCC_ROOT = (Resolve-Path ./build/glcc-current).Path
@@ -74,7 +74,17 @@ node tests/kungfu-controls.mjs --mode1 --stack
 | Bank 2 | Title and arena rows, opponent graphics and saved sprite cells. |
 | Bank 3 | Poses, reflected sprites, masks and demo inputs. The playable builds also copy the audio code and data at `$c800-$dfff` here for interrupt access. |
 
-Following [LB3361's advice](https://forum.gigatron.io/viewtopic.php?p=4889#p4889), the generated `game.ovl` sets both `initsp` and `args.initsp` to `0xfffc`. GLCC 2.7's separate `128k` map starts the stack at `0x7ffc`, inside this game's video allocation. The routines in [draw.s](draw.s) save the bank selection in R23, use no C stack while another bank is active and restore the selection before returning.
+### How the loader fills the banks
+
+The GT1 contains the program and a packed set of graphics and demo inputs in the low video pages. Before the title appears, `load_rows` expands the narrow title rows and copies graphics to bank 2. `init_masks` loads masks and inputs into bank 3, builds reflected poses and copies the audio routines and tables. The interrupt entry stays in common RAM. The music code uses the same addresses in banks 1 and 3, so entering an interrupt while reading sprite data does not require a bank switch.
+
+### What changed in Preview 7
+
+Following [LB3361's suggestion](https://forum.gigatron.io/viewtopic.php?p=4897#p4897), [build.py](build.py) generates `build/kungfu/memory.h` for the stock GLCC 2.7 `64k` map. It uses `#pragma glcc segment` to reserve video storage, the boot check and the stack page, and `#pragma glcc initsp(0xfffc)` to set the stack. The compiler registers the pragma handler after it starts reading C declarations, so [game.c](game.c) includes this header after the system headers. Each page below the audio mirror in the main code region has a separate segment to keep GLCC 2.7 from placing a constrained function below its lower bound.
+
+C placement attributes and assembly `PLACE` directives keep the bonus routine and mirrored audio in their original ranges. The build checks the output of `--segments` and saves it in the `segments` field of each GT1 map. The archive includes both linked layouts in `reports/kungfu.gt1.segments.txt` and `reports/kungfu-mode1.gt1.segments.txt`. Segment ends are exclusive. Fragment ends in the text reports are inclusive.
+
+The separate GLCC `128k` map would place the stack at `0x7ffc`, inside this game's video allocation. The routines in [draw.s](draw.s) save the bank selection in R23 and restore it before returning. They do not use the C stack while another bank is active.
 
 The build checks the startup instructions, reserves `$ff00-$ffff` and checks every fragment of the mirrored audio symbols. The two stack tests sample the stack pointer at vCPU instruction boundaries for 650 refreshes from boot. They cover the title, both expansion banks and the start of the demo.
 
@@ -93,7 +103,7 @@ The build checks the startup instructions, reserves `$ff00-$ffff` and checks eve
 
 ## Performance
 
-The table covers the two Preview 6 binaries built with GLCC 2.7. The target is one fighter animation update every two game ticks, or about 30 updates per second. A VGA refresh takes 104,200 cycles at 6.25 MHz, giving 59.98 Hz. The two short captures cover the first 9,799 refreshes. The long capture follows the same demo for ten minutes. The table includes only active gameplay and excludes introductions, knockouts, results and scene changes.
+Both Preview 7 binaries match Preview 6 byte for byte. The new opening captures matched the previous reports exactly. The ten-minute capture, controller routes and stage wrap reports come from Preview 6 and carry the same GT1 hashes. The target is one fighter animation update every two game ticks, or about 30 updates per second. A VGA refresh takes 104,200 cycles at 6.25 MHz, giving 59.98 Hz. The two short captures cover the first 9,799 refreshes. The long capture follows the same demo for ten minutes. The table includes only active gameplay and excludes introductions, knockouts, results and scene changes.
 
 | Measurement | Mode 2 opening | Mode 1 opening | Mode 1, 10 min |
 | --- | ---: | ---: | ---: |

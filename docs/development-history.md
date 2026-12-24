@@ -691,3 +691,13 @@ Rebuilt the two playable GT1 files with GLCC 2.7 at bc2964fa and checked the bro
 Both modes completed 101 wins with no damage and 20 perfect bonus rounds each. The controller tests checked the 99 to 00 to 01 transition and exit on Start. The ten-minute Mode 1 scanout test recorded 35,988 refreshes, 6,755 monitored transfers and 1,882 complete grounded score samples. It found no split transfers, missed audio updates or residual pulse tones. The chain, projectile, title and wall checks also passed. These are emulator results.
 
 The release archive contains both GT1 files, source, build scripts, the web frontend, ten PNGs and nine JSON reports keyed to the released binaries. The game ROM, development ROM and toolchain are external dependencies.
+
+## 2026-12-24 - GT Kung Fu Preview 7 and the 512K board
+
+Followed [LB3361's segment pragma suggestion](https://forum.gigatron.io/viewtopic.php?p=4897#p4897) on GLCC 2.7 bc2964fa. The stock 64K map now receives segment and stack pragmas from a generated C header. C attributes and assembly placement directives keep the existing bonus and audio locations. The build verifies the segment list and saves it with each map. The 128K7 ROM, bank switches and game logic are unchanged.
+
+Putting the pragmas before the first C declaration left the stock segment list in effect. Moving them below the system headers fixed that. An isolated test with a stack address of $fff8 confirmed that both the linker report and the startup instructions followed the pragma. All published files use $fffc.
+
+The two GT1 files match Preview 6 byte for byte, with identical locations for all 390 Mode 1 and 388 Mode 2 fragments. Both 650-refresh stack checks and opening demo pressure runs passed. Both reports matched Preview 6 exactly. The reference replay showed zero pixel differences against Chen. GLCC 2.6.37 still uses the legacy overlay and reproduced all three earlier baselines. The repository verification suite passed. The longer Preview 6 tests remain applicable to the identical binaries and were not repeated.
+
+The [Crazy board](https://github.com/lb3361/gigatron-lb/tree/main/extension-crazy) uses a Xilinx XC95144XL CPLD, a CY2302 clock multiplier and an IS61LV5128AL SRAM. Its [Verilog](https://github.com/lb3361/gigatron-lb/blob/main/extension-crazy/rtl/top.v) controls the CPU bank window and video fetches. Public design files are available, but no project-wide hardware license was identified. No 512K compatibility changes or physical board tests were made.

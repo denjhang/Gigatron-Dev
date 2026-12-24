@@ -198,5 +198,9 @@ def scope():
     for name,fn in [('audio_start',start),('play_tick',play),('audio_irq',irq),('pulse0',pulse(0)),('pulse1',pulse(1)),('effects',effects),('hurt_sound',hurt)]:
         code.append(('CODE',name,fn))
     code.append(('PLACE','audio_irq',0x200,0x6ff))
+    if not REFERENCE:
+        # init_masks mirrors this range into bank 3 at startup.
+        for sym in ('pulse0','pulse1','effects'):
+            code.append(('PLACE',sym,0xc800,0xdfff))
     module(name='audio.s',code=code)
 scope()

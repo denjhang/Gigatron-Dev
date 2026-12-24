@@ -15,12 +15,18 @@ mode=2 if opts.reference else opts.mode
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 PROJECT = ROOT.parents[2]
-glcc_root = Path(os.environ.get('GLCC_ROOT', PROJECT/'toolchain/glcc-20251127-2.6.37')).resolve()
+default_glcc = ROOT/'build/glcc-current'
+if not (default_glcc/'lib/gigatron-lcc/glcc').is_file():
+    default_glcc = PROJECT/'toolchain/glcc-20251127-2.6.37'
+glcc_root = Path(os.environ.get('GLCC_ROOT', default_glcc)).resolve()
 cc = glcc_root/'lib/gigatron-lcc/glcc'
 if not cc.is_file():
     raise SystemExit(f'GLCC driver not found at {cc}. Set GLCC_ROOT to the installation prefix.')
 # The Python driver can otherwise pick up another installation's tools.
 os.environ['LCCDIR'] = str(cc.parent)
+version = runpy.run_path(str(cc.with_name('glccver.py')))['ver']
+legacy = version.startswith('GLCC_RELEASE_2.6')
+print(version, 'legacy overlay' if legacy else 'segment pragmas')
 OUT = ROOT / 'build/kungfu'
 OUT.mkdir(parents=True, exist_ok=True)
 MATCH = OUT / 'match'
@@ -765,44 +771,39 @@ if not opts.reference:
 (OUT/'game.c').write_text(f'#define VIDEO_MODE {mode}\n#define REFERENCE {int(opts.reference)}\n'+(HERE/'game.c').read_text())
 (OUT/'audio.s').write_text(f'REFERENCE={opts.reference};VIDEO_MODE={mode}\n'+(HERE/'audio.s').read_text())
 (OUT/'draw.s').write_text(f'REFERENCE={opts.reference};VIDEO_MODE={mode}\nORIGINS={origins!r}\nMASKS={masks!r}\nMIRRORS={mirrors!r}\nSPARKS={sparks!r}\nINLINE={inline!r}\n'+(HERE/'draw.s').read_text())
-# Keep the shared 64K segments. Only Kung Fu owns this stack override.
-# GLCC 2.6 reads initsp, while the newer linker reads args.initsp.
-overlay = OUT/'game.ovl'
-shared_map = (ROOT/'games/block-shooter/game.ovl').read_text()
-overlay.write_text(shared_map + """
-# GLCC 2.7 can round a PLACE lower bound down to the next page of
-# an earlier segment. Split those segments up to the IRQ mirror so
-# a page crossing cannot satisfy a request for a later address.
-if hasattr(args, 'initsp'):
-    base_segments = map_segments
-    def map_segments():
-        for start, end, flags in base_segments():
-            while start < end and start < 0xc800:
-                stop = min(end, (start | 255) + 1)
-                yield start, stop, flags
-                start = stop
-            if start < end:
-                yield start, min(end, 0xff00), flags
-
-args.initsp = initsp = 0xfffc
-""")
-if not opts.reference:
-    mirrored = ('pulse0','pulse1','pulseGain','song13','song14','song15','song16','effects',
-                'fx1','fx2','fx3','fx4','fx5','fx7','fx9','fx10','fx11','fx12','song20','song21','fx22')
-    with overlay.open('a') as ovl:
-        print(f"""
-def map_place(module,names):
-    # Preserve the Mode 2 combat loop's page boundaries. Moving a
-    # page hop can alter which pad edge reaches an attack window.
-    fixed=[('PLACE','fan_result',0xa839,0xbfff)] if 'fan_result' in names else []
-    return fixed+[('PLACE',name,0xc800,0xdfff) for name in names
-            if name in {mirrored!r}]
-""",file=ovl)
+# GLCC 2.6 lacks segment pragmas. Keep the overlay only for those builds.
+mirrored = ('pulse0','pulse1','pulseGain','song13','song14','song15','song16','effects',
+            'fx1','fx2','fx3','fx4','fx5','fx7','fx9','fx10','fx11','fx12','song20','song21','fx22')
+overlay = None
+if legacy:
+    overlay = 'game.ovl'
+    shared_map = (ROOT/'games/block-shooter/game.ovl').read_text()
+    (OUT/overlay).write_text(shared_map + '\ninitsp = 0xfffc\n')
+    (OUT/'memory.h').write_text('/* GLCC 2.6 uses game.ovl. */\n')
+else:
+    # Keep the 64K map's startup and common RAM. Exclude the video pages,
+    # machine check stub and stack. GLCC 2.7 needs page-sized segments
+    # before the IRQ mirror to respect PLACE bounds on long functions.
+    with (OUT/'memory.h').open('w') as h:
+        print('#pragma glcc initsp(0xfffc)',file=h)
+        def segment(start,end,uses='CDH'):
+            print(f'#pragma glcc segment({start:#06x},{end:#06x},"{uses}")',file=h)
+        segment(0x0500,0x0600)
+        segment(0x0600,0x0700)
+        segment(0x0700,0x8030,'')
+        segment(0x8030,0x8100)
+        segment(0x8100,0x8200)
+        segment(0x8200,0x8240,'')
+        segment(0x8240,0x8300)
+        for page in range(0x8300,0xc800,0x100):
+            segment(page,page+0x100)
+        segment(0xc800,0xff00)
+        segment(0xff00,0x10000,'')
 compile_gt1 = runpy.run_path(str(ROOT/'scripts/build.py'))['compile_gt1']
 staging=OUT/'assembled'
 staging.mkdir(exist_ok=True)
 compile_gt1.__globals__['BUILD'] = staging
-compile_gt1(cc,OUT,'kungfu','game.ovl',['game.c','draw.s','audio.s'])
+compile_gt1(cc,OUT,'kungfu',overlay,['game.c','draw.s','audio.s'],pragma_layout=not legacy)
 
 target=staging/'kungfu.gt1'
 gt=target.read_bytes()
@@ -837,6 +838,13 @@ print('With atlas:',target.stat().st_size)
 
 sidecar=target.with_suffix('.gt1.map.json')
 layout=json.loads(sidecar.read_text())
+if not legacy:
+    required = {"Segment(0x700,0x8030,'')", "Segment(0x8200,0x8240,'')",
+                "Segment(0xff00,0x10000,'')", "Segment(0xc800,0xff00,'CDH')",
+                "InitSP(0xfffc)"}
+    missing = required.difference(layout['segments'])
+    if missing:
+        raise SystemExit(f'GLCC --segments did not confirm the memory layout: {sorted(missing)}')
 # Check the emitted startup stub before replacing any working binary.
 # The map64k entry starts with LDWI $fffc followed by STW SP ($1c).
 entry = int.from_bytes(gt[-2:], 'big')

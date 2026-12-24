@@ -217,9 +217,11 @@ def place_album_tracks(header, target=11600):
     return True
 
 
-def compile_gt1(cc, work, name, overlay, sources, music=False, tracks=None):
+def compile_gt1(cc, work, name, overlay, sources, music=False, tracks=None, *, pragma_layout=False):
     filename = name + '.gt1'
     opts = ['-map=64k,./' + overlay, '--no-runtime-bss'] if overlay else ['-map=64k']
+    if pragma_layout:
+        opts.extend(['--no-runtime-bss', '--segments'])
     if tracks is not None:
         opts = ['-map=128k', '--no-runtime-bss']
     # On Windows glcc's os.execv can return control before lcc exits.
@@ -303,6 +305,9 @@ def compile_gt1(cc, work, name, overlay, sources, music=False, tracks=None):
         sys.stdout.buffer.write(diagnostics.rstrip() + b'\n')
     digest = hashlib.sha256(gt1.read_bytes()).hexdigest()
     layout = dict(sha256=digest, fragments=parse_fragments(report))
+    if pragma_layout:
+        layout['segments'] = [line.strip() for line in diagnostics.decode().splitlines()
+                              if line.strip().startswith(('Segment(', 'InitSP('))]
     if tracks is not None:
         # These lookups run while bank 1 replaces the upper program bank.
         for fragment in layout['fragments']:

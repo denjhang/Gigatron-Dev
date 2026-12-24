@@ -1,6 +1,6 @@
 # GT Kung Fu · Yie Ar Kung-Fu for Gigatron 128K7
 
-**[Preview 6 with both GT1 files and source](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.23-preview.6/GT-Kung-Fu-128K7-2026.12.23-preview.6.zip)** · [Browse the source](games/kungfu/) · [Compare frame rates](#video-modes-and-frame-rates) · [Controls](#controls)
+**[Preview 7 with both GT1 files and source](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.24-preview.7/GT-Kung-Fu-128K7-2026.12.24-preview.7.zip)** · [Browse the source](games/kungfu/) · [Compare frame rates](#video-modes-and-frame-rates) · [Controls](#controls)
 
 Take on Wang's staff, punch through Tao's fireballs and dodge Mu's diving attack. After the third fight, try to knock down all ten weapons in the bonus round. Beat all five opponents and Lee leaps up to kick the gong before the next round begins.
 
@@ -24,12 +24,12 @@ These eight frames come directly from the web emulator's 640 × 480 VGA output d
 
 ## Play
 
-Preview 6 uses [GLCC 2.7 and an explicit stack address](games/kungfu/README.md#glcc-and-the-128k-memory-map). Load one GT1 file on a Gigatron or emulator with 128K7 support. The video mode is fixed when you load the file. You can play without the NES game archive.
+**Preview 7 is a source update.** It uses [GLCC 2.7 segment pragmas](games/kungfu/README.md#glcc-and-the-128k-memory-map). Both GT1 files are byte-for-byte identical to Preview 6. If you already play Preview 6, you can keep your existing files. Load one GT1 file on a Gigatron or emulator with 128K7 support. The video mode is fixed when you load the file. You can play without the NES game archive.
 
 | Build | Best for | Local web emulator |
 | --- | --- | --- |
-| [kungfu.gt1](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.23-preview.6/kungfu.gt1) · Mode 2 | Smoother movement and faster responses | [Play Mode 2](http://127.0.0.1:8767/?gt1=kungfu.gt1&watch=1&sd=0) |
-| [kungfu-mode1.gt1](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.23-preview.6/kungfu-mode1.gt1) · Mode 1 | The brighter picture shown above | [Play Mode 1](http://127.0.0.1:8767/?gt1=kungfu-m1.gt1&watch=1&sd=0) |
+| [kungfu.gt1](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.24-preview.7/kungfu.gt1) · Mode 2 | Smoother movement and faster responses | [Play Mode 2](http://127.0.0.1:8767/?gt1=kungfu.gt1&watch=1&sd=0) |
+| [kungfu-mode1.gt1](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.24-preview.7/kungfu-mode1.gt1) · Mode 1 | The brighter picture shown above | [Play Mode 1](http://127.0.0.1:8767/?gt1=kungfu-m1.gt1&watch=1&sd=0) |
 
 The local links require the [web server](#run-the-local-web-emulator) on your computer. If the browser pauses audio, click the audio button in the emulator.
 
@@ -52,7 +52,7 @@ Hold left or right and press B for a high kick. Use **OPTIONS** to try music and
 
 ## Video modes and frame rates
 
-The opening samples from both Preview 6 builds cover 9,799 VGA refreshes each. Both include the first five opponents, the bonus round and stage 06. The demo keeps playing after this sample. The gameplay measurements exclude the title, introductions, results and transitions.
+The opening samples from both Preview 7 builds cover 9,799 VGA refreshes each. Both include the first five opponents, the bonus round and stage 06. The demo keeps playing after this sample. The gameplay measurements exclude the title, introductions, results and transitions.
 
 | Measurement | Mode 2 · Default | Mode 1 · Experimental |
 | :--- | ---: | ---: |
@@ -75,7 +75,7 @@ In ten minutes of Mode 1 video capture, the emulator checked 1,882 grounded scor
 
 ## Run the local web emulator
 
-Follow the [setup guide](games/kungfu/README.md#setup) to prepare the directory layout and dependencies. To reproduce Preview 6, set `GLCC_ROOT` to the installation prefix of GLCC 2.7 at `bc2964fa`. Run these commands from the directory containing this README.
+Follow the [setup guide](games/kungfu/README.md#setup) to prepare the directory layout and dependencies. To reproduce Preview 7, set `GLCC_ROOT` to the installation prefix of GLCC 2.7 at `bc2964fa`. Run these commands from the directory containing this README.
 
 ```sh
 python games/kungfu/build.py
@@ -83,6 +83,6 @@ python games/kungfu/build.py --mode 1
 python -I games/kungfu/serve.py
 ```
 
-The [release ZIP](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.23-preview.6/GT-Kung-Fu-128K7-2026.12.23-preview.6.zip) includes both GT1 files at the top level, [game logic](games/kungfu/game.c), [graphics](games/kungfu/draw.s), [audio](games/kungfu/audio.s), build scripts, the emulator frontend, tests and nine JSON reports in `reports/`. Rebuilding requires a local copy of the NES game, WebNES, GLCC and the other dependencies listed in the guide. The archive excludes the original game, emulator ROM and external tools.
+The [release ZIP](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.24-preview.7/GT-Kung-Fu-128K7-2026.12.24-preview.7.zip) includes both GT1 files at the top level, [game logic](games/kungfu/game.c), [graphics](games/kungfu/draw.s), [audio](games/kungfu/audio.s), build scripts, the emulator frontend, tests, two linker reports and nine JSON reports in `reports/`. Rebuilding requires a local copy of the NES game, WebNES, GLCC and the other dependencies listed in the guide. The archive excludes the original game, emulator ROM and external tools.
 
-[Build and test guide](games/kungfu/README.md) · [GLCC and the 128K memory map](games/kungfu/README.md#glcc-and-the-128k-memory-map) · [Preview 6 checksums](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.23-preview.6/SHA256SUMS.txt) · [PT3 player documentation](https://github.com/denjhang/Gigatron-Dev/blob/codex/kung-fu/README-PT3.md)
+[Build and test guide](games/kungfu/README.md) · [GLCC and the 128K memory map](games/kungfu/README.md#glcc-and-the-128k-memory-map) · [Preview 7 checksums](https://github.com/denjhang/Gigatron-Dev/releases/download/kungfu-2026.12.24-preview.7/SHA256SUMS.txt) · [PT3 player documentation](https://github.com/denjhang/Gigatron-Dev/blob/codex/kung-fu/README-PT3.md)

@@ -2,8 +2,15 @@
 #include <gigatron/libc.h>
 #include <string.h>
 #include <stdlib.h>
+/* GLCC registers its pragma handler after the first C token. */
+#include "memory.h"
 #include "screens.h"
 #include <gigatron/sound.h>
+#if REFERENCE
+#define IRQ_DATA
+#else
+#define IRQ_DATA __attribute__((place(0xc800,0xdfff)))
+#endif
 #include "music.h"
 extern volatile __near byte ticks,effect;
 extern volatile byte pads[];
@@ -1115,7 +1122,8 @@ static void fan_draw(byte pose,byte x) {
         }
     }
 }
-static void fan_result(byte x,byte t,byte hurt) {
+/* Keep the combat loop's page boundaries and input timing stable. */
+static void __attribute__((place(0xa839,0xbfff))) fan_result(byte x,byte t,byte hurt) {
     byte i;
     t=ticks;
     musicIRQ=0;out=1;

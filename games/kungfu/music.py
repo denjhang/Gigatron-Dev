@@ -108,5 +108,5 @@ def generate(prg,out,gong=False):
             else:
                 assert sum(stream[::4])==92
                 tables['song'+str(n)]=stream+[255,0,0,0,0]
-    (out/'music.h').write_text(''.join('const byte '+name+'[]={'+','.join(map(str,data))+'};\n' for name,data in tables.items()))
+    (out/'music.h').write_text(''.join('const byte IRQ_DATA '+name+'[]={'+','.join(map(str,data))+'};\n' for name,data in tables.items()))
     (out/'music.json').write_text(json.dumps(tables))
