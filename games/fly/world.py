@@ -123,7 +123,7 @@ def code(accelerated):
         label('start')
         MOVIW(0x0b00,0x22); LDI(2); SYS(80)
         if accelerated:
-            MOVIW(0x400,T3); MOVIW(0xa2,T2); COPYN(94)
+            MOVIW(0x400,T3); MOVIW(0xa0,T2); COPYN(96)
         MOVIW(START_X*256+128,X); MOVIW(START_Y*256+128,Y)
         for r,n in [(PAGE,FRONT),(YAW,0),(ALT,START_ALT),(LEAN,8),(PITCH,6),
                     (READY,0),(LAST,0),(DRAWS,0),(LATE,0)]:
@@ -328,31 +328,39 @@ def code(accelerated):
 def assemble(vox,accelerated):
     assets(vox)
     if accelerated:
-        # Sky strips live in the invisible margins of eight buffer pages.
-        # One lookup per row also covers cloud edges and the distant sea.
-        for k,height in enumerate((0,1,2,3,5,5,4,2)):
+        # Sky profiles use unused bytes at the ends of display pages.
+        # The sun sits at a fixed compass bearing beyond the relief.
+        for pg,lo,hi in ((64,0,0),(65,7,8),(66,7,9),(67,7,10),
+                         (68,7,12),(69,7,15),(70,7,13),
+                         (35,11,12),(127,9,14),(7,8,15)):
             shade = []
             for d in range(38,-58,-1):
-                c = 57 if d<=0 else 62 if d<=6 else 57 if d<=19 else 53
-                if 9 < d <= 9+height:
-                    c = 63 if d>10 or height<=1 else 62
+                c = 36 if d<=-4 else 56 if d<=-2 else 57 if d<=0 else 62 if d<=5 else 57 if d<=17 else 53
+                if lo and lo<=d<=hi:
+                    if pg in (35,127,7):
+                        c = 47 if d in (lo,hi) else 31
+                    else:
+                        c = 62 if d==lo else 63
                 shade.append(c)
-            put(tail(64+k),shade)
+            put(tail(pg),shade)
         import intercept
         intercept.data()
-        # Each material has a separate sunlit lip at its upper boundary.
-        rim = {4:24, 9:25, 20:24, 21:42, 24:25, 42:58, 56:57, 61:63}
-        accent = {4:24, 9:25, 20:4, 21:42, 24:4, 25:9, 36:57, 42:21, 47:63, 56:61, 61:63}
-        # The sparse six-bit palette lets the two 64-entry tables overlap.
-        materials = set(v7.image[0x8080:0x8100]) | {53,57,62,63}
-        for i in range(129,256):
-            materials.update(v7.image[256*i+128:256*i+256])
-        assert not (materials & {c+30 for c in materials})
-        palette = bytearray(94)
-        for c in materials:
-            palette[c] = accent.get(c,c)
-            palette[c+30] = rim.get(c,c)
-        put(0x400,palette)
+        # Indexed material strips occupy $a0..$ff. The second set gives
+        # distant ridges a cooler, lower-contrast palette.
+        styles = [
+            (36,36,57,36,36), (56,57,56,56,56), (57,57,61,57,57),
+            (47,47,63,47,62), (20,4,4,20,20), (4,24,24,4,20),
+            (24,25,4,24,41), (9,25,25,9,25), (25,25,9,25,41),
+            (21,42,42,21,42), (42,42,21,42,42), (63,63,58,63,63),
+        ]
+        put(0x400,bytes(c for t in styles for c in t[:4])+
+                  bytes(t[4] for t in styles for _ in range(4)))
+        indices = {t[0]:k for k,t in enumerate(styles)}
+        indices.update({61:2,58:10})
+        for y in range(128):
+            for x in range(128):
+                i = 0x8080+256*y+x
+                v7.image[i] = 160+4*indices[v7.image[i]]
         # Quarter squares for the view rotation in the ROM.
         put(0x300,bytes((i*i//4)&255 for i in range(256)))
         put(0x500,bytes(i*i//1024 for i in range(256)))
@@ -375,5 +383,5 @@ def assemble(vox,accelerated):
         if any(occupied):
             code_at = [k for k,v in v7.names.items() if v==start]
             region(start,start+occupied.rindex(1)+1,code_at[0] if code_at else 'tables','CODE' if code_at else 'DATA')
-    region(0x8000,0x10000,'height and albedo')
+    region(0x8000,0x10000,'height and material' if accelerated else 'height and albedo')
     return gt1(0x200),{k:v for k,v in globals().items() if k.isupper() and type(v)==int},fragments

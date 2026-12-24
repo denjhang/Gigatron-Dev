@@ -15,7 +15,7 @@ sx,sy,elev,alt_index,above,top,ink,stage,again,lut,baseline = range(0x90,0x9b)
 levels = (5,8,11,15,20,26,30,33,37,41,46,51,57,63)
 # At altitude, reassign the close samples below the view to the sea
 # and distant ridgelines. Only the initial page and four links vary.
-start_page = 0xa1
+start_page = 0x63
 splits = (41,33,26,51)
 links = {z: 0x88+i for i,z in enumerate(splits)}
 first_depth = 0x8c
@@ -23,7 +23,7 @@ end_depth = 0x66
 roll_zero = 0x71
 plane, beam, group, pen = 0x9b,0x9d,0x9e,0x9f
 shift = 6
-sky_pen = 0xa0
+sky_pen = 0x62
 label('SYS_FlyTerrain_24')
 ld(0); st([beam])
 ld('fly_setup'); st([fsmState])
@@ -128,32 +128,30 @@ label('fly_clip')
 ld([fb]); st([above]); ld('fly_endcol'); st([again])
 fly_next(7,[pen])
 
-# Use two separate unrolled pixel loops. No overlap between neighbouring
-# terrain slices. The edge and centre groups only switch pen once per frame.
+# Three distinct tones per surface. Use the map coordinate to break
+# up the contour without changing the texture on alternate buffers.
 for width in (2,3):
     def put_row():
         for _ in range(width): st([Y,Xpp])
-
     prefix = 'fly_span%d_' % width
     label(prefix+'more')
-    ld([top]); suba(2); st([top],Y); suba([above]); ble(prefix+'short'); ld([col],X)
-    ld([ink]); put_row()
-    # Break up larger faces with short accents tied to the world cell.
-    # The phase moves with the relief.
-    ld([top]); adda(1,Y); xora([sx]); adda([sy]); anda(15)
-    bne(prefix+'plain'); ld([ink])
-    adda(162,X); ld([X]); ld([col],X); put_row()
-    fly_next(20+2*width)
+    ld([top]); suba(2); st([top],Y); suba([above]); ble(prefix+'short'); ld([ink],X)
+    ld([X]); ld([col],X); put_row()
+    ld([top]); adda(1,Y); xora([sx]); adda([sy]); anda(7)
+    bne(prefix+'plain'); ld([ink],X)
+    ld([ink]); ora(2,X); ld([X]); ld([col],X); put_row()
+    fly_next(22+2*width)
     label(prefix+'plain')
-    ld([col],X); put_row()
-    fly_next(18+2*width)
+    ld([X]); ld([col],X); put_row()
+    fly_next(20+2*width)
     label(prefix+'short')
     blt(prefix+'one'); ld([ink])
-    ora(192,X); ld([X]); ld([col],X); put_row(); ld([top]); adda(1,Y); ld([col],X); ld([ink]); put_row()
+    ora(1,X); ld([X]); ld([col],X); put_row()
+    ld([top]); adda(1,Y); ld([ink],X); ld([X]); ld([col],X); put_row()
     ld([again]); st([fsmState])
-    fly_next(20+2*width)
+    fly_next(21+2*width)
     label(prefix+'one')
-    ora(192,X); ld([above]); st([top],Y); ld([X]); ld([col],X); put_row()
+    ora(1,X); ld([above]); st([top],Y); ld([X]); ld([col],X); put_row()
     ld([again]); st([fsmState])
     fly_next(18+width)
 
@@ -163,11 +161,20 @@ for width in (2,3):
 align(0x100)
 assert pc() == end_depth*256
 for angle in range(1,256):
-    shape = 0
-    for centre in (16,39,73,119,164,228):
-        if -6<=angle-centre<=7:
-            shape = (1,2,3,4,5,5,6,6,6,6,3,7,2,1)[angle-centre+6]
-    ld(64+shape)
+    key = 0
+    for centre,profile in (
+        (11, (35,127,7,7,7,7,7,127,35)),
+        (33, (1,1,2,3,4,4,3,2,3,4,5,5,5,6,6,3,2,1,1)),
+        (64, (1,2,3,4,3,2,1,1,0,1,1)),
+        (102,(1,1,2,3,6,6,5,5,5,6,3,2,2,2,1)),
+        (145,(1,2,2,3,4,4,4,3,3,2,1)),
+        (174,(1,2,3,3,2,2,1,0,1,1)),
+        (200,(1,1,2,3,4,4,6,6,5,6,6,3,3,1,1,1)),
+        (233,(1,1,2,2,3,4,4,4,3,3,2,2,1,1)),
+        (248,(1,2,2,1))):
+        i = angle-centre
+        if 0<=i<len(profile): key=profile[i]
+    ld(key if key in (35,127,7) else 64+key)
 st([stage])
 # On the zero-azimuth entry AC already contains $ff.
 xora(255); bne('fly_clear'); ld(64)
@@ -212,7 +219,7 @@ for width in (2,3):
 
 # Emit a pair of packed lookup pages for each bank. The middle 32
 # sightlines are 2 pixels apart. The peripheral 32 are 3 pixels apart.
-scales = (1.04,1.17,1.34)
+scales = (1.05,1.24,1.49)
 align(0x100)
 while pc() < (roll_zero-8)*256: nop()
 for half in (0,1):
@@ -221,8 +228,8 @@ for half in (0,1):
         for i in (range(16,48) if half else (*range(16),*range(48,64))):
             x = i*3 if i<16 else 48+2*(i-16) if i<48 else 112+3*(i-48)
             u = x + (1 if 16<=i<48 else 1.5) - 80
-            angle = round(math.atan2(u,76)*128/math.pi)
-            k = min(range(3), key=lambda k: abs(math.hypot(u,76)/76-scales[k]))
+            angle = round(math.atan2(u,62)*128/math.pi)
+            k = min(range(3), key=lambda k: abs(math.hypot(u,62)/62-scales[k]))
             ld(x); st([col]); ld(angle-1); st([ray_x])
             bra(192+20*k); ld(round(-tilt*u/124))
         for k in range(3):
@@ -267,8 +274,9 @@ for n,z in enumerate(levels):
         for clipped in [False,True]:
             if clipped: label(key+'clip')
             ora(128,X); ld([Y,X])
+            if z>=41: adda(48)
             st([ink]); ld(closer); st([depth])
-            fly_next(24,'fly_clip' if clipped else [pen],far=True)
+            fly_next(24+int(z>=41),'fly_clip' if clipped else [pen],far=True)
         label(key+'skip')
         ld(closer); st([depth])
         fly_next(17,'fly_march',far=True)

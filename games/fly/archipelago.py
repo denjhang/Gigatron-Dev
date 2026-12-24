@@ -4,7 +4,7 @@ import math
 import random
 
 SIZE = 128
-SLOPE = 1.30
+SLOPE = 1.16
 
 # Fly's blue shallows, pale sand, forest, stone and snow on the BBGGRR DAC.
 SEA, LAGOON, REEF, SURF, SAND = 36, 56, 57, 61, 47
@@ -118,9 +118,9 @@ def world():
     """Return (height 0..31, colour 0..63) as bytes at (y & 127)*128 + (x & 127)."""
     rng = random.Random(1875)
     field = _smooth(_relief(rng))
-    # The lowest 63% is water. Rounding the flat tips of the beaches to
+    # The lowest 60% is water. Rounding the flat tips of the beaches to
     # zero then leaves about one third of the map raised above sea level.
-    sea = sorted(field)[round(.63*len(field))]
+    sea = sorted(field)[round(.60*len(field))]
     scale = 31/(max(field)-sea)
     forest, woods, leaves = (_noise(rng, step) for step in (8, 4, 2))
     heights, colors = bytearray(), bytearray()
@@ -134,32 +134,32 @@ def world():
             # peaks. A wide normal keeps each lit face coherent as we turn.
             h = z(x, y)*scale
             if h > 0:
-                h *= .55 + .45*(h/31)
+                h *= .53 + .47*(h/31)
             trees = forest(x, y) + .38*woods(x, y)
             sun = (z(x+2, y-1) - z(x-2, y+1))*.25
             crown = 0
-            if h < -3.8:
+            if h < -2.6:
                 color = SEA
-            elif h < -2.0:
+            elif h < -1.25:
                 color = LAGOON
-            elif h < -.65:
+            elif h < -.38:
                 color = REEF
             elif h < 0:
                 color = SURF
-            elif h < 1.1:
+            elif h < .58:
                 color = SAND
-            elif h < 13 + trees:
+            elif h < 12.8 + trees*1.7:
                 # Group trees into stands and raise their crowns in the
                 # height map so the nearer ones occlude the far slope.
-                if trees > .09 and h < 11:
-                    crown = min(h*.6, (trees-.09)*7, 1.25+leaves(x, y))
-                    color = CANOPY if trees < .34 or sun < -.4 else FOREST
+                if trees > .15 and h < 11:
+                    crown = min(h*.65, (trees-.15)*10, 1.8+leaves(x, y)*1.45)
+                    color = CANOPY if trees < .33 or sun < -.3 else FOREST
                 else:
-                    color = SHADOW if sun < -1.55 else GRASS if sun < .05 else LIGHT
-            elif h < 18.5 + trees:
-                color = BASALT if sun < -.15 else STONE
+                    color = SHADOW if sun < -1.2 else GRASS if sun < .3 else LIGHT
+            elif h < 18 + trees:
+                color = BASALT if sun < -.24 else STONE
             else:
                 color = SNOW_SHADE if sun < -.4 else SNOW
-            heights.append(min(31, max(0, round(.84*h+crown))))
+            heights.append(min(31, max(0, round(.70*h+crown))))
             colors.append(color)
     return bytes(heights), _join_patches(colors)

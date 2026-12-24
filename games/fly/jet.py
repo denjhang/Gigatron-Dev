@@ -7,8 +7,8 @@ from collections import Counter
 WIDTH, LENGTH, LAYERS = 34, 46, 13
 PIVOT, HEIGHT = 25.3, 5
 CAMERA = 2.6 * LENGTH
-SCALE = .91
-PITCH = math.tan(math.radians(18))
+SCALE = .88
+PITCH = math.tan(math.radians(23))
 # A little vertical exaggeration keeps the twin fins above the wings
 # after two display lines collapse into one logical sprite row.
 LIFT = 1.18
@@ -19,9 +19,9 @@ def _shade(samples):
     # Group the palette by material before quantising to Gigatron BBGGRR.
     # Retain the canopy and orange fin tips even on narrow edge pixels.
     families = Counter(px // 16 for px in samples)
-    if families[2] >= 2:
+    if families[2] >= 1:
         return 61 if max(px for px in samples if px // 16 == 2) >= 36 else 56
-    if families[1] >= 4:
+    if families[1] >= 3:
         return 7
     if families[3] >= 3:
         return 0

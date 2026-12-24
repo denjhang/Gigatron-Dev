@@ -1,16 +1,20 @@
-# Fly · Island flight for Gigatron 128K
+# Fly · Technical Preview 2 for Gigatron 128K
 
-[Preview 1](https://github.com/denjhang/Gigatron-Dev/releases/tag/fly-2026.12.25-preview.1) · [16-second replay](https://github.com/denjhang/Gigatron-Dev/releases/download/fly-2026.12.25-preview.1/Fly-World.mp4) · [SHA-256 checksums](https://github.com/denjhang/Gigatron-Dev/releases/download/fly-2026.12.25-preview.1/SHA256SUMS.txt)
+[Technical Preview 2](https://github.com/denjhang/Gigatron-Dev/releases/tag/fly-2026.12.25-preview.2) · [Preview 1](https://github.com/denjhang/Gigatron-Dev/releases/tag/fly-2026.12.25-preview.1)
 
-Select [fly3d.rom](https://github.com/denjhang/Gigatron-Dev/releases/download/fly-2026.12.25-preview.1/fly3d.rom) first and load [fly-world.gt1](https://github.com/denjhang/Gigatron-Dev/releases/download/fly-2026.12.25-preview.1/fly-world.gt1). **Use the pair from the same release.** The standard firmware lacks the instructions the game calls.
+Fly is a **3D terrain rendering experiment for the Gigatron 128K**. Take the jet through the channel and bank around a ridge to see which islands come into view. The demo explores how much terrain detail fits into three video refreshes in Mode 2.
 
-| Approach the islands | Follow the channel |
+**Load both files from Technical Preview 2.** Select [fly3d.rom](https://github.com/denjhang/Gigatron-Dev/releases/download/fly-2026.12.25-preview.2/fly3d.rom) first, then load [fly-world.gt1](https://github.com/denjhang/Gigatron-Dev/releases/download/fly-2026.12.25-preview.2/fly-world.gt1). The GT1 requires the Fly ROM. Preview 2 changed the map format, so mixing files from the two releases gives incorrect colors.
+
+[Watch the 16-second flight (MP4)](https://github.com/denjhang/Gigatron-Dev/releases/download/fly-2026.12.25-preview.2/Fly-World.mp4) · [SHA-256 checksums](https://github.com/denjhang/Gigatron-Dev/releases/download/fly-2026.12.25-preview.2/SHA256SUMS.txt)
+
+| Approaching the islands | Low pass through the channel |
 | --- | --- |
-| ![A green reticle locks on to the aircraft between two snow peaks](../../docs/images/fly/preview-1/approach.png) | ![Low flight over blue water between steep cliffs](../../docs/images/fly/preview-1/channel.png) |
-| **Pass an interceptor** | **Bank left under boost** |
-| ![A red interceptor passes on the right above the shoreline](../../docs/images/fly/preview-1/intercept.png) | ![Wingtip trails behind a steeply banked jet over the strait](../../docs/images/fly/preview-1/bank.png) |
+| ![The jet heads toward two snowy peaks with the sun on the right](../../docs/images/fly/preview-2/approach.png) | ![The jet follows the water between a cliff and a wooded shore](../../docs/images/fly/preview-2/channel.png) |
+| **Passing an interceptor** | **Banking under boost** |
+| ![A red interceptor crosses on the right above the coast](../../docs/images/fly/preview-2/intercept.png) | ![The jet banks right over beaches and shallow water](../../docs/images/fly/preview-2/bank.png) |
 
-These four frames come from the Preview 1 VGA replay. The [comparison](../../docs/images/fly/preview-1/comparison.png) shows the earlier 40-column renderer above Preview 1 with identical input. The map, initial altitude and camera angle also changed.
+These frames come from the Technical Preview 2 VGA replay. [Compare the same flight in both versions](../../docs/images/fly/preview-2/comparison.png). Preview 1 is on top.
 
 ## First flight
 
@@ -23,16 +27,22 @@ You start facing north at (64.5, 118.5), altitude 18. Fly straight over the low 
 | A | Fire when the reticle turns green. Yellow hit markers cycle every eight hits. |
 | B | Double speed from 0.5625 to 1.125 map cells per frame. You can fire while boosting. |
 
-## How Preview 1 works
+## How the renderer works
 
 - [world.py](world.py) assembles the vCPU7 loop. It reads six gamepad bits, updates the flight state, draws into a hidden buffer and swaps the line table on the third refresh. Mode 2 displays 160 × 120 pixels. The top eight rows hold instruments. Each of the 56 scene rows appears twice. Buffers start on pages 16 and 72. The remaining 96 bytes per page hold tables, code and sprite runs.
 - [jet.py](jet.py) projects the 34 × 46 × 13 fighter-fly voxel model into seven poses, sampling 3 × 4 rays per pixel. Bank reaches 48 degrees. The supplied archive credits [UI8 Forge’s fighter](https://forge.ui8.ai/share/frag_1eb8944c-57b1-42ca-a909-5c2d7e517c24). The original archive is a local build input.
-- [archipelago.py](archipelago.py) generates a wrapping 128 × 128 height field. Each page from $8000 through $FFFF stores 128 heights followed by 128 six-bit colors. Water depth, canopy height and sunlight distinguish beaches, forest, grass, rock and snow.
+- [archipelago.py](archipelago.py) generates a wrapping 128 × 128 height field. Each page from $8000 through $FFFF stores 128 heights followed by 128 material indices in the accelerated build or 128 six-bit colors in the stock build. Water depth, canopy height and sunlight distinguish beaches, forest, grass, rock and snow.
 - [The terrain ROM](../../rom/fly3d_native.py) casts 64 rays at $6400. The middle 32 cover two pixels each. Each side has 16 three-pixel columns. The renderer uses 256 headings, half-cell camera coordinates and three projection scales. It paints only the visible part of each successive surface. The sky uses azimuth-dependent strips. The sprite routine at $6410 copies runs of pixels.
 - At low altitude, each ray samples distances 5, 8, 11, 15, 20, 26, 33, 41, 51 and 63. At altitudes 22, 27, 33 and 39, the renderer trades the nearest four samples for distances 46, 37, 30 and 57 respectively. This improves distant coastlines while keeping the same ten-sample budget.
 - [Flight routines](../../rom/fly3d_fast.py) handle 8.8 fixed-point motion and ground clearance at $6430, instruments and page swaps at $6440, exhaust and guns at $6450, targeting at $6460 and wingtip trails at $6470. The projection uses quarter squares, five sprite sizes from [intercept.py](intercept.py) and 15 line-of-sight samples. The standalone sight check remains at $6420.
 
 The height field cannot represent caves or overhangs. Banking tilts the horizon across columns. You cannot fly inverted. Nearby cliffs can look stepped and distant islands can pop into view. An interceptor disappears if its center is occluded. Interceptors do not return fire.
+
+## Changes since Preview 1
+
+Build both files from the same checkout. The new GT1 encodes material indices in the upper half of each map row. The new ROM uses them to select highlights, surface detail and a cooler palette for samples at least 41 cells away. Mixing a Preview 1 file with a Preview 2 file will give incorrect colors.
+
+The horizontal field of view increased from about 93 to 104 degrees. Terrain and interceptors use the same new horizontal focal length. Raised forest canopies, narrower beaches, a visible sea horizon and clouds of different heights help distinguish overlapping islands. The jet uses a 23-degree view of the original model. The terrain still has 64 columns and 56 rows, so nearby shorelines show steps.
 
 ## Build
 
@@ -49,7 +59,7 @@ Open the [local emulator](http://127.0.0.1:8788/?gt1=fly-world.gt1&rom=compact.r
 
 The [stock comparison](http://127.0.0.1:8788/?gt1=fly-stock.gt1&rom=gigatron.rom&watch=1) uses [stock.py](stock.py) for 28 depth samples per ray. It shares the map, controls, tracers and boost. It omits interceptors, trails and clouds.
 
-## Reproduce the Preview 1 tests
+## Test Technical Preview 2
 
 Point MAPSIM at the GLCC directory containing gtsim.c. The replay reads the actual simulated VGA signal including blank scanlines.
 
@@ -71,16 +81,16 @@ done
 
 | Replay | Result |
 | --- | --- |
-| Normal flight | 2,400 frames, 7,200 refreshes, four hits and one frame with the target behind terrain |
-| Continuous A+B with turns, climbs and dives | 1,440 frames, 4,320 refreshes and ten hits |
-| Repeated pitch sweeps, cases 2–4 | 7,500 frames, 22,500 refreshes. Seven missed deadlines before the sky optimization and zero afterward. |
+| Normal flight | 2,400 frames, 7,200 refreshes, four hits and ten frames with the target behind terrain |
+| Continuous A+B with turns, climbs and dives | 1,440 frames, 4,320 refreshes and eight hits |
+| Repeated pitch sweeps, cases 2–4 | 7,500 frames, 22,500 refreshes. No missed deadlines. |
 | Low passes, level flight, short turns and further pitch sweeps, cases 5–9 | 12,500 frames, 37,500 refreshes, no misses |
-| Standard firmware | 120 draws, 107 changed frames, 2.60 FPS |
+| Standard firmware | 120 draws, 107 changed frames, 2.56 FPS |
 | Pixel checks per renderer | 256 headings and 2,293,760 terrain pixels including seams and extreme poses |
 
 [The replay test](../../tests/fly-world.c) independently checks motion, projection, visibility and VGA output. The ten accelerated routes totaled 23,840 frames and 71,520 refreshes. Every measured interval after startup was three refreshes. At 6.25 MHz and 104,200 clocks per refresh this gives 19.9936 FPS. The replay video uses the first 320 frames with repeated refreshes removed. Physical hardware and controllers remain untested.
 
-The [native](../../tests/fly-native.c) and [stock](../../tests/fly-stock.c) checks render the reference from far to near. The longest native terrain pass in this test took 273,977 clocks including VGA. The Preview 1 GT1 is 45,571 bytes with SHA-256 prefix `d8f0a623`. The 128 KiB ROM starts with `28b8f139` in SHA-256. The stock comparison GT1 is 45,094 bytes with prefix `9eda2792`. Stock firmware retains prefix `3b3be025`.
+The [native](../../tests/fly-native.c) and [stock](../../tests/fly-stock.c) checks render the reference from far to near. The longest native terrain pass in this test took 278,319 clocks including VGA. The Preview 2 GT1 is 45,797 bytes with SHA-256 prefix `d81b47f5`. The matching 128 KiB ROM has prefix `82b63c44`. The stock comparison GT1 is 45,122 bytes with prefix `4d502d8c`. Stock firmware retains prefix `3b3be025`.
 
 ## Earlier experiments
 

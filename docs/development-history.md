@@ -779,3 +779,13 @@ PLAY 右侧按 50 Hz 乐曲拍数显示当前时间、总时间和进度，循�
 ### 2026-12-25 Fly English documentation
 
 - The Fly branch landing page and the game guide now use English throughout. The Preview 1 notes link to the English guide. Checked both README files for local links, screenshot paths and untranslated text. This documentation update leaves the original release tag and binaries intact.
+
+### 2026-12-25 Fly development build after Preview 1
+
+- Widened the terrain and interceptor projection, revised the forest and coastline, added near and far material palettes, and varied cloud silhouettes around a fixed sun. Reprojected the supplied jet from a higher angle. The [build guide](../games/fly/README.md) explains the new map encoding. Use the new GT1 and ROM together.
+- Compared matched VGA captures at takeoff, in the pass and during a boosted turn. All ten routes produced 23,840 changed frames in 71,520 refreshes at 19.9936 FPS, with no missed deadlines. Both terrain tests verified 2,293,760 pixels. The stock comparison ran at 2.56 FPS. Checked the local emulator files against the tested binaries. Ground sampling remains 64 by 56. Close slopes still show steps and some distant islands pop into view. No physical hardware test or new public game release.
+
+### 2026-12-25 Fly Technical Preview 2
+
+- [Technical Preview 2](https://github.com/denjhang/Gigatron-Dev/releases/tag/fly-2026.12.25-preview.2) documents the Mode 2 terrain rendering experiment. The release includes the matching ROM and GT1, a 16-second VGA replay and checksums. Both English READMEs and the release notes show four new screenshots and link to the same-input comparison with Preview 1. The new material encoding requires both files from this release.
+- The four repository build checks passed. A separate rebuild matched the tested ROM, GT1, map and 320-frame VGA recording byte for byte. The 256-heading pixel check and 1,440-frame boost replay also passed. The 64 × 56 terrain grid, distant pop-in and lack of hardware testing remain limitations.

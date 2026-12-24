@@ -1,31 +1,31 @@
-# Fly for Gigatron 128K
+# Fly for Gigatron 128K · Technical Preview 2
 
-[Preview 1](https://github.com/denjhang/Gigatron-Dev/releases/tag/fly-2026.12.25-preview.1) · [Build and test guide](games/fly/README.md) · [Source](games/fly/)
+[Technical Preview 2](https://github.com/denjhang/Gigatron-Dev/releases/tag/fly-2026.12.25-preview.2) · [Build and test guide](games/fly/README.md) · [Source](games/fly/)
 
-Fly a twin-engine jet through a chain of islands on the Gigatron. Follow the channel between the snow peaks, climb above the ridge and watch the coastline turn beneath you. A ridge can hide the target and break your lock.
+Fly is a **3D terrain rendering experiment for the Gigatron 128K**. Take the jet through the channel and bank around a ridge to see which islands come into view. The demo explores how much terrain detail fits into three video refreshes in Mode 2.
 
-**Use the matching pair on a Gigatron 128K setup.** Select [fly3d.rom](https://github.com/denjhang/Gigatron-Dev/releases/download/fly-2026.12.25-preview.1/fly3d.rom) first, then load [fly-world.gt1](https://github.com/denjhang/Gigatron-Dev/releases/download/fly-2026.12.25-preview.1/fly-world.gt1). The GT1 calls dedicated instructions that the standard ROM lacks.
+**Load both files from Technical Preview 2.** Select [fly3d.rom](https://github.com/denjhang/Gigatron-Dev/releases/download/fly-2026.12.25-preview.2/fly3d.rom) first, then load [fly-world.gt1](https://github.com/denjhang/Gigatron-Dev/releases/download/fly-2026.12.25-preview.2/fly-world.gt1). The GT1 requires the Fly ROM. Preview 2 changed the map format, so mixing files from the two releases gives incorrect colors.
 
-[Watch the 16-second flight (MP4)](https://github.com/denjhang/Gigatron-Dev/releases/download/fly-2026.12.25-preview.1/Fly-World.mp4) · [SHA-256 checksums](https://github.com/denjhang/Gigatron-Dev/releases/download/fly-2026.12.25-preview.1/SHA256SUMS.txt)
+[Watch the 16-second flight (MP4)](https://github.com/denjhang/Gigatron-Dev/releases/download/fly-2026.12.25-preview.2/Fly-World.mp4) · [SHA-256 checksums](https://github.com/denjhang/Gigatron-Dev/releases/download/fly-2026.12.25-preview.2/SHA256SUMS.txt)
 
-| Approach the islands | Follow the channel |
+| Approaching the islands | Low pass through the channel |
 | --- | --- |
-| ![A green reticle locks on to the aircraft between two snow peaks](docs/images/fly/preview-1/approach.png) | ![Low flight over blue water between steep cliffs](docs/images/fly/preview-1/channel.png) |
-| **Pass an interceptor** | **Bank left under boost** |
-| ![A red interceptor passes on the right above the shoreline](docs/images/fly/preview-1/intercept.png) | ![Wingtip trails behind a steeply banked jet over the strait](docs/images/fly/preview-1/bank.png) |
+| ![The jet heads toward two snowy peaks with the sun on the right](docs/images/fly/preview-2/approach.png) | ![The jet follows the water between a cliff and a wooded shore](docs/images/fly/preview-2/channel.png) |
+| **Passing an interceptor** | **Banking under boost** |
+| ![A red interceptor crosses on the right above the coast](docs/images/fly/preview-2/intercept.png) | ![The jet banks right over beaches and shallow water](docs/images/fly/preview-2/bank.png) |
 
-## Fly with the gamepad
+## What the experiment shows
 
-The jet moves forward automatically. Hold **Left** or **Right** to bank and turn. Release to level the wings and keep your new heading. Use **Up** to climb and **Down** to dive. Press **A** to fire when the reticle turns green. Hold **B** for double speed. Both buttons work together.
+The dedicated ROM sustained **19.994 FPS** across ten emulator replays at 6.25 MHz. All 23,840 frames took three refreshes each after startup. A separate, simpler terrain test on standard firmware averaged 2.56 FPS. Physical hardware and controllers remain untested.
 
-## What to expect in Preview 1
+The main compromise is visible along the shoreline. The display is 160 × 120, but the terrain uses **64 columns and 56 rows**, with at most ten depth samples per column. Slopes show steps and small islands can appear abruptly. The height field allows one elevation per map point. Ground clearance is automatic, and interceptors do not return fire.
 
-The Fly ROM projects a 128 × 128 height field in Mode 2. The center of the view uses two-pixel columns and the outer edges use three. The renderer shifts samples toward the distant coast as you climb.
+This preview widens the view from about 93° to 104°, separates distant ridges with a cooler palette and shows more of the wings from above. [Compare the same flight in both previews](docs/images/fly/preview-2/comparison.png). Preview 1 is on top.
 
-Ten emulator replays produced **23,840 frames in 71,520 refreshes**. All measured frame intervals after startup were three refreshes, or **19.994 FPS** at 6.25 MHz. The screenshots and video come from that VGA output with repeated scanlines removed for display. Physical hardware and gamepads remain untested.
+## Gamepad
 
-Terrain clearance is automatic. Interceptors do not fire back yet. Steep slopes can look stepped, and small distant islands can pop into view.
+The jet flies forward automatically. Hold **Left** or **Right** to turn and release to level the wings. Use **Up** to climb and **Down** to dive. Fire with **A** when the sight turns green. Hold **B** to double your speed.
 
-The seven bank poses were projected from the fighter-fly model credited to [UI8 Forge’s fighter](https://forge.ui8.ai/share/frag_1eb8944c-57b1-42ca-a909-5c2d7e517c24).
+The screenshots and video come from the emulator’s VGA output. The jet poses were projected from the fighter-fly model credited to [UI8 Forge’s fighter](https://forge.ui8.ai/share/frag_1eb8944c-57b1-42ca-a909-5c2d7e517c24).
 
-[Aleste Preview 4](https://github.com/denjhang/Gigatron-Dev/releases/tag/aleste-2026.12.24-preview.4) · [Project overview](https://github.com/denjhang/Gigatron-Dev/tree/main)
+[Preview 1](https://github.com/denjhang/Gigatron-Dev/releases/tag/fly-2026.12.25-preview.1) · [Project overview](https://github.com/denjhang/Gigatron-Dev/tree/main)

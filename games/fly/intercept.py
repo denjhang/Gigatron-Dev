@@ -18,7 +18,7 @@ def data():
     for z in range(8,48):
         tier = sum(z<=t for t in (31,23,17,12))
         put(tail(HORIZONTAL+z-8),
-            bytes(max(0,min(159,80+round(76*x/z))) for x in range(-48,48)))
+            bytes(max(0,min(159,80+round(62*x/z))) for x in range(-48,48)))
         put(tail(VERTICAL)+2*(z-8), word(round(6144/z)))
         put(tail(LEVEL)+z-8, [PLANES+tier])
     for i in range(5):

@@ -37,7 +37,7 @@ static void track(void){
     assert(RAM[105]==RAM[HORIZON]+6-RAM[PITCH]);
     int see=0,u=0,v=0;
     if(age<63 && z>=8 && z<48 && x>=-z && x<z){
-        u=80+(int)nearbyint(76.*x/z);
+        u=80+(int)nearbyint(62.*x/z);
         int q=(int)nearbyint(6144./z);
         v=RAM[HORIZON]+((q*(alt-RAM[EH])+2*(80-u)*(int8_t)RAM[ROLL]+128)>>8);
         see=u>=16 && u<144 && v>=6 && v<50;

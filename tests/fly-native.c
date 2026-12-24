@@ -4,7 +4,7 @@
 #include "fly-world.c"
 
 static const int depths[]={5,8,11,15,20,26,30,33,37,41,46,51,57,63};
-static const double scales[]={1.04,1.17,1.34};
+static const double scales[]={1.05,1.24,1.49};
 
 // The hardware ray marcher clips against a column silhouette. This
 // reference paints from back to front, using no lookup data from the ROM.
@@ -15,22 +15,29 @@ static void verify_native(int frame){
         int w=(x>=48&&x<112)?2:3;
         int ray[56];double u=x+w*.5-80;
         int h=RAM[HORIZON]+(int)nearbyint(-(int8_t)RAM[ROLL]*u/124.);
-        int angle=(RAM[YAW]+(int)nearbyint(atan2(u,76)*128/acos(-1.)))&255;
+        int angle=(RAM[YAW]+(int)nearbyint(atan2(u,62)*128/acos(-1.)))&255;
         double s=sin(angle*acos(-1.)/128),c=cos(angle*acos(-1.)/128);
-        double stretch=hypot(u,76)/76,q=scales[0];
+        double stretch=hypot(u,62)/62,q=scales[0];
         for(int k=1;k<3;k++)
             if(fabs(stretch-scales[k])<fabs(stretch-q))q=scales[k];
         for(int y=0;y<56;y++){
             int d=h-y;
-            ray[y]=d<=0?57:d<=6?62:d<=19?57:53;
-            static const int clouds[]={16,39,73,119,164,228};
-            for(int k=0;k<6;k++){
-                int r=angle-clouds[k];
-                if(r>=-6 && r<=7){
-                    static const int profile[]={1,2,3,5,5,5,4,4,4,4,3,2,2,1};
-                    int n=profile[r+6];
-                    if(d>9 && d<=9+n)ray[y]=d>10 || n<=1 ? 63 : 62;
-                }
+            ray[y]=d<=-4?36:d<=-2?56:d<=0?57:d<=5?62:d<=17?57:53;
+            static const struct { int first; const char *heights; } clouds[]={
+                {33,"1123443234555663211"}, {64,"12343211011"},
+                {102,"112366555632221"}, {145,"12234443321"},
+                {174,"1233221011"}, {200,"1123446656633111"},
+                {233,"11223444332211"}, {248,"1221"}
+            };
+            for(unsigned k=0;k<sizeof clouds/sizeof clouds[0];k++){
+                int r=angle-clouds[k].first;
+                if(r<0 || r>=(int)strlen(clouds[k].heights))continue;
+                static const int ceil[]={0,8,9,10,12,15,13};
+                if(d>=7 && d<=ceil[clouds[k].heights[r]-'0'])ray[y]=d==7?62:63;
+            }
+            if(abs(angle-15)<=4){
+                int r=abs(angle-15),low=r==4?11:r==3?9:8;
+                if(d>=low && d<=23-low)ray[y]=(d==low || d==23-low)?47:31;
             }
         }
         // Keep the owner of each visible row so we can add the rim
@@ -47,18 +54,27 @@ static void verify_native(int frame){
             for(int y=top<0?0:top;y<56;y++){
                 ray[y]=terrain[256*my+mx+128];
                 owners[y]=i;
-                hatch[y]=!((((page+y-1)^mx)+my)&15);
+                hatch[y]=!((((page+y-1)^mx)+my)&7);
             }
         }
-        static const int rim[64]={[4]=24,[9]=25,[20]=24,[21]=42,[24]=25,[42]=58,[56]=57,[61]=63};
-        static const int accent[64]={[4]=24,[9]=25,[20]=4,[21]=42,[24]=4,[25]=9,[36]=57,[42]=21,[47]=63,[56]=61,[61]=63};
+        // Independently decode the GT1 material id. Columns use a
+        // separate distant palette starting at world distance 41.
+        static const int paint[][4]={
+            {36,36,57,36},{56,57,56,56},{57,57,61,57},{47,47,63,62},
+            {20,4,4,20},{4,24,24,20},{24,25,4,41},{9,25,25,25},
+            {25,25,9,41},{21,42,42,42},{42,42,21,42},{63,63,58,63}
+        };
         for(int a=0;a<56;){
             int end=a+1;
             while(end<56 && owners[a]==owners[end])end++;
             if(owners[a]>=0){
-                int c=ray[a];
-                if(rim[c])ray[a]=rim[c];
-                for(int y=end-1;y>=a+2;y-=2)if(hatch[y]&&accent[c])ray[y]=accent[c];
+                int m=ray[a]-160;
+                assert(m>=0 && m<48 && !(m&3));
+                for(int y=a;y<end;y++){
+                    int accent=y>=a+2 && ((end-y)&1) && hatch[y];
+                    int tone=depths[owners[a]]>=41?3:y==a?1:accent?2:0;
+                    ray[y]=paint[m/4][tone];
+                }
             }
             a=end;
         }
