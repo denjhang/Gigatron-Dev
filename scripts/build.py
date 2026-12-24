@@ -96,7 +96,8 @@ def prepare_music(work, song, seconds, piano_accuracy):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('target', choices=['game', 'aleste', 'music', 'scrolling', 'harbor', 'pt3', 'pator', 'mmcm'])
+    parser.add_argument('target', choices=['game', 'aleste', 'fly', 'fly-3d', 'fly-world', 'fly-stock', 'music', 'scrolling', 'harbor', 'pt3', 'pator', 'mmcm'])
+    parser.add_argument('--project', type=Path, help='source project containing the Fly model archive')
     parser.add_argument('--library', type=Path, help='MmcM or Pator year-folder root')
     parser.add_argument('--song', type=Path, help='trusted local .mid, .gbas or generated .gbas.c')
     parser.add_argument('--time', type=float, help='pass a positive time limit to the MIDI converter')
@@ -108,6 +109,19 @@ def main():
         parser.error('music options require target music')
     if args.time is not None and (not args.song or args.song.suffix.lower() != '.mid' or not 0 < args.time < float('inf')):
         parser.error('--time requires a .mid input and positive seconds')
+    if args.target in ('fly', 'fly-3d', 'fly-world', 'fly-stock'):
+        if args.library:
+            parser.error('--library requires pt3, mmcm or pator')
+        command = [sys.executable, '-I', str(ROOT / 'games/fly/build.py'),
+                   '--project', str(args.project or ROOT)]
+        if args.target == 'fly-3d':
+            command.append('--chase')
+        if args.target in ('fly-world', 'fly-stock'):
+            command.append('--' + args.target[4:])
+        subprocess.run(command, check=True)
+        return
+    if args.project:
+        parser.error('--project is for fly')
     cc = GLCC / 'lib/gigatron-lcc/glcc'
     if not cc.is_file():
         raise SystemExit('Set GLCC_ROOT or restore the local toolchain; see toolchain/README.md.')

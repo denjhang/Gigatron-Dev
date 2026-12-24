@@ -1,0 +1,312 @@
+"""Fly 3D. vCPU7 assembly for the unmodified 128K7 ROM."""
+from v7 import *
+from scene import BASE, FRONT, NEAR, HUD, NEXT, LUT, HORIZON, CAMERA
+
+FRAME,PAD,T2,T3=14,15,0x88,0x8a
+# Words start on even addresses. X/Y are the stick position, not pixels.
+X,Y,Z,BANK,KEYS,PAGE,DIR,SPEED=range(0x40,0x48)
+SHIP,FOE,RETICLE,ANCHOR=0x48,0x4a,0x4c,0x4e
+LAST,DRAWS,LATE,HEAD,PHASE,HITS,BURST,WAVE=range(0x50,0x58)
+CX,TX,SCALE,IDX,POS,TMP,OFF,DEP=range(0x58,0x68,2)
+POINT,OLD,MASK,SIZE,LOCK,ENEMY,HEIGHT,THROTTLE=range(0x68,0x70)
+BACK,BUF,PLAN,COUNT,WORK,ROW,HT,SCROLL=range(0x70,0x80,2)
+OLDPTR=HEIGHT
+HISTORY=0xf0f0
+PCOUNT=56
+# Restored areas include the sight, guns and afterburner.
+SBOX=(-20,-20,40,36)
+EBOX=(-16,-7,32,15)
+
+
+def small(pg):
+    return page(pg*256+192)
+
+
+def stamp(dx,dy,ink):
+    LDWI((dy*256+dx)&65535); ADDW(ANCHOR); STW(T2); LDWI(ink); DOKE(T2)
+
+
+def assemble():
+    with page(0x200):
+        label('start')
+        MOVIW(0x0b00,0x22); LDI(2); SYS(80)
+        for p in (FRONT,FRONT+PCOUNT):
+            MOVIW(BASE<<8,T3); MOVIW(p<<8,T2); LDWI(PCOUNT*256+192); BLIT()
+        for r,n in [(X,16),(Y,4),(Z,112),(BANK,2),(PAGE,FRONT),(DIR,0),(LAST,0),
+                    (DRAWS,0),(HEAD,0),(PHASE,0),(LATE,0),(HITS,0),(BURST,0),(WAVE,0)]:
+            MOVQB(n,r)
+        label('loop')
+        CALLI('control')
+        CALLI('restore')
+        CALLI('erasePosts')
+        CALLI('posts')
+        CALLI('project')
+        CALLI('weapons')
+        CALLI('lights')
+        CALLI('save')
+        LD(BURST); BNE('blast')
+        MOVW(FOE,ANCHOR); LD(ENEMY); STW(IDX); LDXW(IDX,LUT+10); STW(T3)
+        CALLI('sprite'); BRA('player')
+        label('blast'); CALLI('explosion')
+        label('player')
+        MOVW(SHIP,ANCHOR); LD(BANK); LSLW(); STW(IDX); LDXW(IDX,LUT); STW(T3)
+        CALLI('sprite')
+        CALLI('exhaust'); CALLI('sight'); CALLI('tracer')
+        CALLI('map'); CALLI('parallax'); CALLI('hudSync'); CALLI('hud')
+        LD(HEAD); BNE('timed'); INC(HEAD); BRA('resync')
+        label('timed')
+        LD(FRAME); SUBW(LAST); ANDI(255); SUBI(3); BLT('wait')
+        INC(LATE)
+        label('resync')
+        LD(FRAME); SUBI(2); ST(LAST)
+        label('wait')
+        LD(FRAME); SUBW(LAST); ANDI(255); SUBI(3); BLT('wait')
+        LD(FRAME); ST(LAST)
+        MOVW(SCROLL,T3); MOVIW(0x110,T2); COPYN(112); COPYN(112)
+        INC(DRAWS)
+        LD(PAGE); XORI(FRONT^(FRONT+PCOUNT)); ST(PAGE)
+        LD(DIR); XORI(1); ST(DIR)
+        BRA('loop')
+
+    with page(0x300):
+        label('control')
+        LD(PAD); XORI(255); ANDI(0xcf); ST(KEYS)
+        ANDI(3); BEQ('level'); XORI(3); BEQ('level')
+        LD(KEYS); ANDI(1); BEQ('left')
+        LD(X); SUBI(32); BGE('tiltR'); INC(X)
+        label('tiltR'); LD(BANK); SUBI(4); BGE('vertical'); INC(BANK); BRA('vertical')
+        label('left')
+        LD(X); BEQ('tiltL'); SUBI(1); ST(X)
+        label('tiltL'); LD(BANK); BEQ('vertical'); SUBI(1); ST(BANK); BRA('vertical')
+        label('level')
+        LD(BANK); SUBI(2); BEQ('vertical'); BGT('centre')
+        INC(BANK); BRA('vertical')
+        label('centre'); LD(BANK); SUBI(1); ST(BANK)
+        label('vertical')
+        LD(KEYS); ANDI(8); BEQ('descend')
+        LD(Y); BEQ('power'); SUBI(1); ST(Y); BRA('power')
+        label('descend')
+        LD(KEYS); ANDI(4); BEQ('power')
+        LD(Y); SUBI(8); BGE('power'); INC(Y)
+        label('power')
+        MOVIW(2,DEP); MOVQB(2,SPEED)
+        LD(KEYS); ANDI(64); BEQ('advance')
+        MOVQB(5,DEP); MOVQB(5,SPEED)
+        label('advance')
+        LD(PHASE); ADDW(DEP); ANDI(63); ST(PHASE)
+        LD(BURST); BEQ('closing'); SUBI(1); ST(BURST); BNE('keep'); BRA('spawn')
+        label('closing')
+        LD(Z); SUBW(DEP); ST(Z); SUBI(CAMERA); BGE('keep')
+        label('spawn')
+        MOVQB(212,Z); LD(WAVE); ADDI(1); ANDI(3); ST(WAVE)
+        label('keep')
+        MOVIW(0,BUF); LD(PAGE); ST(BUF+1)
+        LD(DIR); LSLW(); LSLW(); LSLW(); ADDHI(HISTORY>>8); ADDI(HISTORY&255); STW(PLAN)
+        LD(X); LSLW(); STW(IDX); LDXW(IDX,LUT+32); STW(TMP)
+        LD(TMP); STW(CX); LD(TMP+1); ST(SHIP); ST(RETICLE)
+        LD(Y); LSLW(); ADDI(53-BASE); ADDW(PAGE); ST(SHIP+1)
+        SUBI(14); ST(RETICLE+1)
+        RET()
+
+    with page(0x400):
+        label('project')
+        # Camera-space (X,Y,Z) -> (u,v) via q=round(16*f/Z).
+        LD(Z); ADDHI(0xfc); emit(0xad); STW(SCALE)
+        ADDI(151); ST(POS+1)
+        LD(SCALE); LSLW(); STW(IDX); LDXW(IDX,LUT+128); STW(TMP)
+        LD(TMP); ST(ENEMY); LD(TMP+1); STW(HT)
+        LD(Z)
+        for i in range(6): LSLW()
+        LD(0x19); ORI(192); ST(TX)
+        LD(WAVE); ADDI(48); ST(TX+1)
+        PEEKV(TX); ADDI(212); SUBW(CX); ST(POS)
+        PEEKV(POS); ADDI(100); ST(FOE)
+        LD(WAVE); ADDI(20); ADDHI(LUT>>8); emit(0xad)
+        ADDI(228); STW(TMP); LD(Y); STW(IDX); LDW(TMP); SUBW(IDX); ST(POS)
+        PEEKV(POS); ADDI(HORIZON-BASE); ADDW(PAGE); ST(FOE+1)
+        RET()
+
+        label('weapons')
+        MOVQB(0,LOCK)
+        LD(BURST); BNE('miss')
+        for j in [0,1]:
+            LD(RETICLE+j); STW(TMP); LD(FOE+j); SUBW(TMP)
+            ADDW(HT); BLT('miss'); SUBW(HT); SUBW(HT); BGT('miss')
+        MOVQB(1,LOCK)
+        LD(KEYS); ANDI(128); BEQ('miss')
+        MOVQB(7,BURST)
+        LD(HITS); XORI(15); BNE('count')
+        MOVQB(0,HITS)
+        label('count'); LD(HITS); LSLW(); ORI(1); ANDI(15); ST(HITS)
+        label('miss'); RET()
+
+        label('sprite')
+        DEEKV(T3); ADDW(ANCHOR); STW(T2); ADDSV(2,T3)
+        PEEKV(T3); BEQ('drawn'); INCV(T3)
+        label('colour'); COPY(); BNE('colour'); BRA('sprite')
+        label('drawn'); RET()
+
+    with page(0x500):
+        label('restore')
+        PEEKV(PLAN); BEQ('fresh')
+        for n,(x,y,w,h) in enumerate([SBOX,EBOX]):
+            LDW(PLAN); ADDI(2*n); STW(TMP)
+            DEEKV(TMP); STW(POS)
+            LDWI((y*256+x)&65535); ADDW(POS); STW(T2)
+            LD(T2+1); STW(TMP); LD(PAGE); STW(IDX)
+            LDW(TMP); SUBW(IDX); ADDI(BASE); ST(T3+1); LD(T2); ST(T3)
+            LDWI(h*256+w); BLIT()
+        LDW(PLAN); ADDI(4); STW(TMP); DEEKV(TMP); STW(POINT)
+        MOVQB(8,COUNT)
+        label('eraseDots')
+        DEEKV(POINT); STW(OFF); ADDW(BUF); STW(T2)
+        LDW(OFF); ADDHI(BASE); STW(T3); COPYN(4)
+        ADDSV(2,POINT); emit(0x7a,COUNT,(names['eraseDots']-2)&255)
+        label('fresh'); RET()
+
+        label('lights')
+        LD(PHASE)
+        for i in range(6): LSLW()
+        LD(0x19); ADDI(32); ST(POINT+1)
+        LD(PHASE); ANDI(3)
+        for i in range(4): LSLW()
+        ORI(192); ST(POINT); MOVW(POINT,OLDPTR)
+        MOVQB(8,COUNT)
+        label('light')
+        DEEKV(POINT); ADDW(BUF); STW(T2); LDWI(0x1f0b); DOKE(T2)
+        INC(T2); INC(T2); LDWI(0x3f1f); DOKE(T2)
+        ADDSV(2,POINT); emit(0x7a,COUNT,(names['light']-2)&255); RET()
+
+        label('save')
+        MOVW(PLAN,TMP)
+        for reg in [SHIP,FOE,OLDPTR]:
+            LDW(reg); DOKE(TMP); ADDSV(2,TMP)
+        RET()
+
+    with page(0x600):
+        label('map')
+        MOVIW(NEXT,T2)
+        LD(DIR); BEQ('a')
+        MOVQB(29,ROW); BRA('set')
+        label('a'); MOVQB(26,ROW)
+        label('set')
+        for i in range(3):
+            MOVQB(192,T3); LD(ROW); ST(T3+1); COPYN(56); INC(ROW)
+        MOVQB(192,T3); LD(PHASE); ADDI(FRONT); ST(T3+1); COPYN(64)
+        LD(Y); LSLW(); ADDHI(NEXT>>8); STW(SCROLL); ADDI(1); POKEA(CX)
+        RET()
+
+        label('hud')
+        for k in range(4):
+            LD(HITS); ANDI(1<<k); BEQ('dim'+str(k))
+            LDWI(0x1d1d); BRA('led'+str(k))
+            label('dim'+str(k)); LDWI(0x2525)
+            label('led'+str(k))
+            MOVIW(0xeb00+50+10*k,T2); DOKE(T2)
+        LD(Y); LSLW(); STW(TMP); LDWI(0x34d4); SUBW(TMP); STW(T3)
+        MOVIW(0xeb68,T2); COPYN(20)
+        LD(SPEED); LSLW(); LSLW(); ADDHI(53); ADDI(192); STW(T3)
+        MOVIW(0xeb89,T2); COPYN(20); RET()
+
+    # These short helpers use the 64 off-screen bytes of a sky page.
+    with small(8):
+        label('sight')
+        MOVW(RETICLE,ANCHOR)
+        LD(LOCK); BEQ('white'); LDWI(0x1d1d); BRA('mark')
+        label('white'); LDWI(0x3f3f)
+        label('mark'); STW(WORK)
+        for x,y in [(-5,0),(4,0),(-1,-4),(-1,4)]:
+            LDWI((y*256+x)&65535); ADDW(ANCHOR); STW(T2); LDW(WORK); DOKE(T2)
+        RET()
+    with small(9):
+        label('tracer')
+        LD(KEYS); ANDI(128); BEQ('quiet')
+        LD(DRAWS); ANDI(1); BEQ('farshot')
+        for x in [-9,8]:stamp(x,8,0x1f3f)
+        RET()
+        label('farshot')
+        for x in [-4,3]:stamp(x,4,0x0b1f)
+        label('quiet'); RET()
+    with small(10):
+        label('explosion')
+        LD(BURST); ADDI(184); ST(POINT+1); MOVQB(192,POINT)
+        MOVQB(10,COUNT)
+        label('debris')
+        DEEKV(POINT); ADDW(FOE); STW(T2); LDWI(0x071f); DOKE(T2)
+        INC(T2+1); LDWI(0x030b); DOKE(T2); ADDSV(2,POINT)
+        emit(0x7a,COUNT,(names['debris']-2)&255)
+        MOVW(FOE,ANCHOR); stamp(-1,0,0x3f1f)
+        RET()
+
+    with small(11):
+        # Update the shared HUD only after its final scan before a swap.
+        label('hudSync')
+        LD(HEAD); BEQ('early')
+        label('second')
+        LD(FRAME); SUBW(LAST); ANDI(255); SUBI(2); BLT('second'); BGT('early')
+        LD(9); ANDI(1); BNE('second')
+        LD(9); SUBI(22); BLT('second')
+        label('early'); RET()
+
+    with small(12):
+        label('erasePosts')
+        LDW(PLAN); ADDI(6); STW(WORK); DEEKV(WORK); BEQ('noPost')
+        STW(POINT); MOVQB(2,COUNT)
+        label('oldPost')
+        DEEKV(POINT); SUBI(2); STW(OFF); ADDW(BUF); STW(T2)
+        LDW(OFF); ADDHI(BASE); STW(T3); LDWI(0x1106); BLIT()
+        ADDSV(4,POINT); emit(0x7a,COUNT,(names['oldPost']-2)&255)
+        label('noPost'); RET()
+
+    with small(13):
+        label('posts')
+        LD(PHASE)
+        for i in range(5): LSLW()
+        LD(0x19); ADDI(54); ST(POINT+1)
+        LD(PHASE); ANDI(7); LSLW(); LSLW(); LSLW(); ORI(192); ST(POINT)
+        LDW(POINT); DOKE(WORK)
+        MOVQB(2,COUNT)
+        label('post')
+        DEEKV(POINT); ADDW(BUF); STW(T2)
+        ADDSV(2,POINT); DEEKV(POINT); STW(TMP)
+        LDWI(0x0b3f); DOKE(T2); INC(T2+1)
+        LDI(0); emit(0x3f,*word((14<<8)|190))
+    with small(14):
+        label('mast')
+        LD(TMP); ANDI(4); BEQ('red')
+        LDWI(0x2a3f); BRA('drawBar')
+        label('red'); LDWI(0x0307)
+        label('drawBar')
+        DOKE(T2); INC(T2+1); emit(0x7a,TMP,(names['mast']-2)&255)
+        LDW(T2); SUBI(2); STW(T2)
+        LDWI(0x1010); DOKE(T2); INC(T2); INC(T2); DOKE(T2)
+        INC(T2); INC(T2); DOKE(T2); ADDSV(2,POINT)
+        LD(COUNT); SUBI(1); ST(COUNT)
+        emit(0x72,*word(names['post']-2)); RET()
+
+    with small(15):
+        label('parallax')
+        LD(X)
+        for _ in range(4): LSLW()
+        LD(0x19); ADDI(62); ST(POINT+1)
+        LD(X); ANDI(15); LSLW(); LSLW(); ORI(192); ST(POINT)
+        DEEKV(POINT); STW(TMP)
+        LDW(SCROLL); ADDI(1); POKEA(TMP)
+        LDWI(NEXT+2*(18-4)+1); POKEA(TMP+1)
+        INC(POINT); INC(POINT); PEEKV(POINT); ST(TMP)
+        for y in [92,102,112]:
+            LDWI(NEXT+2*(y-4)+1); POKEA(TMP)
+        RET()
+    with small(16):
+        label('exhaust')
+        LD(BANK); LSLW(); LSLW(); ADDI(208); ADDHI(241); STW(POINT)
+        MOVQB(2,COUNT)
+        label('nozzle')
+        DEEKV(POINT); ADDW(SHIP); STW(T2)
+        LDWI(0x3f1f); DOKE(T2); INC(T2+1)
+        LDWI(0x0b1f); DOKE(T2); INC(T2+1)
+        LD(SPEED); SUBI(5); BLT('endJet')
+        LDWI(0x070b); DOKE(T2)
+        label('endJet'); INC(POINT); INC(POINT)
+        emit(0x7a,COUNT,(names['nozzle']-2)&255)
+        RET()
