@@ -25,6 +25,9 @@ def test(version):
         work = Path(temp) / version
         work.mkdir()
         shutil.copytree(ROOT / 'board', work.parent / 'board')
+        if version == 'r3':
+            (work.parent / 'r2').mkdir()
+            shutil.copy(ROOT / 'r2' / 'verify.py', work.parent / 'r2')
         for path in src.iterdir():
             if path.suffix in {'.py', '.pld', '.sv', '.jed'}:
                 shutil.copy(path, work)
@@ -39,9 +42,10 @@ def test(version):
         if version == 'r2':
             print(run(work,sys.executable,'-I','check_banks.py').strip())
         for a,b,c,d in itertools.product([3,15],repeat=4):
+            timing = ([f'-Ptb.G5={c}',f'-Ptb.CO={2 if b==3 else 8}',f'-Ptb.AP={3 if c==3 else 20}']
+                      if version=='r2' else [f'-Ptb.CO={2 if c==3 else 8}'])
             out = run(work,'iverilog','-g2012','-Wall','-s','tb',
-                      f'-Ptb.G2={a}',f'-Ptb.G3={b}',f'-Ptb.G5={c}',f'-Ptb.G6={d}',
-                      f'-Ptb.CO={2 if b==3 else 8}',f'-Ptb.AP={3 if c==3 else 20}',
+                      f'-Ptb.G2={a}',f'-Ptb.G3={b}',f'-Ptb.G6={d}',*timing,
                       '-o','test.vvp','fitted.v','tb.sv')
             if out.strip():
                 print(out.strip())
@@ -52,7 +56,7 @@ def test(version):
         print(version, "16 timing cases passed, including negative controls. Simulated only.")
 
 if __name__ == '__main__':
-    for v in sys.argv[1:] or ['r2']:
+    for v in sys.argv[1:] or ['r2','r3']:
         if v not in ('r2','r3'):
             raise SystemExit('Unknown version')
         test(v)

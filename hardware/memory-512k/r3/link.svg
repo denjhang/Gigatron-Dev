@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="416" viewBox="0 0 920 416"><rect width="920" height="416" fill="#073b39"/><g font-family="sans-serif" fill="#fff6dd"><text x="52" y="51" font-size="25" font-weight="700">R3   /   U5 EMPTY     ?     LINK 7 TO 14</text><text x="868" y="51" font-size="19" text-anchor="end">TOP VIEW</text><path d="M60 211V146H860V298H60V261A25 25 0 0 0 60 211" transform="translate(0 -15)" fill="none" stroke="#ddd7be" stroke-width="3"/>
+<path d="M492.05 304.02 L748.08 112.00" stroke="#ffbe59" stroke-linecap="round" stroke-width="10"/>
+<circle cx="812.09" cy="112.00" r="13" fill="#102c2a" stroke="#adccc4" stroke-width="6"/><text x="812.09" y="89.00" text-anchor="middle" font-size="21" fill="#adccc4">13</text>
+<circle cx="748.08" cy="112.00" r="13" fill="#102c2a" stroke="#ffbe59" stroke-width="6"/><text x="748.08" y="89.00" text-anchor="middle" font-size="21" fill="#ffbe59">14</text>
+<circle cx="684.07" cy="112.00" r="13" fill="#102c2a" stroke="#adccc4" stroke-width="6"/><text x="684.07" y="89.00" text-anchor="middle" font-size="21" fill="#adccc4">15</text>
+<circle cx="620.06" cy="112.00" r="13" fill="#102c2a" stroke="#adccc4" stroke-width="6"/><text x="620.06" y="89.00" text-anchor="middle" font-size="21" fill="#adccc4">16</text>
+<circle cx="556.06" cy="112.00" r="13" fill="#102c2a" stroke="#adccc4" stroke-width="6"/><text x="556.06" y="89.00" text-anchor="middle" font-size="21" fill="#adccc4">17</text>
+<circle cx="492.05" cy="112.00" r="13" fill="#102c2a" stroke="#adccc4" stroke-width="6"/><text x="492.05" y="89.00" text-anchor="middle" font-size="21" fill="#adccc4">18</text>
+<circle cx="428.04" cy="112.00" r="13" fill="#102c2a" stroke="#adccc4" stroke-width="6"/><text x="428.04" y="89.00" text-anchor="middle" font-size="21" fill="#adccc4">19</text>
+<circle cx="364.03" cy="112.00" r="13" fill="#102c2a" stroke="#adccc4" stroke-width="6"/><text x="364.03" y="89.00" text-anchor="middle" font-size="21" fill="#adccc4">20</text>
+<circle cx="300.02" cy="112.00" r="13" fill="#102c2a" stroke="#adccc4" stroke-width="6"/><text x="300.02" y="89.00" text-anchor="middle" font-size="21" fill="#adccc4">21</text>
+<circle cx="236.02" cy="112.00" r="13" fill="#102c2a" stroke="#adccc4" stroke-width="6"/><text x="236.02" y="89.00" text-anchor="middle" font-size="21" fill="#adccc4">22</text>
+<circle cx="172.01" cy="112.00" r="13" fill="#102c2a" stroke="#adccc4" stroke-width="6"/><text x="172.01" y="89.00" text-anchor="middle" font-size="21" fill="#adccc4">23</text>
+<circle cx="108.00" cy="112.00" r="13" fill="#102c2a" stroke="#adccc4" stroke-width="6"/><text x="108.00" y="89.00" text-anchor="middle" font-size="21" fill="#adccc4">24</text>
+<circle cx="812.09" cy="304.02" r="13" fill="#102c2a" stroke="#adccc4" stroke-width="6"/><text x="812.09" y="346.02" text-anchor="middle" font-size="21" fill="#adccc4">12</text>
+<circle cx="748.08" cy="304.02" r="13" fill="#102c2a" stroke="#adccc4" stroke-width="6"/><text x="748.08" y="346.02" text-anchor="middle" font-size="21" fill="#adccc4">11</text>
+<circle cx="684.07" cy="304.02" r="13" fill="#102c2a" stroke="#adccc4" stroke-width="6"/><text x="684.07" y="346.02" text-anchor="middle" font-size="21" fill="#adccc4">10</text>
+<circle cx="620.06" cy="304.02" r="13" fill="#102c2a" stroke="#adccc4" stroke-width="6"/><text x="620.06" y="346.02" text-anchor="middle" font-size="21" fill="#adccc4">9</text>
+<circle cx="556.06" cy="304.02" r="13" fill="#102c2a" stroke="#adccc4" stroke-width="6"/><text x="556.06" y="346.02" text-anchor="middle" font-size="21" fill="#adccc4">8</text>
+<circle cx="492.05" cy="304.02" r="13" fill="#102c2a" stroke="#ffbe59" stroke-width="6"/><text x="492.05" y="346.02" text-anchor="middle" font-size="21" fill="#ffbe59">7</text>
+<circle cx="428.04" cy="304.02" r="13" fill="#102c2a" stroke="#adccc4" stroke-width="6"/><text x="428.04" y="346.02" text-anchor="middle" font-size="21" fill="#adccc4">6</text>
+<circle cx="364.03" cy="304.02" r="13" fill="#102c2a" stroke="#adccc4" stroke-width="6"/><text x="364.03" y="346.02" text-anchor="middle" font-size="21" fill="#adccc4">5</text>
+<circle cx="300.02" cy="304.02" r="13" fill="#102c2a" stroke="#adccc4" stroke-width="6"/><text x="300.02" y="346.02" text-anchor="middle" font-size="21" fill="#adccc4">4</text>
+<circle cx="236.02" cy="304.02" r="13" fill="#102c2a" stroke="#adccc4" stroke-width="6"/><text x="236.02" y="346.02" text-anchor="middle" font-size="21" fill="#adccc4">3</text>
+<circle cx="172.01" cy="304.02" r="13" fill="#102c2a" stroke="#adccc4" stroke-width="6"/><text x="172.01" y="346.02" text-anchor="middle" font-size="21" fill="#adccc4">2</text>
+<circle cx="108.00" cy="304.02" r="13" fill="#102c2a" stroke="#adccc4" stroke-width="6"/><text x="108.00" y="346.02" text-anchor="middle" font-size="21" fill="#adccc4">1</text>
+<text x="107" y="195" font-size="21">U5   /   EXT</text><text x="107" y="232" font-size="18" fill="#bedfd7">No chip installed</text><circle cx="106" cy="262" r="6" fill="#fff6dd"/><text x="52" y="391" font-size="17" fill="#bedfd7">Rev 0.1     /     R2 uses a GAL here. Remove the link before fitting U5.</text></g></svg>
