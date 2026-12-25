@@ -74,7 +74,7 @@ def palace_passage(out,source):
         frame[66:96,75:134]=0
         frame[96:106,75:134]=36
         frame[66:96,137:145]=0
-        frame[96:101,137:145]=36
+
         frame[100:106,134:137]=36
         if n<=238:
             cell=source[n-1,74:101,78:90]
@@ -85,7 +85,7 @@ def palace_passage(out,source):
             mariko(frame,cycle,n,x,134)
         # The near post is the foreground on this side of the cut.
         frame[66:105,145:147]=[63,56]
-        frame[105,145:147]=36
+        frame[105,145:147]=frame[105,13:15][::-1]
         arm=233 if n<=234 or n>=284 else 235 if n in (235,283) else 236
         top=source[arm-1,66:89,90:129].copy()
         bird=233 if n<243 else 243 if n<252 else 263 if n<264 else 286

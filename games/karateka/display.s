@@ -49,6 +49,7 @@ def scope():
         enter(0xbc)
         LDW(R10);BNE('.dst');LDWI(0x0800)
         label('.dst');STW(T2)
+        LD(R9);BEQ('.maponly')
         label('.run')
         PEEKV(R8);ST(R11+1);ANDI(63);ST(R11);INCV(R8)
         # Zero-length run escapes to a byte count and true six-bit colour.
@@ -72,7 +73,7 @@ def scope():
         # The SD version stages its table in the unused second fighter
         # buffer. Keep the black table active until the first complete
         # frame is ready. The non-SD path still requests immediate display.
-        LDW(R10);BEQ('.direct')
+        label('.maponly');LDW(R10);BEQ('.direct')
         LD(R10+1);XORI(8);BNE('.staged')
         MOVIW(0x5000,T2);BRA('.table')
         label('.direct');MOVIW(0x100,T2)
@@ -95,7 +96,9 @@ def scope():
         MOVQB(128,T3+1)
         label('.strip')
         DEEKV(R9);STW(R11);ADDSV(2,R9)
-        PEEKV(R9);ST(R12);INCV(R9)
+        PEEKV(R9);ST(R12);BNE('.rows')
+        MOVW(R11,R9);BRA('.strip')
+        label('.rows');INCV(R9)
         label('.row')
         PEEKV(R11);ST(R15);INCV(R11)
         LD(R15);ADDHI(130);PEEK();ST(R13);BEQ('.skip')

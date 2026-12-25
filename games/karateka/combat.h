@@ -190,7 +190,11 @@ static uint8_t strike(uint8_t attack,const uint8_t *range){
     type=range[26+K(0x32)];
     if(attack>=6&&attack!=255){
         uint8_t step=K(0x60)<23?0:K(0x60)-23;
+#if RESIDENT
+        return (uint8_t)(fists[type]+fists[10+step])==d;
+#else
         return (uint8_t)(range[0x146+type]+range[0x150+step])==d;
+#endif
     }
     K(0x80)=type;
     reach=range[K(0x32)];
@@ -206,9 +210,17 @@ static uint8_t strike(uint8_t attack,const uint8_t *range){
     if(reach!=d){
         reach+=2;
         if(reach<d)return 0;
+#if RESIDENT
+        if(reach==d)return contacts[type+(attack==1?10:attack<3?0:40)];
+#else
         if(reach==d)return range[type+(attack==1?62:attack<3?52:92)];
+#endif
     }
     if(attack<3)return 3;
+#if RESIDENT
+    return contacts[type+(attack==5?30:20)];
+#else
     return range[type+(attack==5?82:72)];
+#endif
 }
 #endif

@@ -54,7 +54,7 @@ def clip(n,first,last,events):
 
 
 def artwork():
-    data=pack_actors(True) if '--card' in sys.argv else bytearray(j>>6 for j in range(256))
+    data=bytearray() if '--resident' in sys.argv else pack_actors(True) if '--card' in sys.argv else bytearray(j>>6 for j in range(256))
     bodies=[0]*20
     pointers=[]
     counts=[]
@@ -108,11 +108,12 @@ def artwork():
             from scenery import draw
             rows=draw(rows,idx)
         cap=21 if idx in (1,2) else 28 if idx in (16,17) else 23
+        if idx==15 and '--resident' in sys.argv:cap=28
         if 1<=idx<=4 or idx>=13:
             from collections import Counter
             indices=[*range(58),*range(102,112)]
             import numpy as np
-            if idx in (1,16,17,18):indices=[y for y in indices if any(rows[y])]
+            if idx in (1,16,17,18) or idx==15 and '--resident' in sys.argv:indices=[y for y in indices if any(rows[y])]
             if idx==1:indices=[y for y in indices if not 50<=y<=57]
             if idx in (15,16,17,18,19):
                 # Replacing any of these courses with the closest row
@@ -136,9 +137,9 @@ def artwork():
             for y,row in enumerate(rows):
                 if 58<=y<102:
                     p=36+y-58
-                elif (idx==1 and 50<=y<=57) or (idx==2 and y in (30,39,40)):
+                elif (idx==1 and 50<=y<=57) or (idx==2 and y in (30,39,40) and '--resident' not in sys.argv):
                     p=29 if y in (30,50,55,40) else 30 if y in (47,48,49,53,54) else 124
-                elif idx in (1,16,17,18) and y<112 and not any(row):
+                elif (idx in (1,16,17,18) or (idx in (2,15) and '--resident' in sys.argv)) and y<112 and not any(row):
                     p=124
                 elif y>=112:
                     p=124+[0,0,1,2,3,2,1,0][y-112]
@@ -146,7 +147,15 @@ def artwork():
                     if row not in pool:pool.append(row)
                     p=8+pool.index(row)
                 if idx in (16,17) and 31<=p<=35:p+=88
+                if idx==15 and '--resident' in sys.argv and 31<=p<=35:p+=0xe0-31
                 pages.extend((p,0))
+            if idx==16:assert pages[100]==120 and pages[106]==122
+            if idx in (2,18) and '--resident' in sys.argv:
+                # All and only these window rows receive the moving posts.
+                start,stop=(8,24) if idx==2 else (14,25)
+                window=set(range(start,stop))
+                assert set(pages[60:96:2])-{124}==window,(idx,pages[60:96:2])
+                assert not window.intersection(pages[:60:2]+pages[96::2])
             assert len(pool)<=cap,len(pool)
             # Clear moving shadows on the floor. Keep the original stair edges.
             for y in range(89,102) if idx<14 and '--card' not in sys.argv else ():
@@ -204,6 +213,12 @@ def artwork():
                 n=len(list(run))
                 # Keep $40 for a repeated line. $41..7F encode one
                 # RGB222 pixel directly, including coverage on diagonals.
+                # Two literal pixels cost two bytes instead of a three-byte
+                # extended run. Spend the extra decode work behind the
+                # black entrance cut, away from the moving skyline.
+                if idx in (17,18,19) and n==2 and color not in (0,56,63):
+                    data.extend((64+color,)*2)
+                    continue
                 if n==1 and color:
                     data.append(64+color)
                     continue
@@ -226,6 +241,7 @@ def artwork():
         # Align the source of each 240-byte video table for BLIT.
         for name,table in [('blackTable',[0x7c,0]*120),('fortTable',fortPages),
                            ('fortTemp',[p-16 if 119<=p<124 else p+72 if 8<=p<31 else p for p in fortPages])]:
+            if '--resident' in sys.argv and name!='blackTable':continue
             data+=bytes(-len(data)%256)
             h+='#define %s %d\n'%(name,32768+len(data))
             data+=bytes(table)
@@ -243,7 +259,7 @@ def artwork():
         from film import lut
         data+=bytes(-len(data)%256)
         h+='#define pixelLUT %d\n'%(32768+len(data))
-        data+=lut()
+        if '--resident' not in sys.argv:data+=lut()
     blocks=[]
     samples=[]
     for track in json.loads((OUT/'gt-audio.json').read_text())['tracks'][16:23 if '--card' in sys.argv else 37]:
@@ -270,11 +286,25 @@ def tables(bank=None):
     for name,p,q in [('animation',0x6300,0x6400),('body_map',0x70c6,0x70f0),
                      ('limits',0x6c6c,0x6c71),('reach',0x7300,0x745c)]:
         assert all(a[p:q]==m[p:q] for a in data),name
-        h+=array(name,m[p:q])
-    h+=array('ai',b''.join(a[0xbfe1:0xbffe] for a in data))
+        # $7366..$7445 contains the Apple strike routine itself.
+        # Only the two tables on either side are indexed on vCPU.
+        if name=='reach' and '--resident' in sys.argv:
+            h+=array('reach',m[p:p+52])+array('contacts',m[p+52:p+102])+array('fists',m[p+0x146:q])
+        else:h+=array(name,m[p:q])
+    if '--resident' in sys.argv:
+        for i,a in enumerate(data):
+            h+=array(f'guards{i}',a[0xbfe1:0xbffe])
+        h+='static const unsigned char * const guardSet[]={guards0,guards1,guards2,guards3};\n'
+    else:h+=array('ai',b''.join(a[0xbfe1:0xbffe] for a in data))
     poses=json.loads((OUT/'native-poses.json').read_text())['poses']
     h+=array('upper_ids',[next((k for k,(lo,hi) in enumerate(poses) if lo==j),255) for j in range(42)])
-    h+=array('heads',[x for a in poses for x in a])
+    if '--resident' in sys.argv:
+        # The fast dispatch in actor() accounts for all duplicate pairs.
+        for j,(lo,hi) in enumerate(poses):
+            if lo==22 or (lo==6 or 23<=lo<=33) and 25<=hi<=29:continue
+            first=next(i for i,pose in enumerate(poses) if pose[0]==lo)
+            assert j==first+4*((lo==34 or lo==35) and hi==31)
+    else:h+=array('heads',[x for a in poses for x in a])
     controls=(OUT/'play-2/pad.bin').read_bytes()
     cuts=[(180,214)]+[(lo,hi) for _,s,lo,hi in json.loads((HERE/'entrances.json').read_bytes()) if s==2]
     codes=[0,1,128,192,136,132,2,72]
@@ -316,7 +346,27 @@ def tables(bank=None):
                 packed.append(idx+16*(count-1))
                 n-=count
         assert bytes(codes[v&15] for v in packed for _ in range(1+(v>>4)))==route[1:] and route[0]==0
-        (OUT/'lesson-pad.bin').write_bytes(route)
+        if '--resident' in sys.argv:
+            # Only normal pad combinations enter the game. Keep original
+            # travel inputs, replace the fights and dangerous approaches.
+            from demonstration import playback
+            route=playback()
+            packed.clear()
+            for key,run in groupby(route[1:]):
+                n=len(list(run))
+                if not key and n==1 and packed and packed[-1]<128:
+                    # A single key release is common between strikes.
+                    packed[-1]|=128
+                    continue
+                while n:
+                    count=min(8,n)
+                    packed.append(codes.index(key)+16*(count-1))
+                    n-=count
+            assert b''.join(bytes([codes[v&15]])*(1+((v>>4)&7))+bytes(v>>7)
+                            for v in packed)==route[1:]
+            (OUT/'resident-pad.bin').write_bytes(route)
+        else:
+            (OUT/'lesson-pad.bin').write_bytes(route)
         h+='#define cliffKeys %d\n#define LESSON_RUNS %d\n'%(32768+len(bank),len(packed))
         bank+=packed
     h+=array('cliffButtons',codes)
@@ -345,13 +395,18 @@ def correction():
 
 
 def compile_game(header,bank2,bank3,extra=()):
+    resident='--resident' in sys.argv
     card='--card' in sys.argv
     if card:
-        from card import pack
-        sectors,sizes,card_bytes=pack()
-        header+='#define CARD 1\n'+array('sectors',sectors,'unsigned')+array('sizes',sizes,'unsigned')
+        if resident:
+            header+='#define CARD 1\n#define RESIDENT 1\n'
+            card_bytes=bytearray()
+        else:
+            from card import pack
+            sectors,sizes,card_bytes=pack()
+            header+='#define CARD 1\n'+array('sectors',sectors,'unsigned')+array('sizes',sizes,'unsigned')
         from film import art
-        if '--listen' not in sys.argv:
+        if '--listen' not in sys.argv and not resident:
             # Keep the actual video table alongside the seven moving cels.
             # The first frame is just the live cliff and its health meter.
             header+='#define CLIMB %d\n'%(len(card_bytes)//512)
@@ -384,9 +439,55 @@ def compile_game(header,bank2,bank3,extra=()):
             for (i,key,_),(j,other,_) in zip(rows,rows[1:]):
                 if key==other and j==i+1:
                     times.setdefault(key[1:],[]).append(steps[i])
-        header+=array('landingPace',[round(31250*apple_steps(2)[i]) for i in range(9,34)],'unsigned')
+        landing=[apple_steps(2)[i] for i in range(9,34)]
+        if resident:
+            from check_cadence import flip_times,APPLE_HZ
+            # While running the short footfall plays concurrently with
+            # the pose. Retain its time. A shout stops the CPU separately.
+            def duration(s,p):
+                t=flip_times(s)
+                silent=apple_steps(s).get(p,.17)
+                if p==len(t):return silent
+                whole=(t[p]-t[p-1])/APPLE_HZ
+                return whole if whole-silent<.04 else silent
+            landing=[duration(2,i) for i in range(9,34)]
+            stride=bytearray()
+            for s in range(2,6):
+                state=(OUT/f'play-{s}/actors.bin').read_bytes()
+                pages=[p for p,*_ in original(s)] if s<5 else range(1061,1097)
+                # Carry fractional time through each continuous run.
+                # Record the original flip intervals INCLUDING audio.
+                # The game clock keeps counting while the speaker stalls.
+                previous=total=deadline=0
+                t=flip_times(s)
+                for p in pages:
+                    if s==2 and p<34:continue
+                    if not any(34<=state[(p-1)*256+x]<=40 for x in (96,112)):continue
+                    if p!=previous+1:total=deadline=0
+                    previous=p
+                    if p==len(t) or (s==2 and p==179):
+                        # An overlay switch is not an animation hold.
+                        # Time its exit pose as the preceding stride.
+                        delta=t[p-1]-t[p-2]
+                    else:delta=t[p]-t[p-1]
+                    total+=delta
+                    limit=(total*6250000+APPLE_HZ*104200-1)//(APPLE_HZ*104200)
+                    assert 0<limit-deadline<125,(s,p,limit-deadline)
+                    stride.append(limit-deadline)
+                    deadline=limit
+            assert len(stride)==604,len(stride)
+        header+=array('landingPace',[round(31250*t) for t in landing],'unsigned')
         for name,action,default in [('duel','duel',.196),('fall','down',.19),('walk','travel',.17),('door','door',.21)]:
             values=[round(31250*mean(times.get((i,action),[default]))) for i in (range(12,16) if name=='door' else range(18))]
+            if resident and name in ('walk','door'):
+                # In manual play keep nonblocking footstep time too.
+                for j in range(len(values)):
+                    i=j+(12 if name=='door' else 0)
+                    samples=[duration(s,p) for s in (2,3,4)
+                             for p,(_,n,k),_ in original(s)
+                             if n==i and k==action and p<len(flip_times(s))
+                             and duration(s,p)<.4]
+                    if samples:values[j]=max(values[j],round(31250*mean(samples)))
             assert min(values)>0 and max(values)<32000,values
             header+=array(name+'Pace',values,'unsigned')
         header+='#define FILM %d\n'%(len(card_bytes)//512)
@@ -415,12 +516,17 @@ def compile_game(header,bank2,bank3,extra=()):
             for y,bits in enumerate(glyphs[c]):
                 for x in range(3):
                     if bits&(4>>x):banner[y*64+32+j*4+(j>=4)+x]=15
+        if resident:
+            assert len(bank3)<=0x7900 and len(stride)<=0x7ec0-0x7900
+            header+='#define RUN_PACE 0xf900\n#define RUN_COUNT %d\n'%len(stride)
+            bank3=bank3.ljust(0x7900,b'\0')+stride
         assert len(bank3)<=0x7ec0
         bank3=bank3.ljust(0x7ec0,b'\0')+banner
     header+='#define AUDITION %d\n'%(int(sys.argv[-1])+1 if '--listen' in sys.argv else 0)
     area=program.ljust(8192,b'\0')+levels()+bytes(32-j//4 for j in range(128))+correction()
     name='karateka-listen' if '--listen' in sys.argv else 'karateka'
-    if card:name+='-sd'
+    if resident:name+=''
+    elif card:name+='-sd'
     elif '--candidate' in sys.argv:name+='-m2'
     tools=runpy.run_path(str(ROOT/'scripts/build.py'))
     cc=tools['GLCC']/'lib/gigatron-lcc/glcc'
@@ -431,15 +537,33 @@ def compile_game(header,bank2,bank3,extra=()):
         # The last 96 bytes of every 160-pixel floor template are never
         # scanned, decoded or touched by the cliff pan. Use them for data.
         overlay=overlay.replace('(0xd00,0x9000,None,None,7)', '(0x60,0x90a0,0x100,0x9d00,1)')
+    if resident:
+        # GLCC's default top leaves only four bytes for the stack.
+        # Reserve the complete measured high-water area on every link.
+        # Health templates and the scroll table never touch this tail.
+        overlay=overlay.replace('(0x500,0xd000,None,None,7)', '(0x4a0,0xd000,None,None,7),(0x60,0xd4a0,None,None,1)')
+        overlay=overlay.replace('(0x19fc,0xe600','(0x1960,0xe600')
+        # The last two row tails can hold short routines as well as data.
+        overlay=overlay.replace('(0x60,0x90a0,0x100,0x9d00,1)',
+            '(0x60,0x90a0,0x100,0x9c00,1),(0x60,0x9ca0,None,None,0)')
+        overlay=overlay.replace('(0x60,0xd4a0,None,None,1)','(0x60,0xd4a0,None,None,0)')
+        from resident import assets
+        header+=assets(bank2)
+        # Bank 2 ends at $f800. Put timing in the unused actor tail.
+        assert not any(bank2[0x7400:0x74a0]), 'boot scanline overwritten'
     print('bank 2',len(bank2))
-    assert len(bank2)<=(15360 if card else 32768) and len(bank3)<=32768
+    assert len(bank2)<=(30720 if resident else 15360 if card else 32768) and len(bank3)<=32768
     with tempfile.TemporaryDirectory(dir=OUT) as tmp:
         work=Path(tmp)
         (work/'native.ovl').write_text(overlay)
         (work/'assets.h').write_text(header)
-        sources=['game.c','display.s','card.s' if card else 'pulse.s',*extra]
-        for f in (*sources,'film.h','card.h','motion.h','combat.h','reaction.h','world.h'):
+        sources=['game.c','display.s','memory.s' if resident else 'card.s' if card else 'pulse.s',*extra]
+        for f in (*sources,'memory.h','film.h','card.h','motion.h','combat.h','reaction.h','world.h'):
             if (HERE/f).exists():shutil.copyfile(HERE/f,work/f)
+        if resident:
+            asm=work/'display.s'
+            body=asm.read_text().replace("LD(R14);BNE('.voice')", "")
+            asm.write_text(body[:body.index("        label('.voice')")]+body[body.index("        label('.blank')"):])
         compile=tools['compile_gt1']
         compile.__globals__['BUILD']=work
         compile(cc,work,name,'native.ovl',sources)
@@ -458,11 +582,19 @@ def compile_game(header,bank2,bank3,extra=()):
         if card:area=b''
         pages+=b''.join(bytes([BASE//256+i//256,0,len(area[i:i+256])%256])+area[i:i+256]
                         for i in range(0,len(area),256))
+        if resident:
+            # Install a black video table as part of the GT1 load itself,
+            # before ROM dispatch or the first instruction of main().
+            assert not any(bank2[0x7400:0x74a0])
+            pages+=bytes((1,0,240))+bytes((124,0))*120
         data=data[:pos]+pages+data[pos:]+b'GTB3'+bank3.ljust(32768,b'\0')
         gt.write_bytes(data)
         side=work/(gt.name+'.map.json')
         meta=json.loads(side.read_text())
         meta['sha256']=hashlib.sha256(data).hexdigest()
+        if resident:
+            meta['storage']='ram'
+            meta['fragments'].append(dict(name='zp',module='world.h',kind='BSS',start=0xd000,end=0xd100))
         if card and '--listen' not in sys.argv:
             # __near byte operations encode a single address byte. Refuse
             # a linker layout that spills hot state into ordinary RAM.
@@ -475,17 +607,20 @@ def compile_game(header,bank2,bank3,extra=()):
             # after tick() and before the next action. Fail closed if GLCC
             # ever moves live code or tables into that span.
             idle=set("reaction regenerate reset_man start_encounter new_game gate hawk controller "
-                     "swap_table player_input cliff_scroll next_cliff_guard pursue tick".split())
+                     "page swap_table player_input cliff_scroll next_cliff_guard pursue tick".split())
             for item in meta['fragments']:
-                for page in range(0x9d,0xb9):
+                # RAM mode parks only five text rows during lettering().
+                # park_sky() is compiled exclusively for the card build.
+                for page in range(0x9d,0xa2 if resident else 0xb4):
                     if item['start']<page*256+160 and item['end']>page*256:
                         assert item['name'] in idle, ('live skyline overlay',item)
-            from film import build
-            image=work/'karateka.vhd'
-            image.write_bytes(card_bytes)
-            build(meta,image)
-            meta['sd_sha256']=hashlib.sha256(image.read_bytes()).hexdigest()
-            image.replace(OUT.parent/image.name)
+            if not resident:
+                from film import build
+                image=work/'karateka.vhd'
+                image.write_bytes(card_bytes)
+                build(meta,image)
+                meta['sd_sha256']=hashlib.sha256(image.read_bytes()).hexdigest()
+                image.replace(OUT.parent/image.name)
         elif card:
             (OUT.parent/'karateka-listen.vhd').write_bytes(card_bytes)
         side.write_text(json.dumps(meta,indent=2))
@@ -495,7 +630,11 @@ def compile_game(header,bank2,bank3,extra=()):
 
 
 if __name__=='__main__':
+    if not {'--resident','--card','--listen'}.intersection(sys.argv):sys.argv.append('--resident')
     if '--card' not in sys.argv:sys.argv.insert(1,'--card')
     if '--art' in sys.argv:subprocess.run(['node',HERE/'native_art.mjs'],check=True)
     h,b=artwork()
-    compile_game(h+tables(b),b,pack_actors())
+    if '--resident' in sys.argv:
+        from resident import actors
+        compile_game(h+tables(b),b,actors())
+    else:compile_game(h+tables(b),b,pack_actors())

@@ -1,0 +1,32 @@
+{
+  "tag": "karateka-2026.12.25-preview.3",
+  "gt1": "ef545bf1e1b5c28467362a037539923ce55f2007bcc4c4e01e8d02dea9ec698e",
+  "bytes": 92376,
+  "rom": "3b3be025f31b1e9158d61b37ef7393e4fcd536f43ce89e707823c307e43c1e59",
+  "mode": 2,
+  "storage": "RAM",
+  "session": "20261224-191008-offline-b1f2e212",
+  "audioSink": "OfflineAudioContext",
+  "titleFrames": [
+    21,
+    3064
+  ],
+  "demoSeconds": 715.792,
+  "actions": 2450,
+  "missing": [],
+  "hudOnlyFrames": [
+    2344,
+    2507
+  ],
+  "guardFrames": 113,
+  "blackTransitions": 46,
+  "damage": 0,
+  "opponentHits": 309,
+  "falconHits": 8,
+  "doorsBroken": 4,
+  "misses": 1,
+  "shouts": 40,
+  "otherCalls": 10,
+  "manualRightAttackInputs": 93,
+  "indoorGuardsDefeated": 5
+}

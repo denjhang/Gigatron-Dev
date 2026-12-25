@@ -34,45 +34,60 @@ def check_atlas():
     return len(keys)
 
 
+def check_torii(image):
+    # Each scan pair advances four dots. The two exterior ramps must
+    # stay parallel, with a clear strip of sky between the warm faces.
+    for offset,ys in ((171,range(14,32,2)),(197,range(30,38,2))):
+        for y in ys:
+            x=offset-2*y
+            assert image[y,x:x+4].tolist()==[57,42,27,11],(y,x)
+            np.testing.assert_array_equal(image[y,x:x+4],image[y+1,x:x+4])
+    for x in range(124,141):
+        lit=np.flatnonzero(image[11:44,x]==11)+11
+        divisions=np.flatnonzero(np.diff(lit)>1)
+        assert len(divisions)==1,(x,lit)
+        j=divisions[0]
+        assert np.count_nonzero(image[lit[j]+1:lit[j+1],x]==56)>=4,(x,lit)
+    # Both mortises interrupt the side plane, leaving the front upright.
+    socket=image[26:32,144:149]
+    np.testing.assert_array_equal(image[38:44,120:125],socket)
+    assert (socket[:,0]==1).all() and (socket[:4,2:4]==11).all()
+    assert (socket[-2:,3:]==0).all()
+    assert (image[38:44,116:120]==image[48,116:120]).all()
+    assert (image[26:32,141:144]==image[48,141:144]).all()
+    assert not (image[11:50,110:]==63).any()
+    for left,right,base in ((116,124,90),(141,151,99)):
+        assert (image[89:base+1,left:right]==image[48,left:right]).all()
+        assert not (image[base+1,left:right]==63).any()
+
+
+def check_snow(roof):
+    # In the gate scene the two-line courses carry the ridge at y=42
+    # and y=46. The fork has its own single scan at 44.
+    for y,left,pattern in (
+        (42,73,'W..XWWWWWWWWW.W'),
+        (43,73,'W..XWWWWWWWWW.W'),
+        (44,68,'W........XW.XWWWWWW..XW'),
+        (46,65,'W...............XWWWWWW.......XW'),
+        (47,65,'W...............XWWWWWW.......XW'),
+    ):
+        expected=[{'W':63,'.':36 if y>=44 else 37,'X':0}[p] for p in pattern]
+        assert roof[y,left:left+len(pattern)].tolist()==expected,(y,'snow channels')
+    for y in range(32,48):
+        row=roof[y,53:110]
+        start,end=np.flatnonzero(row!=56)[[0,-1]]
+        assert 63 in row and np.count_nonzero(row==0)<=3,y
+        assert row[start] in (37,57,58) and row[end] in (21,41,57),y
+    assert not np.isin(roof[48,56:107],[56,63]).any()
+    assert np.isin(roof[49,53:110],[16,36]).all()
+
+
 def check_route(name):
     log,images=load(name)
     counts=Counter()
     roof=np.array([list(row) for row in draw([bytes(160)]*120,16)])
-    # Test the actual transition along the full beam, not the position
-    # of a single edge colour. A two-line course has a wider ramp.
-    x=np.argmax(roof[13:36,110:]!=56,axis=1)+110
-    assert x[0]==149 and x[-1]==111 and np.all(np.diff(x)<=0)
-    assert not any(i==j==k for i,j,k in zip(x,x[1:],x[2:]))
-    for y,start in enumerate(x[6:],19):
-        face=roof[y,start:start+4]
-        assert face[0] in (57,58,62) and 63 in face,(y,face)
-        # The half-covered pixel is the geometric edge of the beam.
-        edge=start+np.argmax(face>=58)
-        assert abs(edge-149+1.64*(y-13))<1.6,(y,edge)
-    # Keep the old fork and its one-pixel snow bridge. The dark rocks
-    # on the interior of the mountain must survive scanline sharing.
-    for y,pattern in {
-            39: 'WWWW.WWWW',
-            41: 'WW..XWWW',
-            43: 'W........XW.XWWWWWW..XW',
-            44: 'W........XW.XWWWWWW..XW',
-            47: 'W................XWWWWWWW........XW',
-            }.items():
-        left={39:-9,41:-9,43:-13,44:-13,47:-17}[y]+81
-        expected=[{'W':63,'.':56,'X':0}[p] for p in pattern]
-        assert roof[y,left:left+len(pattern)].tolist()==expected,(y,'snow channels')
-    # Only the outer contour gets a narrow blue transition.
-    for scene,c in ((1,81),(15,101),(16,81)):
-        slope=draw([bytes(160)]*120,scene)
-        for y in range(32,50):
-            row=np.frombuffer(slope[y],dtype='u1')[c-28:c+29]
-            if scene==15 and y>=47:
-                # The nearer black fence post crosses the snow at x=120.
-                assert bytes(row[47:52])==bytes((0,0,0,0,63))
-                row=np.delete(row,np.s_[47:52])
-            start,end=np.flatnonzero(row!=56)[[0,-1]]
-            assert 63 in row and np.count_nonzero(row==0)<=3,(scene,y)
-            assert row[start] in (37,57,58) and row[end] in (21,41,57),(scene,y)
+    check_torii(roof)
+    check_snow(roof)
     # During approach() the sky swaps before the next player action.
     # The extra scan image must keep the old hero and both health bars
     # and use the new skyline and the intact edge of the right column.
@@ -104,17 +119,18 @@ def check_route(name):
         elif (screen==15 and 320<=s['opening']<=344) or screen in (8,9):
             assert np.all(f[60:100,13:15]==[56,63])
             assert np.all(f[60:100,23:26]==[36,63,63])
-            assert f[60:100,15:23].all() and (f[100,14:26]==42).all()
+            assert f[60:100,15:23].all()
+            for u in range(8):
+                assert f[104-(u+1)//2,15+u]==42
             counts['locked']+=1
     prev=None
     for c in log['commits']:
         n=c['n']
         f=images[c['image']]
         if 1<=n<=14:
-            # The mountain must translate as a unit before the cut to
-            # the gate. Include the foreground fence in this comparison.
+            # Only the foreground railing moves against the distant ridge.
             peak=np.flatnonzero(f[31]!=56)
-            assert len(peak)==5,(name,n,'summit',peak)
+            assert peak.tolist()==list(range(79,84)),(name,n,'summit',peak)
             crop=f[31:50,peak[2]-28:peak[2]+29]
             if n==1:pan_reference=crop.copy()
             assert np.array_equal(crop,pan_reference),(name,n,'moving ridge')
@@ -126,13 +142,16 @@ def check_route(name):
             assert np.all(f[37:55,3:5]==63) and np.all(f[37:55,20:23]==[2,0,2]),n
             counts['leaves']+=1
         if c['action']==3:
-            assert not f[47:57,115:149].any() and (f[57,115:149]==63).all(),(n,'static grille')
+            shafts=np.zeros(34,dtype=np.uint8)
+            for x in (116,121,126,131,138):
+                shafts[x-115:x-113]=[42,63]
+            assert (f[47:57,115:149]==shafts).all() and (f[57,115:149]==63).all(),(n,'static grille')
             assert np.all(f[46:58,110:115]==[36,36,63,63,63]),n
             counts['grille']+=1
         if c['action']==4 or (prev==4 and c['action']==2):
             assert np.all(f[44:68,135:137]==63) and np.all(f[44:68,145:148]==[63,63,56]),n
             if c['action']==4:
-                assert np.all(f[44:68,137:145]==56),(n,'door')
+                assert np.all(f[44:68,137:145]==[36,56,56,56,56,56,56,36]),(n,'door')
                 counts['closed']+=1
             else:
                 assert not f[44:68,137:145].any(),(n,'hanging panel')

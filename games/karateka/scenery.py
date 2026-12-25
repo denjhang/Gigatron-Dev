@@ -35,8 +35,15 @@ def sky_row(y,c):
     if 41<=y<49:
         row[left-1]=row[right+1]=57
     for begin,end in cuts:
-        row[c+begin:c+end]=bytes([SKY])*(end-begin)
+        # Shaded rock under the snow must read as solid mountain, not
+        # two holes through to the sky. Join the spurs above the rail.
+        row[c+begin:c+end]=bytes([36 if y>=44 else 37])*(end-begin)
         if end-begin>=2:row[c+end-1]=BLACK
+    if y==49:
+        row[left:right+1]=bytes([36])*(right-left+1)
+        row[left+2:right-2]=bytes([16])*(right-left-4)
+    elif y==48:
+        row[left+1:right]=bytes(36 if v==63 else 16 for v in row[left+1:right])
     return row
 
 
@@ -61,9 +68,9 @@ def draw(rows,scene):
         start=52 if scene==15 else 0
         posts={1:[16,84,152],15:[52,120],16:[52]}[scene]
         for y in range(58):
-            a[y]=sky_row(y,101 if scene==15 else 81)
+            a[y]=sky_row(y,81)
             if y>=50:line(y,start,160,WHITE if y in (50,55) else SKY if y in (53,54) else BLACK)
-            if y>=47 and scene!=1:
+            if y>=(50 if scene==15 else 47) and scene!=1:
                 for x in posts:
                     line(y,x,x+4,BLACK)
                     if y not in (51,52,56,57):a[y][x+4]=WHITE
@@ -74,7 +81,7 @@ def draw(rows,scene):
             # Reserve five pages for the teaching strip. Use exactly
             # the same grouped summit rows during the climb and play.
             for y in (35,37,39,41):
-                a[y]=snow_course(y,101,2)
+                a[y]=snow_course(y,81,2)
                 a[y+1]=a[y].copy()
             # The original alternates dark and cyan rows below the
             # horizon. Flatten the distant haze right up to the cliff.
@@ -82,16 +89,16 @@ def draw(rows,scene):
                 line(y,0,52,INDIGO)
                 line(y,52,160,BLACK)
         if scene==16:
-            from portal import torii
+            from portal import torii, POSTS
             torii(a,snow_course)
     elif scene in (2,17,18):
         left,right={2:(0,160),17:(48,160),18:(0,103)}[scene]
-        c={2:81,17:106,18:44}[scene]
+        c=81
         for y in range(30,48):
             height=2 if scene!=2 and y in (31,33,35,37,41,43,45) else 1
             a[y][left:right]=snow_course(y,c,height)[left:right]
             if y in (30,39,40):line(y,left,right,0 if y==39 else WHITE)
-            if scene==2:continue
+            if scene!=17:continue
             for x in range(left+44,right,46):
                 line(y,x-3,x,BLACK)
                 if y!=39:a[y][x]=WHITE
@@ -102,24 +109,31 @@ def draw(rows,scene):
     for y in range(top,111 if color!=INDIGO else 112):
         l,r=0,160
         if scene==15:
-            # Two projecting ledges. Cover the entire sea/rock interval,
-            # not a two-dot diagonal that breaks up when the camera moves.
-            ledge=((36,36),(35,39),(34,42),(34,46),(34,50),(34,52),
-                   (34,53),(34,51),(33,47),(32,42),(30,36),(29,32),(27,28),
-                   (26,26),(26,26),(24,28),(24,28),(24,28),(24,37),(24,37),
-                   (24,37),(24,37))
-            sea,l=ledge[y-89]
+            # The HGR ledge has two shelves. The upper lip overhangs
+            # the water and cuts back to a second, angular rock face.
+            # Match the boundaries on the two alternating colour planes.
+            sea,l=((37,39),(37,41),(37,44),(37,47),(37,51),(37,53),
+                   (37,53),(37,50),(37,47),(37,44),(37,41),(36,38),
+                   (33,36),(30,32),(30,33),(30,35),(30,37),(30,39),
+                   (30,41),(30,43),(30,45),(30,47))[y-89]
             line(y,0,sea,INDIGO)
             line(y,sea,l,BLACK)
+            line(y,l,160,STONE)
+            a[y][sea-1]=16
+            a[y][l-1]=21
+            if y>=103:
+                # One diagonal edge per scanline, with a half-tone bevel.
+                a[y][l-1]=21
+                a[y][l]=42
+            if 90<=y<=100:
+                a[y][l]=37
+            continue
         if scene==16 and y<=110:
             line(y,0,160,STONE)
-            for x,base,wid in [(116,90,8),(141,99,10)]:
+            for x,base,post in POSTS:
+                wid=len(post)
                 if y<=base:
-                    line(y,x,x+wid,BLACK)
-                    line(y,x,x+2,WHITE)
-                    line(y,x+2,x+wid-1,CEDAR)
-                    a[y][x+2]=7
-                    a[y][x+wid-2]=2
+                    a[y][x:x+wid]=post
                 else:
                     start=min(160,x+2*(y-base-1))
                     if y<102:
@@ -138,7 +152,13 @@ def draw(rows,scene):
         if scene in (3,4,13,14,19):
             l,r=6,154
             if y>=95:l,r=0,160
+        if scene==14 and y<95:
+            # The chamber ends in the sling, not a right door jamb.
+            r=147+2*(y-89)
+            line(y,r,160,BLACK)
         line(y,l,r,color)
+    if scene==14:
+        for step in range(8):a[72+step][145-step]=58
     if scene==17:
         from portal import entry
         entry(a)
@@ -230,9 +250,24 @@ def movie_art(index,source):
         else:
             # Interior landings have blue stipple and black drop-offs.
             # Interpolate the edge of the landing, not the sprite pixels.
-            stop=114 if kind==3 else 109
+            if kind==4:
+                # Follow the two receding edges of the cell floor. The
+                # original last two cyan stipple rows are not stripes.
+                for y,left in enumerate((100,70,41,24,19,17,15,15,15,15),96):
+                    right=129+(y-96)*2
+                    span=a[y,left:right]
+                    span[(span==SKY)|(span==BLACK)]=INDIGO
+                a[106:114,:]=BLACK
+                for y,(lo,hi) in enumerate(((42,150),(79,154),(109,158),(134,160))):
+                    a[106+2*y:108+2*y,lo:hi]=INDIGO
+                # Both cords support the same sling. The isolated orange
+                # and cyan dots are colour phase artifacts on a thin line.
+                for x,y in ((125,83),(158,91)):
+                    for step in range(6):a[y+step,x-step]=58
+                continue
+            stop=114
             blue=a==SKY
-            for y in range(96 if kind==3 else 97,stop):
+            for y in range(96,stop):
                 pins=[k for k in range(96,stop+1) if k%5 in (3,4) and blue[k].sum()>5]
                 near=min(pins,key=lambda k:abs(k-y))
                 mask=blue[near].copy()
@@ -250,4 +285,27 @@ def movie_art(index,source):
     if index in (7,10,15):
         from court import court
         court(index,out,src)
+    if index in (15,8,9):
+        # The latch closes on page 320. Both visits before the rescue
+        # still show the closed door. The live chamber uses the lit art.
+        closed=out[319:344] if index==15 else out
+        for y,left in enumerate((26,26,26,26,23,22,20,18,16,15),96):
+            floor=closed[:,y,left:]
+            floor[floor==INDIGO]=21
+        floor=closed[:,106:114]
+        floor[floor==INDIGO]=21
+        # Trace the white rim of the empty seat on page 319. The dress
+        # shares its colour and covers the middle of the rim on revisits.
+        chair=closed[:,83:102,120:]
+        chair[chair==SKY]=16
+        chair[chair==58]=21
+        rim=((121,122),(122,124),(123,125),(126,129),(129,131),
+             (130,133),(133,135),(135,138),(138,140),(141,143),
+             (142,145),(145,148),(146,151),(150,159))
+        for y,(left,right) in enumerate(rim,88):
+            if index in (8,9) and 91<=y<=93:
+                right=min(right,127)
+            strip=closed[:,y,left:right]
+            strip[strip==WHITE]=36
+        closed[:,97,152]=36
     return out.tobytes()

@@ -52,8 +52,36 @@ def group(frames):
     # Offsets 1..63 are opaque. Both banks use the same split so the
     # decoder can test a tile once and copy four solid pixels together.
     opaque=b'\xff'+join({t for t in groups if 0 not in t})
-    assert len(opaque)<=64,len(opaque)
+    # Opaque quads past slot 63 take the generic masked path too.
     tiles=opaque.ljust(64,b'\xff')+join({t for t in groups if 0 in t})
+    if len(tiles)>256:
+        # Cross the opaque/masked boundary only after the last fast tile.
+        # Extend both ends when joining the remaining pixel quartets.
+        import random
+        rng=random.Random(83)
+        def chain(words):
+            rest=sorted(words)
+            rng.shuffle(rest)
+            for size in (3,2,1):
+                taken=[]
+                while rest:
+                    word=rest.pop()
+                    while True:
+                        for j,b in enumerate(rest):
+                            if b[:size]==word[-size:]:
+                                word+=rest.pop(j)[size:]
+                                break
+                            if b[-size:]==word[:size]:
+                                word=rest.pop(j)[:-size]+word
+                                break
+                        else:break
+                    taken.append(word)
+                rest=taken
+            return b''.join(rest)
+        for _ in range(128):
+            trial=(b'\xff'+chain({t for t in groups if 0 not in t})).ljust(64,b'\xff')+chain({t for t in groups if 0 in t})
+            if len(trial)<len(tiles):tiles=trial
+            if len(tiles)<=256:break
     print('pixel LUT',len(tiles))
     assert len(tiles)<=256
     tokens=sorted({(x,len(a)//4) for f in frames.values() for x,a in f})

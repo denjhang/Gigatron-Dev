@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en" style="background:black">
+<meta charset="utf-8">
+<title>Karateka &middot; Gigatron 128K</title>
+<style>
+body{margin:0;color:white;font:16px system-ui}
+iframe{position:fixed;inset:0;width:100%;height:100%;border:0;opacity:0;pointer-events:none}
+iframe.loaded{opacity:1;pointer-events:auto}
+</style>
+<iframe title="Gigatron 128K" allow="autoplay; fullscreen; gamepad" src="index_128k.html?gt1=karateka.gt1&amp;sd=0"></iframe>
+<script>
+const player=document.querySelector('iframe');
+// Hide the stock ROM's power-on pattern and menu only. Stop observing
+// the monitor permanently as soon as the game reaches its title.
+function boot() {
+    const doc=player.contentDocument;
+    const canvas=doc?.getElementById('vga-canvas');
+    if(canvas && doc.title.startsWith('karateka.gt1')) {
+        const {width:w,height:h}=canvas;
+        const data=canvas.getContext('2d').getImageData(0,0,w,h).data;
+        let red=0,white=0;
+        for(let i=0;i<data.length;i+=16){
+            if(data[i]===255 && data[i+1]===0 && data[i+2]===0)red++;
+            if(data[i]===255 && data[i+1]===255 && data[i+2]===255)white++;
+        }
+        if(red>400 && white>400){
+            player.className='loaded';
+            player.contentWindow.focus();
+            return;
+        }
+    }
+    if(doc?.querySelector('.modal.show') || performance.now()>45000){
+        document.body.textContent='Could not display Karateka. Reload to retry.';
+        return;
+    }
+    requestAnimationFrame(boot);
+}
+requestAnimationFrame(boot);
+</script>
+</html>

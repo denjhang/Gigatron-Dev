@@ -5,7 +5,13 @@
 #define HOT
 #endif
 volatile HOT uint8_t stage,demo,style,guardVisible,encounter,state;
+#if RESIDENT
+/* The prologue scroll table has expired by new_game(). The ending
+   scroll uses these bytes again after the last combat tick. */
+#define zp ((uint8_t*)0xd000)
+#else
 static uint8_t zp[256];
+#endif
 #define K(i) zp[i]
 /* The 16-byte working copy is private to the active fighter. Keeping it
    on the vCPU zero page allows direct byte operations in both turns. */
@@ -263,12 +269,19 @@ static uint8_t controller(void){
 #else
 /* RLE of physical switches. No actor or enemy state is injected. */
 static uint8_t controller(void){
+#if RESIDENT
+    if(padCount==128){padCount=0;return padMove=0;}
+#endif
     if(!padCount){
         uint8_t move;
         if(padRun>=LESSON_RUNS)return padMove=0;
         bank_stamp(0x7ca0,cliffKeys+padRun++,0x0101);
         move=*(uint8_t*)0x7ca0;
+#if RESIDENT
+        padCount=(move&128)+1+((move>>4)&7);
+#else
         padCount=1+(move>>4);
+#endif
         padMove=cliffButtons[move&15];
     }
     padCount--;
@@ -281,6 +294,11 @@ static void player_input(uint8_t mask,uint8_t pressed){
     select_actor(0x60);
     /* $6E69..$6F3E: the standing run keeps the previous direction.
        A stance change while running is latched until the stop completes. */
+    /* A held approach must not push a punch past the guard. Keep
+       left available for a retreat and leave the running stance alone. */
+    if(stage==2&&state==DUEL&&!WORK(0x2f)&&(mask&buttonRight)&&
+       ((uint8_t)(K(0x72)-K(0x62))<7||
+        ((mask&STANCE)&&(uint8_t)(K(0x72)-K(0x62))<=8)))mask&=~buttonRight;
     if(mask&buttonRight)WORK(0x29)=1;
     else if(mask&buttonLeft)WORK(0x29)=255;
     else if(!WORK(0x2f))WORK(0x29)=0;
@@ -470,7 +488,11 @@ static void tick(uint8_t mask,uint8_t pressed){
         select_actor(0x70);
         if(stage==2)K(0x4b)=K(0x4c)=0;
         if(stage==2&&K(0xa7)>=120&&WORK(0x22)>=22)WORK(0x29)=0;
+#if RESIDENT
+        else if(K(0x5e)||stage<=3)guard_command(guardSet[stage-1],limits,K(0x60));
+#else
         else if(K(0x5e)||stage<=3)guard_command(ai+29*(stage-1),limits,K(0x60));
+#endif
         advance();
         copy_fighter(&K(0x70),&WORK(0x20));
     }

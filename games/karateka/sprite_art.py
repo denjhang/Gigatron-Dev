@@ -83,17 +83,15 @@ def clean_pose(pixels, key):
     if kind==9 and lo==31:
         # Draw the top in scenery; leave the body in the movable atlas.
         a[:58]=0
-        a[a==7]=56
-        # The jambs share their cross section with the lintel. Close
-        # the void at the hinge and trace a single continuous threshold.
-        a[58:90,75:88]=[63,63,56,56,56,56,56,56,56,56,63,63,56]
-        a[90:99,75:88]=0
-        for x in range(13):
-            end=90+x//2
-            a[90:end,75+x]=56 if 1<x<10 or x==12 else 63
-            # Half-step between the horizontal runs on the bevel.
-            a[end,75+x]=63
-            if 2<=x<=9:a[end-1,75+x]=58 if x%2==0 else 56
+        from portal import leaf
+        a[58:99,75:88]=0
+        a[58:90,75:77]=63
+        a[58:96,85:88]=[63,63,56]
+        for u in range(8):
+            top=40+u//3
+            sill=95-(u+1)//2
+            for y in range(58,sill+1):
+                a[y,84-u]=leaf(u,y,top,sill)
     if kind==8:
         # Two phases of a walking step invert orange and blue on HGR.
         if lo in (26,29):

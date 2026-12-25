@@ -1,12 +1,12 @@
 # Karateka for Gigatron 128K
 
-**[Download Preview 2 · offline game and emulator](https://github.com/denjhang/Gigatron-Dev/releases/download/karateka-2026.12.23-preview.2/Karateka-128K7-2026.12.23-preview.2.zip)** · [Release notes and checksums](https://github.com/denjhang/Gigatron-Dev/releases/tag/karateka-2026.12.23-preview.2) · [Controls](#play-locally) · [Development story](#development-story) · [中文开发记录](games/karateka/README.md)
+**[Download Preview 3 · offline game and emulator](https://github.com/denjhang/Gigatron-Dev/releases/download/karateka-2026.12.25-preview.3/Karateka-128K7-2026.12.25-preview.3.zip)** · [GT1 only](https://github.com/denjhang/Gigatron-Dev/releases/download/karateka-2026.12.25-preview.3/karateka.gt1) · [Checksums](https://github.com/denjhang/Gigatron-Dev/releases/download/karateka-2026.12.25-preview.3/SHA256SUMS.txt) · [Controls](#play-locally) · [Development story](#development-story) · [中文开发记录](games/karateka/README.md)
 
-Climb the cliff, fight past the guards and the falcon, then face Akuma. Leave the game untouched to watch the native demo reach Mariko and return to the title in about **14 minutes**.
+Climb the cliff, fight past the guards and the falcon, then face Akuma. Leave the game untouched to watch the native demo reach Mariko and return to the title in about **12 minutes**.
 
 | The red title | First fight on the cliff |
 | --- | --- |
-| ![Red Karateka lettering and Gigatron port credits](games/karateka/verification/route-a6322308/frame000016.png) | ![The hero faces a guard with Mount Fuji behind them](games/karateka/verification/route-a6322308/frame000531.png) |
+| ![Red Karateka lettering and Gigatron port credits](games/karateka/verification/preview3/frame000021.png) | ![The hero faces a guard with Mount Fuji behind them](games/karateka/verification/preview3/frame000525.png) |
 
 Jordan Mechner created the original Apple II game, released by Brøderbund in 1984. Denjhang & Codex developed this unofficial 2026 port for the Gigatron vCPU. It runs in **Mode 2** at 160 × 120 logical pixels on a 128 KiB machine.
 
@@ -14,11 +14,9 @@ Jordan Mechner created the original Apple II game, released by Brøderbund in 19
 
 1. Extract the complete ZIP. Open a terminal in the folder containing `gt` and `README.md`.
 2. Run `python -m http.server 8794 --bind 127.0.0.1` with Python 3. On Windows, `py -3 -m http.server 8794 --bind 127.0.0.1` also works.
-3. Open [Karateka in your browser](http://127.0.0.1:8794/gt/index_128k.html?gt1=karateka-1984-128.gt1). Click the display to enable sound if the browser starts muted. Keep the server running while you play.
+3. Open [Karateka in your browser](http://127.0.0.1:8794/gt/). Click the display to enable sound if the browser starts muted. Keep the server running while you play.
 
-The game needs **both** `gt/karateka-1984-128.gt1` and `gt/sd.vhd`. The first contains the native program. The second supplies graphics, scenes and audio through SPI. The included runJS emulator mounts it automatically and uses the standard **128K7S8** ROM. All browser dependencies are local.
-
-The recommended link selects the stock player’s 200 ms starting audio buffer. For the shorter 80 ms buffer, open [the same game with its original filename](http://127.0.0.1:8794/gt/index_128k.html?gt1=karateka-sd.gt1). The two GT1 files are identical. The full audio test used the longer buffer.
+**Preview 3 runs entirely in 128 KiB of RAM.** The game loads compressed assets from a single `karateka.gt1` and decodes them in memory. No SD card or VHD is required. Use a GTB3-compatible 128K loader with the standard **128K7S8** ROM. The included runJS player has all its dependencies locally.
 
 **To play the first fight**, hold Right as the climb music ends. Run toward the guard, release Right and press A and B together to take your stance. Keep your distance and try a middle kick. Lower your guard before approaching Mariko.
 
@@ -35,7 +33,19 @@ The recommended link selects the stock player’s 200 ms starting audio buffer. 
 
 The tower and the encounter with Akuma always play through. Leave the controls alone for five seconds after the climb music and **DEMO PLAY** takes over. Press a game button to exit the demo. Select is unused.
 
-## Preview 2 results
+## Preview 3 results
+
+The new demo uses all six punches and kicks. In the previous route the first indoor guard recovered seven times at the last health mark. The new route finishes that exchange in half a second. Holding Right while attacking at close range now gives the strike priority. A separate controller replay tested 93 such inputs and defeated all five corridor guards.
+
+| Inside the red doors | Guard leaving the portcullis |
+| --- | --- |
+| ![The hero inside the castle](games/karateka/verification/preview3/frame001443.png) | ![Guard running out from under the raised gate](games/karateka/verification/preview3/frame001605.png) |
+
+The doorway, grille and floor now track the window posts while Mount Fuji stays fixed. The game clears both edges of the fighter buffer after each fall. The Apple II sequence cuts to Mariko before showing the hero inside the closed red doors. The four breakable doors come later in the palace.
+
+The [browser run](games/karateka/verification/preview3/summary.json) matched all 2,450 gameplay actions and 113 guard poses, then returned to the title. Two additional refreshes changed only the HUD. The demo took no damage. One kick missed the falcon. See the [strike log](games/karateka/verification/preview3/strikes.csv) and [original capture timestamps](games/karateka/verification/preview3/frames.csv).
+
+## Preview 2 results (archived SD build)
 
 The final cliff guard now completes his fall, the victory theme plays and the last step into the gate reaches the screen. The game holds the previous image while loading the next scene. The climb begins with the original 19-refresh hold.
 
@@ -153,7 +163,7 @@ All screenshots are unmodified **640 × 480** PNGs captured from the GT browser 
 
 ## Source and verification
 
-- [Native game loop](games/karateka/game.c) · [World and demo logic](games/karateka/world.h) · [Display routines](games/karateka/display.s) · [SD data format](games/karateka/card.py)
-- [Porting notes, build prerequisites and test commands in Chinese](games/karateka/README.md) · [Development log](docs/development-history.md) · [Browser measurements](games/karateka/verification/route-a6322308/campaign.json) · [Timing breakdown](games/karateka/verification/route-a6322308/cadence.json)
+- [Native game loop](games/karateka/game.c) · [World and demo logic](games/karateka/world.h) · [Display routines](games/karateka/display.s) · [Resident asset packer](games/karateka/resident.py)
+- [Porting notes, build prerequisites and test commands in Chinese](games/karateka/README.md) · [Development log](docs/development-history.md) · [Preview 3 measurements](games/karateka/verification/preview3/summary.json) · [Run timing](games/karateka/verification/preview3/runs.csv)
 
 The source tools require a separately supplied original Apple II disk and intermediate files generated during analysis. To play without rebuilding, use the release ZIP. It includes the port and the local emulator with their dependencies. The original Apple II disk, NES cartridge and development captures are excluded.

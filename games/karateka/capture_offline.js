@@ -1,4 +1,4 @@
-// :8792 and :8793 only. Offline Web Audio destinations for the stock GT page.
+// Test server only. Offline Web Audio destinations for the stock GT page.
 // No AudioContext, speaker, game data, substitute sound or keyboard events.
 (() => {
     'use strict';
@@ -8,7 +8,30 @@
     };
     const id = document.currentScript.dataset.id, pending = {};
     const fast = document.currentScript.dataset.fast==='1';
+    // Optional batch capture. A hidden Chromium tab can throttle the
+    // two 8ms timers to one callback per minute. Queue their callbacks in
+    // registration order on the test clock. The sink still advances by
+    // 768 samples per read and applies its normal backpressure.
+    const batch=fast && new URLSearchParams(location.search).has("batch");
     let pendingFrames=0;
+    if(batch){
+        const nativeInterval=window.setInterval.bind(window);
+        const nativeClear=window.clearInterval.bind(window);
+        const timers=new Map(), channel=new MessageChannel();
+        let next=0;
+        channel.port1.onmessage=()=>{
+            if(!timers.size)return;
+            for(const tick of [...timers.values()])tick();
+            channel.port2.postMessage(0);
+        };
+        window.setInterval=(fn,ms,...args)=>{
+            if(ms!==8 || typeof fn!=='function')return nativeInterval(fn,ms,...args);
+            if(!timers.size)channel.port2.postMessage(0);
+            timers.set(--next,()=>fn(...args));
+            return next;
+        };
+        window.clearInterval=n=>{if(!timers.delete(n))nativeClear(n);};
+    }
     const post = (kind, meta, body='') => {
         const rawFrame=kind==='frames';
         if(rawFrame)pendingFrames++;
@@ -30,7 +53,7 @@
     const consumer=fast || new URLSearchParams(location.search).get('captureClock')==='consumer';
     const clock=fast?'bounded 768-sample consumer':consumer?'bounded audio consumer':'128-frame wall clock';
     event('page',{url:location.pathname+location.search,epoch:performance.timeOrigin,
-        sink:'OfflineAudioContext',clock});
+        sink:'OfflineAudioContext',clock,batch});
     document.addEventListener('visibilitychange',()=>event('visibility',{state:document.visibilityState}));
     // The page sees a continuous device clock. Each source is a real native
     // node. Batch boundaries fall *between* sources, never inside a buffer.

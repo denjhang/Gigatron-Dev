@@ -1,5 +1,68 @@
 # Karateka · Apple II 到 Gigatron
 
+## Preview 3 · 128K 无卡版 · 2026-12-25
+
+[离线游戏和模拟器](https://github.com/denjhang/Gigatron-Dev/releases/download/karateka-2026.12.25-preview.3/Karateka-128K7-2026.12.25-preview.3.zip) · [单独下载 GT1](https://github.com/denjhang/Gigatron-Dev/releases/download/karateka-2026.12.25-preview.3/karateka.gt1) · [校验值](https://github.com/denjhang/Gigatron-Dev/releases/download/karateka-2026.12.25-preview.3/SHA256SUMS.txt) · [浏览器实测记录](verification/preview3/summary.json)
+
+解压后，在包含 `gt` 文件夹的目录运行 `python -m http.server 8794 --bind 127.0.0.1`，打开[本地游戏](http://127.0.0.1:8794/gt/)。方向键移动，Delete 踢腿，Insert 出拳，两键同按切换架势。上岸后五秒不操作即可观看无伤演示。
+
+| 室外对战 | 室内守卫出场 |
+| --- | --- |
+| ![富士山与鸟居](verification/preview3/frame000525.png) | ![门框和窗格同步移动](verification/preview3/frame001605.png) |
+
+截图来自本版 128K7S8 浏览器模拟器的原始 Canvas，保留 Mode 2 扫描线。[截图时间和校验值](verification/preview3/frames.csv) · [出招记录](verification/preview3/strikes.csv) · [跑步对照](verification/preview3/runs.csv)
+
+当前构建生成单个 `build/karateka.gt1`。使用 128K7S8 ROM 和仓库的 128K 加载器。加载器须支持 GTB3 扩展，普通 64K 加载器会丢失最后一个图形存储区。游戏不挂载 VHD，也不从 SD 读取关卡、过场或音频。下方 Preview 2 下载仍是旧的 SD 版。
+
+构建沿用下方原盘提取及素材生成步骤。准备好原盘 ZIP、六份 RAM 映像、动作、场景和音频数据后，在仓库根目录运行
+
+```sh
+python -B games/karateka/native.py --resident
+python -B games/karateka/pair.py --resident
+node games/karateka/check_ram.mjs
+python -B games/karateka/capture_browser.py --resident
+```
+
+**正常游玩**时，用静态服务器托管 `build/karateka/web-ram/gt`，打开根目录的 `index.html`。游戏入口在标题出现前保持纯黑，首次看到红色标题后就停止检查画面。直接打开 `index_128k.html` 会看到标准 ROM 自身的上电画面。模拟器的 JavaScript 文件逐一与仓库原文件比较。
+
+**离线验收**使用 [浏览器采集入口](http://127.0.0.1:8796/gt/index.html)。采集服务把声音送入 OfflineAudioContext。后台标签页计时受限时，可在采集服务上用 [离线批量采集](http://127.0.0.1:8796/gt/index_128k.html?batch=1&gt1=karateka.gt1&sd=0)。该选项只改变测试页上两个 8 毫秒定时器的调度方式，每次消费 768 个音频样本。模拟时间和实际墙钟耗时会有差别。
+
+演示回到标题后，将采集目录末尾的编号代入以下命令。第二条命令需要原先录好的 Apple II 浏览器数据。`--apple` 指向同时包含 `apple-browser` 和 `apple-export` 的目录，默认使用 `build/karateka`。
+
+```sh
+python -B games/karateka/check_ram.py SESSION
+python -B games/karateka/gate_evidence.py SESSION
+```
+
+### 跑步、过门与计时
+
+演示采用离线规划的方向键和 AB 键组合。`showcase.txt` 记录每个按键和持续的动作数，按键与玩家走相同的输入和受伤判定。全程 2,450 个操作画面，七段独立守卫特写另计 113 帧。`showcase.json` 只供测试使用，按新版动作号、旧录像动作号、长度将连续跑步段配对。原版浏览器录像最后一战败北，救人前的跑步另与原盘通关记录第 1061 至 1096 页核对。
+
+在宫殿两次收步前，主角先后退调整起跑位置，避免冲进门扇被撞伤。第一处过门因此晚一个姿势换房。跑步核对上下身动作、落脚数和主角每步的相对位移。打斗、躲鹰与收步时机随新打法改变，视频时长也会变化。
+
+在 `check_ram.mjs` 跑到标题后，可用 `python -B games/karateka/check_showcase.py` 单独检查对战。它使用本机 C 编译器（可设置 `CC`），把控制器输入交给主机版规则，逐项与 128K ROM 的动作记录核对。每段后退另外回放一次，只取消这一段左键，记录当时或随后四个动作内是否会受伤。回合结束时原版会重新分配双方的体力上限，核对时单独检查实际受伤标记。
+
+本版实测命中对手 309 次，挡回飞鹰 8 次，踢开门 4 次。最后一次破门后，迎击第一只鹰的连踢中有一脚未命中。逐招记录见 `strikes.csv`，后退对照见 `evades.csv`。两份数据和浏览器截图 `showcase.png` 均位于下方验收目录。
+
+脚步按落脚姿势和原机扬声器事件计数。上岸第一次跑动在第 14、18、22 页落脚，第 26、27 页是收步。切场提示音、收步和跑步分开统计。演示将跑步时的原始换页时间换算成 GT 刷新时刻，累计小数误差只在第一次可用刷新处取整。手动操作仍由方向键和 AB 键驱动，按敌人与动作取原版节奏。
+
+Apple II 室外最后一页是第 2079 页。接下来，室内第 1、2 页切到被囚的女主，第 3 页主角已在合拢的红门右边，第 4、5 页起势。后面宫殿第 329、517、696、886 页才是破门动作，四次都是中段踢。运行 `gate_evidence.py` 会生成进门对照图 `red-entry.png` 和破门对照图 `door-kicks.png`。
+
+室内两段守卫特写沿用原版 18 和 14 个动作。GT 采用跟拍，窗格、栅栏和门槛每帧同步右移两点，雪山留在远处。栅栏的五根竖杆连到横梁，门槛在屏幕扫过地面后更新，消隐期留给窗格和换页。浏览器验收检查每次亮出特写到切黑之间的连续画面。
+
+演示中，室内五名守卫只剩最后一格体力时，分别经过 2、21、11、2、2 个动作倒下，期间没有回血。近身按住右键同时出拳或踢腿时，优先响应招式。可在 `check_showcase.py` 后运行 `node games/karateka/check_melee.mjs`，通过标准手柄输入端口复测这段操作。
+
+屋顶和门柱在不可见区域预先展开，过门时近处的立柱遮挡人物。切场先让视频行表指向全黑行，再准备新场景和人物。最后一次换表同时装入演示指示栏。浏览器记录中的整幅图像保持不变时只保存一次，所以多个动作可以对应同一张离屏后的空景。
+
+验收文件位于 `build/karateka/ram-test`。其中 `runs.csv` 列出各段原版页码、跑步姿势数、落脚次数、首末姿势间隔和横向净位移。位移以 Apple II 高分辨率点为单位，按每列七点并扣除镜头移动。`portals.csv` 记录实际画面中脸部可见的最左一列，遮挡和出画时留空。`scan-report.json` 记录每个动作对应的浏览器画面和每次黑场。
+
+### 资源与画面
+
+- 构建器核对原盘摘要和六个加载阶段的内存。527 个姿势共用像素块、行和相同的尾部数据，解码后逐行回验。两名角色直接在后台缓冲区合成。
+- 近景和远景分开绘制。山顶固定在第 81 列，山脚以暗蓝背坡连接雪线。海岸保留原版两处岩台，底部九行各有独立轮廓。上岸后，栏杆按镜头位置向左移。守卫独跑的室外特写中，鸟居屋顶、立柱和投影跟随栏杆每个动作向右移两点。闸门外的栏柱会保存和恢复遮住的雪山像素。
+- 宫殿内按人物位置投影步伐，入口走廊使用同一个透视门框的镜像。牢门内外共用蓝色门板和倾斜门槛。
+- 片头和剧情仍有按原素材提取的压缩背景与局部变化数据。程序在内存中解压，音乐用原事件驱动波表，语音从原盘的 256 字节位流展开，短音效保留采样。波表时序和原机扬声器录音仍有差异。
+
 ## Preview 2 · 2026-12-23
 
 [下载离线运行包](https://github.com/denjhang/Gigatron-Dev/releases/download/karateka-2026.12.23-preview.2/Karateka-128K7-2026.12.23-preview.2.zip) · [发布说明](https://github.com/denjhang/Gigatron-Dev/releases/tag/karateka-2026.12.23-preview.2) · [截图时刻与校验值](verification/route-a6322308/timing.csv) · [浏览器验收](verification/route-a6322308/README.md)
@@ -100,7 +163,7 @@ python -B -I games/karateka/audit_campaign.py $session --archive ../../../build/
 [网页实录索引](screenshots/architecture/frames.csv)和[验收记录](verification/architecture.json)对应本轮开发版。下方教学演示一节保留上一次测量的截图和数据。
 
 - 对照原盘山崖第 48 页，在 160 × 120 画面上分别画出梁面、背光面和立柱。鸟居场景两套人物缓冲区共用脚下五行静态地面，省出的五行留给屋梁。过场特写直接调用同一份场景绘制代码。
-- 红门的白色角件沿门扇透视排列。铁闸上方留空，闸齿从横档下伸出。宫殿门的上段位于静态区，人物活动区绘制下段。两段在击中时的同一次消隐内移除。牢门和门槛沿同一条水平线闭合。
+- 红门的白色角件沿门扇透视排列。旧 SD 版的铁闸上方留空，无卡版补回了横档上方的五根竖杆。宫殿门的上段位于静态区，人物活动区绘制下段。两段在击中时的同一次消隐内移除。牢门和门槛沿同一条水平线闭合。
 - 重画飞鹰展翅、收翅和俯冲等六组双向姿势。在赤间腿部，只填充上一行和下一行都有红色裤料的单行空隙。检查脚踝与两腿之间的负空间时保留黑底。
 
 ### 开发版教学演示

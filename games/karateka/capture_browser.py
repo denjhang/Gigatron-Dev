@@ -21,10 +21,11 @@ from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
 BASE = HERE.parents[1]/'build/karateka'
-WEB = BASE/'web'
-FAST = __name__ == '__main__' and sys.argv[1:] == ['--fast']
+RESIDENT = '--resident' in sys.argv
+WEB = BASE/('web-ram' if RESIDENT else 'web')
+FAST = __name__ == '__main__' and (RESIDENT or sys.argv[1:] == ['--fast'])
 OFFLINE = FAST or (__name__ == '__main__' and sys.argv[1:] == ['--offline'])
-PORT = 8793 if FAST else 8792 if OFFLINE else 8789
+PORT = int(sys.argv[sys.argv.index('--port')+1]) if '--port' in sys.argv else 8796 if RESIDENT else 8793 if FAST else 8792 if OFFLINE else 8789
 ORIGIN = f'http://127.0.0.1:{PORT}'
 sessions = {}
 
@@ -98,6 +99,8 @@ class Capture(SimpleHTTPRequestHandler):
         if path == '/__capture.js':
             script = 'capture_offline.js' if OFFLINE else 'capture_sink.js'
             return self.send((HERE/script).read_bytes(), 'text/javascript')
+        if RESIDENT and path == '/gt/index.html':
+            return self.send((WEB/'gt/index.html').read_bytes(),'text/html; charset=utf-8')
         if path == '/gt/index_128k.html':
             html = (WEB/'gt/index_128k.html').read_bytes()
             token = secrets.token_hex(12)
@@ -137,5 +140,5 @@ class Capture(SimpleHTTPRequestHandler):
 
 if __name__ == '__main__':
     with ThreadingHTTPServer(('127.0.0.1', PORT), functools.partial(Capture,directory=str(WEB))) as server:
-        print(ORIGIN+'/gt/index_128k.html?gt1=karateka-1984-128.gt1', flush=True)
+        print(ORIGIN+('/gt/index.html' if RESIDENT else '/gt/index_128k.html?gt1=karateka-1984-128.gt1'),flush=True)
         server.serve_forever()
