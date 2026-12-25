@@ -1,4 +1,8 @@
-# Gigatron 512K RAM + I/O · Rev 0.1
+# Gigatron 512K RAM + I/O
+
+**[V0.2 设计文件与装配说明](v0.2/README.md)** · 三片 GAL 独立板，已双面铺地，B2 直接连接。附两页原理图、PCB、交互式 BOM 和 Gerber。V0.2 无需跨接。
+
+## Rev 0.1
 
 **两种装配版本共用下面的立创原理图和 PCB。选择一整套，不要混装。**
 

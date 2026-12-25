@@ -2,3 +2,7 @@
 *.svg -text -diff
 *.pld text eol=lf
 *.sv text eol=lf
+v0.2/*.json -text -diff
+v0.2/*.html -text -diff
+v0.2/*.pdf binary
+v0.2/*.zip binary
