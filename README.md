@@ -1,12 +1,49 @@
-# Gigatron 512K RAM + I/O · V0.2
+# Gigatron 512K RAM + I/O · v0.21
 
 This two-layer board plugs into the Gigatron's 28-pin SRAM socket. Three GAL22V10s select one of sixteen 32 KiB banks and control two SD interfaces, AUX and SPI. The Gigatron still generates the video signal. The PCB measures **80.00 × 56.98 mm**.
 
-**Prototype for review. No board has been built or powered on yet.** Check the socket leads, unused inputs and the fabrication plots before placing an order. The 3D views below are renders.
+**Prototype for review.** This revision adds two 10 kΩ pull-downs to H4 so INP0 and INP1 stay low when the header is unplugged. No physical board has been tested.
 
-[English design package](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.2/Gigatron-512K-V0.2-EN.zip) · [Release notes](https://github.com/denjhang/Gigatron-Dev/releases/tag/memory-512k-v0.2) · [Assembly guide](hardware/memory-512k/v0.2/README.md) · [Schematic PDF](hardware/memory-512k/v0.2/Schematic.pdf) · [GAL equations and JEDEC files](hardware/memory-512k/r3/README.md)
+[Full design package](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.21/Gigatron-512K-Dual-SD-GAL-v0.21.zip) · [Schematic PDF](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.21/Schematic.pdf) · [English BOM](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.21/BOM-EN.csv) · [Interactive BOM](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.21/InteractiveBOM.html) · [Gerber and drills](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.21/Gerber.zip) · [Checksums](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.21/SHA256SUMS.txt)
 
-![V0.2 viewed from above the SD and AUX connectors](hardware/memory-512k/v0.2/3d-oblique.png)
+![Component side with SD and AUX headers](hardware/memory-512k/v0.21/images/3d/front-oblique.png)
+
+## Changes since v0.2
+
+- Fit R3 and R4 on the underside by H4. R3 connects H4 pin 1 to ground through 10 kΩ. R4 does the same for pin 2, using a new ground via.
+- Fit JP3 underneath with the right-angle pin pointing toward the SD connectors. Wire it to motherboard A15. The updated 3D model shows the orientation.
+- The outline and the three GAL programs are unchanged. The board silkscreen reads **v0.21**. The native iBOM still shows the V0.2 editor project name. Its 22 references, 207 pad positions and nets, 314 traces and 19 vias match the new board.
+
+[Assembly guide](hardware/memory-512k/v0.21/README.md) · [Schematic JSON](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.21/Schematic.json) · [PCB JSON](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.21/PCB.json) · [GAL equations and JEDEC files](hardware/memory-512k/v0.21/GAL/) · [Previous release](https://github.com/denjhang/Gigatron-Dev/releases/tag/memory-512k-v0.2)
+
+## Before ordering
+
+The Gerbers were plotted locally from the saved v0.21 PCB. EasyEDA reported zero DRC errors. An independent check of nine Gerber layers and 204 plated drill positions found all 57 nets connected and seven unused pads isolated after drilling. The single drill file includes all 19 vias.
+
+Check the fabricator's CAM preview and finished-hole tolerances, especially the 0.700 mm JP2 holes and 0.711 mm U4 holes. Install JP2 underneath with the long pins facing the motherboard. Use 3.3 kΩ for R1 and R2. The library default is 1 kΩ.
+
+## 3D assembly views
+
+| Component side | Underside |
+|---|---|
+| ![Front](hardware/memory-512k/v0.21/images/3d/front.png) | ![Back](hardware/memory-512k/v0.21/images/3d/back.png) |
+| ![Angled front view](hardware/memory-512k/v0.21/images/3d/front-oblique.png) | ![Angled rear view](hardware/memory-512k/v0.21/images/3d/back-oblique.png) |
+
+![Underside showing the adapter pins and JP3](hardware/memory-512k/v0.21/images/3d/back-side.png)
+
+[Closer view of JP3 and the socket pins](hardware/memory-512k/v0.21/images/3d/user-angle.png)
+
+## Schematics
+
+![Sheet 1. SRAM and GAL logic](hardware/memory-512k/v0.21/schematic/sheet-1.png)
+
+![Sheet 2. Adapter, dual SD, AUX, H4 pull-downs and bypass capacitors](hardware/memory-512k/v0.21/schematic/sheet-2.png)
+
+## PCB
+
+![Component side copper and silkscreen](hardware/memory-512k/v0.21/images/pcb/top.png)
+
+![Underside copper and silkscreen](hardware/memory-512k/v0.21/images/pcb/bottom.png)
 
 ## How banking works
 
@@ -20,44 +57,9 @@ For a first test, use ROM v6 with `-map=32k`. Keep the program, stack and data n
 
 The stock [GLCC 2.7 map512k](https://github.com/lb3361/gigatron-lcc/blob/GLCC_RELEASE_2.7/gigatron/map512k/README.md) relies on the Crazy board's video hardware. Choosing that map or skipping its ROM check cannot provide those features here. Existing bank and extended-copy routines need changes to reach all 16 banks. No replacement ROM or compiler is included.
 
-## 3D assembly views
-
-| Component side | Underside |
-|---|---|
-| ![Five top-side IC sockets](hardware/memory-512k/v0.2/3d-front.png) | ![JP2 and the bottom-side passives](hardware/memory-512k/v0.2/3d-back.png) |
-
-![Underside at an angle showing the motherboard connector](hardware/memory-512k/v0.2/3d-side.png)
-
-The EasyEDA renders omit the JP3 flying lead, motherboard, inserted ICs, SD modules and enclosure. Check insertion depth, pin shoulders and clearance on the physical assembly.
-
-## Schematics
-
-![Sheet 1. SRAM and GAL logic](hardware/memory-512k/v0.2/schematic-1.png)
-
-![Sheet 2. Motherboard socket, SD modules and expansion ports](hardware/memory-512k/v0.2/schematic-2.png)
-
-## PCB
-
-![Top copper, pads and silkscreen](hardware/memory-512k/v0.2/top.png)
-
-![Bottom copper and silkscreen as seen from below](hardware/memory-512k/v0.2/bottom.png)
-
-## What has been checked
-
-- EasyEDA reported 57 of 57 nets connected and zero DRC errors. The design has 20 components, 203 pads, 310 track objects and 18 vias. The PCB JSON retains 19 model bindings.
-- The two schematic sheets were checked against the PCB by physical pin. All 72 GAL pins were compared with the PLD declarations. The three JEDEC files rebuilt byte for byte. Simulation covered 16 delay combinations and all 524,288 physical addresses. Timing and bus turnaround still require oscilloscope measurements.
-- An initial GLCC 2.7 program running under ROM v6 in a modified simulator distinguished the 16 banks at `$8800` and detected a deliberately restricted four-bank model. This tests the control-byte convention at one address per bank. It does not establish physical RAM reliability or general software compatibility.
-
-### Fabrication notes
-
-The schematic JSON and PDF came from EasyEDA Standard. The PCB JSON captures the saved board. **The Gerber set was assembled locally.** It reuses verified unchanged routing, other pads, outline, top silkscreen and paste layers from an earlier EasyEDA export. Both ground pours, JP2 pads and mask openings were regenerated. The bottom connector outline and obsolete JP4 marking were updated. Use only the supplied drill file, which already includes the 18 vias.
-
-Gerbonara parsed nine layers and 203 plated drill positions. A geometric connectivity check removed the drill areas and joined both sides at plated holes. It found 57 connected nets and seven isolated unused pads. It approximates rectangular SMD pads by their bounding boxes. Review the CAM preview with the board house before fabrication.
-
 ## Credits
 
 Thanks to [LB3361 for the 128K Retro v7 design](https://github.com/lb3361/gigatron-lb/tree/4751acbb537b345e9453b3c3ca3998adabd8c42b/extension-retro) and for the [single-byte banking suggestion](https://forum.gigatron.io/viewtopic.php?t=670&start=10#p4902). Upstream designs, library parts, logos and signatures remain the property of their respective owners.
-
 
 ## Branch resources
 

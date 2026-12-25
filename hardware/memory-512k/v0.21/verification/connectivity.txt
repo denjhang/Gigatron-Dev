@@ -1,0 +1,14 @@
+EasyEDA Standard DRC after refresh: 0 errors.
+Schematic wiring checks: 124 + 83 pins, 0 issues.
+Copper region numbers below are internal connectivity labels.
+207/207 pads match schematic. Preserved all existing tracks and vias.
+Layer 1 regions 134 minimum separation (mm) 0.1576
+Layer 2 regions 128 minimum separation (mm) 0.15762
+R3.1 INP0 231
+R3.2 GND 178
+R4.1 INP1 230
+R4.2 GND 178
+H4.1 INP0 231
+H4.2 INP1 230
+H4.7 GND 178
+Connected nets 57 isolated NC 7 unattached regions 0

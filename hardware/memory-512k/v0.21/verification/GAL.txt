@@ -1,0 +1,7 @@
+R3 GAL truth table and JEDEC checks for U2, U3 and U6. No jumper required for v0.21.
+U2_CTRL.jed QF5892 G0 fuse=9F51 file=4CD3 SHA256=ebe10a8875d789cdc38b761c1b0e5852f0f1b81232ceed1c7d31dd97b69bb3c4
+U2: 32768 truth vectors passed
+U3_BANK.jed QF5892 G0 fuse=5862 file=CBF8 SHA256=a1b8bd328b4dca360dbcc7cef38404f8d99f270c6f66b420b8f3e93cdabb9232
+U3: 131072 truth vectors passed
+U6_FAST.jed QF5892 G0 fuse=2F43 file=7CDC SHA256=6ef4353c42b731caffaa894e3beba3d47f41a4db899f39445d1bab77990ad820
+U6: 65536 truth vectors passed

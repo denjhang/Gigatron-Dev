@@ -6,3 +6,8 @@ v0.2/*.json -text -diff
 v0.2/*.html -text -diff
 v0.2/*.pdf binary
 v0.2/*.zip binary
+v0.21/** -text
+v0.21/**/*.json -diff
+v0.21/**/*.html -diff
+v0.21/**/*.pdf binary
+v0.21/**/*.zip binary
