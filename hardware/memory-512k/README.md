@@ -1,6 +1,38 @@
 # Gigatron 512K RAM + I/O
 
-**[V0.2 设计文件与装配说明](v0.2/README.md)** · 三片 GAL 独立板，已双面铺地，B2 直接连接。附两页原理图、PCB、交互式 BOM 和 Gerber。V0.2 无需跨接。
+**[V0.2 设计与装配指南](v0.2/README.md)** · [发布包](https://github.com/denjhang/Gigatron-Dev/releases/tag/memory-512k-v0.2) · [原理图 PDF](v0.2/Schematic.pdf) · [BOM](v0.2/BOM.csv)
+
+V0.2 使用三片 GAL、双 SD 和一体式 28 脚板下插针。板上直连 B2，无需跨接。尚未经过实板验证，制板前请先查看[本地出图说明](v0.2/README.md#出图与验证记录)。
+
+![V0.2 正斜视图](v0.2/3d-oblique.png)
+
+## 3D 装配图
+
+| 正面 | 背面 |
+| --- | --- |
+| ![正面，五个 IC 座](v0.2/3d-front.png) | ![背面，JP2 一体式插针](v0.2/3d-back.png) |
+
+![侧斜，板上插座和下插针](v0.2/3d-side.png)
+
+3D 截图来自立创原生预览。JP3 是单独引线，未配模型。预览未包含主板、插入的 IC、SD 模块及外壳。请用实物复核针肩、插入深度和插拔空间。
+
+## 原理图
+
+### 第 1 页　SRAM 与三片 GAL
+
+![SRAM 和 GAL 原理图](v0.2/schematic-1.png)
+
+### 第 2 页　主板接口、双 SD 与扩展端口
+
+![JP2、JP3、双 SD 和扩展端口原理图](v0.2/schematic-2.png)
+
+## PCB
+
+板框 80.00 × 56.98 mm，双面铺地。下图根据 PCB 走线、焊盘、铺铜和丝印绘制。背面按从板底观察的方向显示。
+
+![PCB 顶面](v0.2/top.png)
+
+![PCB 底面](v0.2/bottom.png)
 
 ## Rev 0.1
 
