@@ -1,46 +1,47 @@
-# R3 · 三片 GAL，单字节选 16 个银行
+# R3 · Single-byte banking with three GAL22V10s
 
-依据 [LB3361 第 4902 楼的建议](https://forum.gigatron.io/viewtopic.php?t=670&start=10#p4902)。同一块 Rev 0.1 PCB 的替代装配版。三片 GAL22V10D-15LP、原有 SRAM 和 74HCT244。原理图和板图使用 [R2 的底板文件](../board/)，图中原有 U5 和功能注释描述 R2。**装配 R3 时以本页替换表、[R3 实装清单](assembly.csv)和跨接图为准。** 未另改在线工程。
+This is the logic used on [V0.2](../v0.2/README.md). It also works as an assembly option in the Rev 0.1 design model. The two PCBs route B2 differently. **The jumper below applies only to Rev 0.1.** Neither configuration has been verified on physical hardware.
 
-## 装配
-
-断电操作。取下 U5，保持空位，只在 U5 的 7 脚与 14 脚间放一条绝缘跨接线。两孔中心距 12.7 mm，实际线长另计引脚与弯折。下图为元件面，缺口向左，上排从左到右 24 至 13，下排为 1 至 12。回装 R2 前必须先拆掉跨接线。U5 与跨接线不能同时装，否则可能将两个输出接在一起。原有 C5 可保留。
-
-![U5 元件面跨接](link.svg)
-
-| 位置 | R3 文件 | 熔丝和 | 对应芯片 |
+| Socket | JEDEC file | Fuse sum | Function |
 |---|---|---|---|
-| U2 | [U2_CTRL.jed](U2_CTRL.jed) | 9F51 | CTRL、双卡，固定 SPI 时钟极性 |
-| U3 | [U3_BANK.jed](U3_BANK.jed) | 5862 | 4 位银行寄存器、MOSI、端口译码 |
-| U5 | 留空，7 与 14 跨接 | — | 传递 B2 |
-| U6 | [U6_FAST.jed](U6_FAST.jed) | 2F43 | 4 路并行地址门控 |
+| U2 | [U2_CTRL.jed](U2_CTRL.jed) | 9F51 | RAM and port enables, dual SD, fixed clock polarity |
+| U3 | [U3_BANK.jed](U3_BANK.jed) | 5862 | Four bank bits, MOSI and port decoding |
+| U6 | [U6_FAST.jed](U6_FAST.jed) | 2F43 | Four parallel address gates |
 
-不要混用 R2 与 R3 的任一 JED。按实物完整料号选择编程算法，烧录后 Verify。上电前通断检查 U3.18 → U5.7 → U5.14 → U6.14，以及 U3.17 → U6.10。后一路沿用旧的 /ZPBANK 线，无需第二条跨接线。U3.19 和 U6.15、16、21 的旧功能停用。未用管脚按具体 GAL 数据表检查。
+Use all three R3 files together. Do not mix R2 and R3 chips. Check the part number on each device, select the appropriate programming algorithm and run Verify after programming.
 
-| 银行位 | 普通 CTRL 采样 | U3 | 旧板网名 | U6 输入 → 输出 | U1 物理脚 |
-|---|---|---|---|---|---|
-| B0 | A6 | 21 | B0 | 11 → 17 | 31 |
-| B1 | A7 | 20 | B1 | 13 → 18 | 2 |
-| B2 | 反相 A4 | 18 | BANKEN → N0 | 14 → 19 | 30 |
-| B3 | 反相 A5 | 17 | /ZPBANK | 10 → 20 | 1 |
+## Wiring
 
-## 使用
+V0.2 connects U3.18 to U6.14 on the PCB. There is no U5. The legacy PLD comments about a jumper refer only to the older board.
 
-0000–7FFF 固定在物理银行 0。8000–FFFF 选择 16 个 32 KiB 银行中的一个，选 0 时上下窗口镜像。下表每项为十六进制控制字节，两卡均释放。
+**Rev 0.1 retrofit only.** Disconnect power, remove U5 and leave its socket empty. Fit one insulated link between U5 pins 7 and 14 (12.7 mm between centers). Never install U5 while that link is present. C5 may remain in place. Use the [retrofit parts list](assembly.csv) and [jumper drawing](link.svg). With power off, check continuity from U3.18 through the link to U6.14 and from U3.17 to U6.10. The latter reuses the former /ZPBANK trace.
 
-| 银行 | 第一个 | 第二个 | 第三个 | 第四个 |
+| Bank bit | Ordinary CTRL input | U3 output | U6 input → output | SRAM pin |
+|---|---|---|---|---|
+| B0 | A6 | 21 | 11 → 17 | 31 |
+| B1 | A7 | 20 | 13 → 18 | 2 |
+| B2 | Inverted A4 | 18 | 14 → 19 | 30 |
+| B3 | Inverted A5 | 17 | 10 → 20 | 1 |
+
+## CTRL values
+
+The low 32 KiB always maps to bank 0. The upper window selects one of 16 banks. With bank 0 selected, both windows access the same physical bytes. Each row below lists the hexadecimal CTRL values in bank order with both cards deselected.
+
+| Banks | First | Second | Third | Fourth |
 |---|---|---|---|---|
 | 0–3 | 3C | 7C | BC | FC |
 | 4–7 | 2C | 6C | AC | EC |
 | 8–11 | 1C | 5C | 9C | DC |
 | 12–15 | 0C | 4C | 8C | CC |
 
-初始化 007F、007C。普通 CTRL 的 0C 选择银行 12，逻辑 8800 映射物理 60800。7C 回到银行 1。不能沿用 R2 的 C0F0、003C 序列，后者在 R3 选择 0。普通 CTRL 的 A2、A3 仍为低有效 SD0、SD1 片选，不能同时拉低。AUX 不切银行，设备 F 不再写 N。H3 按 A8、A9 顺序。A4、A5 不再控制 SPI 极性和零页交换，使用这些 V7 扩展的程序需要适配。
+Native initialization uses `$007F` followed by `$007C`. Ordinary CTRL `$0C` maps CPU address `$8800` to physical address `$60800`. Use `$7C` to return to bank 1. The old R2 sequence `$C0F0, $003C` selects bank 0 here. AUX does not change the bank.
 
-[bank.h](bank.h) 仅做控制字编码与解码。切换例程、栈和必要数据放在固定区，事务结束后才切卡或换页。通过 ROM 控制例程保存和恢复完整 ctrlBits。U4 只回读 B0、B1。原生 CTRL 后跟读或另一条 CTRL。旧 [SYS_CopyMemoryExt](https://github.com/lb3361/gigatron-rom/blob/86d763cb9671b9e6f1b9aa247cd48bb36b1d1a73/Core/dev.asm.py#L6274-L6285) 强制置位 4、5，不能直接跨全部银行搬运。现有 [map512k](https://github.com/lb3361/gigatron-lcc/blob/bc2964fa0c8db2c4ee850400c102c26c059e4e5b/gigatron/map512k/README.md) 还依赖不同的视频硬件。本版未修改 ROM、GLCC 或游戏。
+A2 and A3 are the active-low selects for SD0 and SD1. Do not assert both. Change banks between transactions. A4 and A5 no longer set clock polarity or exchange zero page. Follow a native CTRL with a RAM read or another CTRL. The H3 connector carries A8 before A9.
 
-## 验证范围
+[bank.h](bank.h) only encodes and decodes bytes. Keep switching code, stack and working data in the fixed region. Save and restore the complete software control byte through the ROM routines. U4 only returns B0 and B1. The existing [extended copy routine](https://github.com/lb3361/gigatron-rom/blob/86d763cb9671b9e6f1b9aa247cd48bb36b1d1a73/Core/dev.asm.py#L6274-L6285) forces bits 4 and 5 high. It cannot address all 16 banks. See the [V0.2 GLCC notes](../v0.2/README.md#glcc-27).
 
-在上级目录运行 `python -I test.py r3`，共用 r2/verify.py 的熔丝解码与模型生成函数。另可在本目录编译运行 test_bank.c。三份 JED 逐字节再编译一致，检查 72 个管脚和 229376 组输入与状态。三片组合延迟分别取 3/15 ns，寄存器时钟到输出独立取 2/8 ns，共 16 组。每组遍历 524288 个高窗口地址，64 写、129 读，检查两卡、外部 MISO、AUX、固定零页、快速切换和三个故意违反时序或后继指令约束的负例。C 测试遍历 4096 个编码输入。
+## Verification
 
-时序预算沿用上级说明。普通地址到数据最坏 70 ns，切银行从 /WE 释放到数据最坏 93 ns，模型不含实板寄生与毛刺。上电、跳线、电平、端口总线交接、零余量读周期都需实测。底板 DRC 仅覆盖铜线，跨接线由装配完成。
+Run `python -I test.py r3` from the parent directory with GALasm 2.1 and Icarus Verilog 13 on PATH. This checks the **Rev 0.1 retrofit** wiring model, rebuilds all three JEDEC files, checks 229,376 truth vectors and simulates 16 delay combinations. Each case covers 524,288 address selections, 64 writes and 129 reads. It also exercises SPI, AUX, fixed zero page and negative timing controls. [test_bank.c](test_bank.c) checks 4,096 encoder inputs.
+
+For GAL22V10D-15LP and 55 ns SRAM, the modeled high-address path takes up to 70 ns with a stable bank. The modeled delay from motherboard /WE release to valid data after switching is up to 93 ns. There is no allowance for PCB delay in the 70 ns read check. Verify write hold time, address hold time, bus contention and supply stability on the assembled board.

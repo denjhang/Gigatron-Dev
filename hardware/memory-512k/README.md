@@ -1,79 +1,83 @@
-# Gigatron 512K RAM + I/O
+# Gigatron 512K RAM + I/O · V0.2
 
-**[V0.2 设计与装配指南](v0.2/README.md)** · [发布包](https://github.com/denjhang/Gigatron-Dev/releases/tag/memory-512k-v0.2) · [原理图 PDF](v0.2/Schematic.pdf) · [BOM](v0.2/BOM.csv)
+This two-layer board plugs into the Gigatron's 28-pin SRAM socket. Three GAL22V10s select one of sixteen 32 KiB banks and control two SD interfaces, AUX and SPI. The Gigatron still generates the video signal. The PCB measures **80.00 × 56.98 mm**.
 
-V0.2 使用三片 GAL、双 SD 和一体式 28 脚板下插针。板上直连 B2，无需跨接。尚未经过实板验证，制板前请先查看[本地出图说明](v0.2/README.md#出图与验证记录)。
+**Prototype for review. No board has been built or powered on yet.** Check the socket leads, unused inputs and the fabrication plots before placing an order. The 3D views below are renders.
 
-![V0.2 正斜视图](v0.2/3d-oblique.png)
+[English design package](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.2/Gigatron-512K-V0.2-EN.zip) · [Release notes](https://github.com/denjhang/Gigatron-Dev/releases/tag/memory-512k-v0.2) · [Assembly guide](v0.2/README.md) · [Schematic PDF](v0.2/Schematic.pdf) · [GAL equations and JEDEC files](r3/README.md)
 
-## 3D 装配图
+![V0.2 viewed from above the SD and AUX connectors](v0.2/3d-oblique.png)
 
-| 正面 | 背面 |
-| --- | --- |
-| ![正面，五个 IC 座](v0.2/3d-front.png) | ![背面，JP2 一体式插针](v0.2/3d-back.png) |
+## How banking works
 
-![背面斜视，JP2 双头插针和背面阻容](v0.2/3d-side.png)
+The CPU always sees bank 0 at `$0000–$7FFF`. A single ordinary CTRL byte selects the bank at `$8000–$FFFF`. Selecting bank 0 mirrors the lower half into the upper half. With both SD cards deselected, `$7C` selects bank 1, `$0C` selects bank 12 and `$CC` selects bank 15.
 
-3D 截图来自立创原生预览。JP3 是单独引线，未配模型。预览未包含主板、插入的 IC、SD 模块及外壳。请用实物复核针肩、插入深度和插拔空间。
+CTRL bits 6 and 7 drive B0 and B1. Inverted bits 4 and 5 drive B2 and B3. This uses the two bits that Retro v7 assigned to SPI clock polarity and zero-page banking. SPI clock polarity is fixed and zero page stays in bank 0. Save the whole control byte in software. The input port reports only B0 and B1.
 
-## 原理图
+### GLCC 2.7
 
-### 第 1 页　SRAM 与三片 GAL
+For a first test, use ROM v6 with `-map=32k`. Keep the program, stack and data needed during switching below `$8000`. Change banks with `SYS_ExpanderControl` between SPI transactions and restore the saved `ctrlBits_v5` on exit. The [R3 helper](https://github.com/denjhang/Gigatron-Dev/blob/codex/memory-expansion/hardware/memory-512k/r3/bank.h) encodes and decodes the byte.
 
-![SRAM 和 GAL 原理图](v0.2/schematic-1.png)
+The stock [GLCC 2.7 map512k](https://github.com/lb3361/gigatron-lcc/blob/GLCC_RELEASE_2.7/gigatron/map512k/README.md) relies on the Crazy board's video hardware. Choosing that map or skipping its ROM check cannot provide those features here. Existing bank and extended-copy routines need changes to reach all 16 banks. No replacement ROM or compiler is included.
 
-### 第 2 页　主板接口、双 SD 与扩展端口
+## 3D assembly views
 
-![JP2、JP3、双 SD 和扩展端口原理图](v0.2/schematic-2.png)
+| Component side | Underside |
+|---|---|
+| ![Five top-side IC sockets](v0.2/3d-front.png) | ![JP2 and the bottom-side passives](v0.2/3d-back.png) |
+
+![Underside at an angle showing the motherboard connector](v0.2/3d-side.png)
+
+The EasyEDA renders omit the JP3 flying lead, motherboard, inserted ICs, SD modules and enclosure. Check insertion depth, pin shoulders and clearance on the physical assembly.
+
+## Schematics
+
+![Sheet 1. SRAM and GAL logic](v0.2/schematic-1.png)
+
+![Sheet 2. Motherboard socket, SD modules and expansion ports](v0.2/schematic-2.png)
 
 ## PCB
 
-板框 80.00 × 56.98 mm，双面铺地。下图根据 PCB 走线、焊盘、铺铜和丝印绘制。背面按从板底观察的方向显示。
+![Top copper, pads and silkscreen](v0.2/top.png)
 
-![PCB 顶面](v0.2/top.png)
+![Bottom copper and silkscreen as seen from below](v0.2/bottom.png)
 
-![PCB 底面](v0.2/bottom.png)
+## What has been checked
 
-## Rev 0.1
+- EasyEDA reported 57 of 57 nets connected and zero DRC errors. The design has 20 components, 203 pads, 310 track objects and 18 vias. The PCB JSON retains 19 model bindings.
+- The two schematic sheets were checked against the PCB by physical pin. All 72 GAL pins were compared with the PLD declarations. The three JEDEC files rebuilt byte for byte. Simulation covered 16 delay combinations and all 524,288 physical addresses. Timing and bus turnaround still require oscilloscope measurements.
+- An initial GLCC 2.7 program running under ROM v6 in a modified simulator distinguished the 16 banks at `$8800` and detected a deliberately restricted four-bank model. This tests the control-byte convention at one address per bank. It does not establish physical RAM reliability or general software compatibility.
 
-**两种装配版本共用下面的立创原理图和 PCB。选择一整套，不要混装。**
+### Fabrication notes
 
-| 版本 | GAL | U5 | 选银行 |
+The schematic JSON and PDF came from EasyEDA Standard. The PCB JSON captures the saved board. **The Gerber set was assembled locally.** It reuses verified unchanged routing, other pads, outline, top silkscreen and paste layers from an earlier EasyEDA export. Both ground pours, JP2 pads and mask openings were regenerated. The bottom connector outline and obsolete JP4 marking were updated. Use only the supplied drill file, which already includes the 18 vias.
+
+Gerbonara parsed nine layers and 203 plated drill positions. A geometric connectivity check removed the drill areas and joined both sides at plated holes. It found 57 connected nets and seven isolated unused pads. It approximates rectangular SMD pads by their bounding boxes. Review the CAM preview with the board house before fabrication.
+
+## Credits
+
+Thanks to [LB3361 for the 128K Retro v7 design](https://github.com/lb3361/gigatron-lb/tree/4751acbb537b345e9453b3c3ca3998adabd8c42b/extension-retro) and for the [single-byte banking suggestion](https://forum.gigatron.io/viewtopic.php?t=670&start=10#p4902). Upstream designs, library parts, logos and signatures remain the property of their respective owners.
+
+
+## Rev 0.1 archive
+
+The original [two-sheet schematic](board/Schematic.json) and [PCB](board/PCB.json) support two assembly options. The PCB is marked REV 0.1. The historical project name mentions R1, but these files show R2 wiring. Do not use the early R1 SRAM pinout.
+
+| Logic | GAL count | U5 position | Selection |
 |---|---|---|---|
-| [R2](r2/) | 4 片 | 安装 EXT，禁止跨接 | 两级，保留 SPI 极性与零页交换 |
-| [R3 装配和烧录指南](r3/README.md) | 3 片 | **空位，仅跨接 U5.7 与 U5.14** | 单字节，固定极性与零页 |
+| [R2](r2/) | 4 | Fit EXT, no jumper | Two-step selection, including SPI polarity and zero-page exchange |
+| [R3 retrofit](r3/README.md) | 3 | Remove U5, link pins 7 and 14 | One CTRL byte, fixed polarity and fixed zero page |
 
-底板文件和下文介绍 R2。装配 R3 必须改用 [R3 清单](r3/assembly.csv)、[跨接图](r3/link.svg) 和 r3 目录的全部三份 JED。R3 数字验证运行 `python -I test.py r3`。
+Use one complete set. The [original parts list](board/assembly.csv) and [pin table](board/pins.csv) describe R2. For R3 use the [retrofit list](r3/assembly.csv), [link drawing](r3/link.svg) and all three R3 JEDEC files. V0.2 has a direct connection in place of the link.
 
-基于 [LB3361 的 128K Retro v7](https://github.com/lb3361/gigatron-lb/tree/4751acbb537b345e9453b3c3ca3998adabd8c42b/extension-retro) 设计。保留 TTL 主机视频、双 SD 和 AUX，使用 5 V 并行 SRAM、74HCT244 和 GAL22V10。感谢 LB3361 的硬件、接口和软件资料。上游设计、库器件、标识与签名的权利归相应权利人。
+[Memory and logic](board/sheet-1.svg) · [Ports and power](board/sheet-2.svg) · [Top](board/top.png) · [Bottom](board/bottom.png)
 
-**工程预览，尚未实板验证。** 板上版本为 REV 0.1。立创工程历史名含 R1，两页图纸和实际接线为 R2。不要按早期 R1 的 SRAM 接线装配。未铺铜，未发布生产 Gerber。首次上电前检查 SRAM 速度、主机插座方向、SD 模块电平转换、器件负载与电源裕量。JP3 需要从主板引入 A15。
+The 80.00 × 56.98 mm Rev 0.1 layout has 23 parts, 229 pads, 397 tracks and 37 vias. Routing combined direct connections, headless FreeRouting 1.9 and local adjustments. EasyEDA reported 62 connected nets and zero DRC errors. The geometric check found approximately 0.156 mm minimum clearance against a 0.1524 mm rule. This earlier board has no copper pours or production Gerber release. Cloud associations after reimport remain unverified.
 
-## 设计文件
+### R2 wiring and operation
 
-| 内容 | 文件 |
-|---|---|
-| 立创标准版 6.5.61 两页原理图 | [Schematic.json](board/Schematic.json) · [内存与逻辑](board/sheet-1.svg) · [接口及电源](board/sheet-2.svg) |
-| 同版 PCB，含原始中英文签名丝印 | [PCB.json](board/PCB.json) · [顶面预览](board/top.png) · [背面预览](board/bottom.png) |
-| 装配与接线 | [实装清单](board/assembly.csv) · [逐脚网络](board/pins.csv) |
-| 四片 GAL 的 R2 方案 | [方程、JEDEC 和时序测试](r2/) |
+- Connect JP3 to motherboard A15. H3 pins 5 and 6 carry A8 and A9, reversed from the original Retro board. D0 and D1 are device selects. Use 5 V compatible SD modules and fit 3.3 kΩ at R1 and R2.
+- U2.14 has no external connection. U3.17 feeds U6.10. U5 pins 14–17 feed U6 pins 14, 15, 16 and 21 respectively. Leave U5 pins 18–23 disconnected. Only U6 pins 17–20 drive SRAM pins 31, 2, 30 and 1.
+- Ordinary CTRL bits 7–6 select banks 1–3 directly. A value of zero in those two bits selects the extended bank register N. AUX code `$F0` latches the high nibble of the control word into N. An ordinary CTRL with both low bits set clears N. Initialize with `$007F, $007C`. The R2 sequence `$C0F0, $003C` maps `$8800` to `$60800`. Returning to bank 1 with `$007C` retains N. Follow native CTRL with a read or another CTRL.
 
-![顶面走线预览](board/top.png)
-
-原理图和 PCB 单独提供。导出时去除工程与页的在线 UUID，保留库件关联。预览按回读几何绘制，底面从背后看。请以原生文件的图层为准。23 个器件，板框 80.00 × 56.98 mm，397 条走线对象、37 个过孔。布线使用固定直连、无界面 FreeRouting 1.9 试布和局部寻路修整。两页共 229 脚与 PCB 回读一致，未命名的两段 LED 支路按端点比对。立创设计管理器检查时 62 网全部连通，DRC 0。独立几何检查最小异网间距约 0.156 mm，规则为 0.1524 mm。尚未验证从发布文件重新导入后的云端关联。
-
-### 与旧板的区别
-
-- H3.5 为 A8，H3.6 为 A9，A10 至 A15 顺排。与旧板 5、6 脚相反。老附件直插前核对位序。H3 的 D0、D1 是两个设备译码输出。
-- U2.14 单独悬空。U3.17 接 U6.10。U5.14…17 接 U6.14、15、16、21。U5.18…23 外部不连接。**仅 U6.17…20 驱动 SRAM 的 31、2、30、1。** 早期 PLD 标头和描述保留历史编译标识，以本表和原理图为准。
-- R1、R2 电阻用料按实装表 3.3 kΩ，库件默认值保留。SD 模块应能接 5 V 逻辑。ATF 库符号用于 DIP24 脚位，烧录器须选择实际器件。
-
-### R2 操作
-
-普通 CTRL 的 bit 7、6 为 B。B 非零时选银行 1 至 3，B 为零时选扩展寄存器 N。辅助 CTRL 低字节 F0 将高四位锁入 N。普通 CTRL 低两位同时为 1 清 N。初始化 007F、007C。示例 C0F0、003C 将地址 8800 映射至物理 60800。007C 恢复银行 1，但不会清 N。保留 bit 4 的 SPI 极性和 bit 5 的零页交换。原生 CTRL 后须跟 RAM 读或另一条 CTRL。
-
-### 数字验证
-
-在本目录执行 `python -I test.py r2`。需要 Python 3.10+、GALasm 2.1、Icarus Verilog 13 的 iverilog 和 vvp 在 PATH 上。工具不包含在发布包内。核对 JED 再编译、熔丝、引脚、逻辑、16 组仿真和负例。R2 每组 524288 次高窗口地址检查、64 写、129 读。测试中故意违反保持时间及 CTRL 后继指令的负例必须被检测到。
-
-模型取 GAL22V10D-15LP 组合 3–15 ns、寄存输出 2–8 ns、SRAM 55 ns。稳定银行的高地址路径预算为 15 + 55 = 70 ns，未留布线余量。切换银行从主机 /WE 释放算起可达 15 + 8 + 15 + 55 = 93 ns。模型在释放后 25 ns 改地址，再等 70 ns 检查。HCT244 切到 SRAM 存在潜在总线重叠，模型代表值为 48 ns。需示波器核实片选、写保持、供电及总线交接。仿真通过不能保证实际主机稳定运行。
+Run `python -I test.py r2` from this directory with Python 3.10+, GALasm 2.1 and Icarus Verilog 13 on PATH. The tests check the JEDEC rebuild, pins, equations and timing under 16 combinations, including deliberately bad input timing. These checks do not establish reliability on physical hardware.
