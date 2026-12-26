@@ -1,11 +1,19 @@
-Local plot from the v0.21 EasyEDA PCB JSON. Drill coordinates in mm.
-verified 22 207 314 19
-204 plated positions match PCB, including 19 vias.
-GTL connected regions 134 lands 208 clearance 0.15756176204009428
-GBL connected regions 128 lands 222 clearance 0.1576196214539544
-All 57 networks and 7 NC isolated after drilling. Verified 9 layers 204 drilled positions
-GTS 189 openings checked
-GBS 203 openings checked
-GTP 4 openings checked
-GBP 18 openings checked
-Board profile 80.0 56.98
+Gigatron 512K v0.21, package R2
+EasyEDA Standard 6.5.61 native export, 2026-12-26
+Gerber.zip SHA-256  6d7918095a24092323fed967b13927cba411935c26924c2fd0e0afe4ca744e1a
+
+The nine checked layers cover copper, solder mask, paste, silkscreen and outline.
+The closed outline measures 80.00 x 56.98 mm.
+All 204 plated drill positions match the PCB, including 19 vias.
+The via-only drill file is a subset of the complete plated drill file.
+The complete drill file includes 32 short G85 slots.
+Copper connectivity after drilling matches 57 nets and 7 isolated unused pads.
+All 207 pads and 19 vias were included in the connectivity check.
+
+Comparison with the first v0.21 local plots
+Top and bottom solder mask openings    189 and 203
+Top and bottom paste openings           4 and 18
+Copper, mask, paste and outline geometry agree within 0.002 mm.
+Silkscreen geometry agrees within 0.01 mm after arc approximation.
+These are numerical comparison tolerances. Check production tolerances with the fabricator.
+Hardware testing is pending.

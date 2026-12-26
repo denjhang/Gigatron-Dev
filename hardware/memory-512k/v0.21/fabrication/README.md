@@ -1,7 +1,12 @@
-# v0.21 manufacturing plots
+# v0.21 R2 manufacturing files
 
-The local plotter generated Gerber.zip directly from the saved v0.21 EasyEDA Standard PCB. The editor download could not be retrieved. No previous Gerber files were reused.
+[Gerber.zip](Gerber.zip) is the original archive exported from EasyEDA Standard 6.5.61 on 26 December 2026. R2 replaces the locally plotted archive in the [first v0.21 package](https://github.com/denjhang/Gigatron-Dev/releases/tag/memory-512k-v0.21). The electrical design, board outline, routing and silkscreen are unchanged.
 
-The archive contains two copper layers, two solder masks, two paste layers, two silkscreens, one closed outline and a single plated drill file including vias. All coordinates are in mm. The 32 header contacts use the library's short G85 slots. If a fabricator reports slot errors, review the drill file with them before production.
+## CAM review
 
-Check the [plot verification results](../verification/gerber.txt) and the manufacturer's CAM preview. Confirm the 28 JP2 holes at 0.700 mm and the 20 U4 holes at 0.711 mm against the actual leads and finished-hole tolerance. The design has not been tested on hardware.
+- Check the 80.00 ? 56.98 mm board outline and both copper layers.
+- `Drill_PTH_Through.DRL` covers all 204 plated positions. The 19 vias in `Drill_PTH_Through_Via.DRL` also appear in the full file. Avoid duplicating them if importing individual layers.
+- Confirm that the fabricator interprets all 32 short G85 slots correctly. Check actual lead sizes and finished-hole tolerances for JP2 and U4. The native drill file specifies 0.701 mm for 28 JP2 holes and 0.712 mm for 20 U4 holes.
+- The native ZIP includes documentation and mechanical layers. Use the GKO file for the board outline.
+
+See the [CAM verification results](../verification/gerber.txt). The board remains an untested prototype.

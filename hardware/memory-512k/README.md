@@ -2,9 +2,11 @@
 
 This two-layer board plugs into the Gigatron's 28-pin SRAM socket. Three GAL22V10s select one of sixteen 32 KiB banks and control two SD interfaces, AUX and SPI. The Gigatron still generates the video signal. The PCB measures **80.00 × 56.98 mm**.
 
+**Package R2** includes the native EasyEDA Standard Gerber and drill archive. The board, schematic, BOM and GAL programs are unchanged from v0.21.
+
 **Prototype for review.** This revision adds two 10 kΩ pull-downs to H4 so INP0 and INP1 stay low when the header is unplugged. No physical board has been tested.
 
-[Full design package](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.21/Gigatron-512K-Dual-SD-GAL-v0.21.zip) · [Schematic PDF](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.21/Schematic.pdf) · [English BOM](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.21/BOM-EN.csv) · [Interactive BOM](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.21/InteractiveBOM.html) · [Gerber and drills](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.21/Gerber.zip) · [Checksums](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.21/SHA256SUMS.txt)
+[Full design package](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.21-r2/Gigatron-512K-Dual-SD-GAL-v0.21-r2.zip) · [Schematic PDF](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.21-r2/Schematic.pdf) · [English BOM](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.21-r2/BOM-EN.csv) · [Interactive BOM](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.21-r2/InteractiveBOM.html) · [Gerber and drills](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.21-r2/Gerber.zip) · [Checksums](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.21-r2/SHA256SUMS.txt)
 
 ![Component side with SD and AUX headers](v0.21/images/3d/front-oblique.png)
 
@@ -14,13 +16,13 @@ This two-layer board plugs into the Gigatron's 28-pin SRAM socket. Three GAL22V1
 - Fit JP3 underneath with the right-angle pin pointing toward the SD connectors. Wire it to motherboard A15. The updated 3D model shows the orientation.
 - The outline and the three GAL programs are unchanged. The board silkscreen reads **v0.21**. The native iBOM still shows the V0.2 editor project name. Its 22 references, 207 pad positions and nets, 314 traces and 19 vias match the new board.
 
-[Assembly guide](v0.21/README.md) · [Schematic JSON](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.21/Schematic.json) · [PCB JSON](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.21/PCB.json) · [GAL equations and JEDEC files](v0.21/GAL/) · [Previous release](https://github.com/denjhang/Gigatron-Dev/releases/tag/memory-512k-v0.2)
+[Assembly guide](v0.21/README.md) · [Schematic JSON](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.21-r2/Schematic.json) · [PCB JSON](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.21-r2/PCB.json) · [GAL equations and JEDEC files](v0.21/GAL/) · [Previous release](https://github.com/denjhang/Gigatron-Dev/releases/tag/memory-512k-v0.21)
 
 ## Before ordering
 
-The Gerbers were plotted locally from the saved v0.21 PCB. EasyEDA reported zero DRC errors. An independent check of nine Gerber layers and 204 plated drill positions found all 57 nets connected and seven unused pads isolated after drilling. The single drill file includes all 19 vias.
+EasyEDA reported zero DRC errors. An independent check of nine Gerber layers and 204 plated drill positions found all 57 nets connected and seven unused pads isolated after drilling. The full plated drill file already includes all 19 vias. Count them only once. Check that the CAM preview shows all 32 short G85 slots.
 
-Check the fabricator's CAM preview and finished-hole tolerances, especially the 0.700 mm JP2 holes and 0.711 mm U4 holes. Install JP2 underneath with the long pins facing the motherboard. Use 3.3 kΩ for R1 and R2. The library default is 1 kΩ.
+Check the fabricator's CAM preview and finished-hole tolerances, especially the 0.701 mm JP2 holes and 0.712 mm U4 holes. Install JP2 underneath with the long pins facing the motherboard. Use 3.3 kΩ for R1 and R2. The library default is 1 kΩ.
 
 ## 3D assembly views
 

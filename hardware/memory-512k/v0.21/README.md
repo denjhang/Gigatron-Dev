@@ -21,7 +21,7 @@ The original offline interactive BOM retains the V0.2 project title. Its 22 refe
 - Install the JP2 adapter pins underneath, even though the footprint is defined on the front. Face the long pins toward the motherboard socket. Check the actual solder tails against the finished holes, particularly JP2 and U4.
 - Fit the single JP3 right-angle male pin on the underside, pointing toward the SD connectors. Wire it to motherboard A15. H1, H2 and H3 take right-angle female headers. H4 takes a straight female header.
 - Use silver-contact, square-hole IC sockets for U1, U2, U3, U4 and U6. The existing three GAL equations are unchanged.
-- The Gerber files were plotted locally from the saved board. Check the manufacturer's CAM preview before ordering.
+- Package R2 includes the native EasyEDA Standard Gerber ZIP for this same v0.21 board. Check the manufacturer's CAM preview before ordering.
 
 ## Schematic
 
