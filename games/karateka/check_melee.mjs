@@ -13,6 +13,10 @@ const tick=addr('tick')
 let sent=0
 let n=0,held=0,hits=0,last=0
 const defeated=new Set()
+// Button presses must be relative to the game, not to the compressed loader.
+let boot=0
+while((r[23]!==2 || r[22]!==254) && ++boot<1200*104200)cpu.tick()
+assert.ok(boot<1200*104200,'GT1 bootstrap did not reach $0200')
 for(let v=0;v<32000&&r[stage]!==3;v++){
   if(v===100||v===240)cpu.inReg=127
   if(v===106||v===246)cpu.inReg=255
@@ -20,6 +24,9 @@ for(let v=0;v<32000&&r[stage]!==3;v++){
     cpu.tick()
     if(sent===n && r[screen]>=1&&r[screen]<=4 && (r[23]*256+r[22])===tick){
       let mask=pad[++sent]
+      // The lesson encodes a latched Apple run. A physical controller
+      // now needs an explicit hold between the start and the brake.
+      if(!mask && r[z+111] && r[z+105]===1)mask=1
       const base=(sent-1)*17
       if(ref[base]===2 && ref[base+2]===0 && ref[base+8]-ref[base+5]<=8 &&
          ref[base+3]<34 && [64,68,72,128,132,136].includes(mask)){

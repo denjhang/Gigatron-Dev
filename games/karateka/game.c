@@ -147,18 +147,9 @@ static void hide(void){
 #if RESIDENT
     /* Finish the outgoing action on its own screen. Waiting for this
        pose after blanking would turn the last stride into a flash. */
-    /* The moving cliff takes a full pose to unpack. Start its
-       replacement immediately and count that work against the hold. */
-    /* A camera stop within a running shot must not add a second
-       complete pose to the time already spent unpacking the room. */
     if(ready&&screen&&screen<=4&&!(timedRun&&
-            ((room==1&&encounter==6)||room==17||(room==2&&K(0x52)==28)))){
-        if(room==15){
-            /* Budget 16 refreshes for the masked courtyard load. */
-            byte start=VIDEO_TICK;
-            while((byte)(VIDEO_TICK-start)<3){}
-        }else hold_pose(target);
-    }
+            ((room==1&&encounter==6)||room==17||(room==2&&K(0x52)==28))))
+        hold_pose(target);
     target=521;
 #endif
     ready=0;
@@ -229,10 +220,43 @@ static void unpark(void){
     entering=0;
 }
 #endif
+#if RESIDENT
+/* During the coast pan the outgoing image must survive the decode.
+   Only 19 distinct sky/rail lines are visible. The lower shelf has
+   scrolled away, leaving the same solid grey as the last actor row.
+   Borrow dormant rules pages between tick and the next video flip. */
+static void keep_coast(void){
+    byte i,p;
+    byte *table=RX;
+    if(front)stamp(0x2400,0x5000,0x2ca0);
+    stamp(0x6ca0,0x9d00,0x1360);
+    stamp(0x40a0,0x9d60,0x1040);
+    stamp(0x1fa0,0xad60,0x0340);
+    stamp(0x9d00,0x0800,0x10a0);
+    stamp(0xad00,0x1800+pan,0x03a0);
+    stamp((unsigned)table,0x100,0x01f0);
+    for(i=18;i<116;i+=2){
+        p=table[i];
+        if(p<27)table[i]=p+149;
+    }
+    table[101]=0;
+    p=36;
+    for(;i<204;i+=2)table[i]=p++;
+    table[117]=0;
+    for(i=204;i<222;i+=2){table[i]=79;table[i+1]=0;}
+    table[223]=0;
+    WAIT_BLANK();
+    video_table((unsigned)table);
+    ready=0;
+}
+#endif
 static void picture(byte id){
 #if CARD
 #if RESIDENT
-    hide();
+    /* Guard tracking shots also use room 16 but decode a fresh roof. */
+    byte cachedRoof=(cliff||(room==1&&encounter==6))&&id==16;
+    if(cliff&&id==16)keep_coast();
+    else hide();
     entering=0;
     reverseGate=id==20;
     if(reverseGate)id=16;
@@ -248,11 +272,11 @@ static void picture(byte id){
     ready=0;
 #endif
 #if RESIDENT
-    if((cliff||(room==1&&encounter==6))&&id==16&&!reverseGate){
+    if(cachedRoof){
         /* The first landing frame cached the gate above the actors.
            Only its row map is still needed from the asset bank. */
-        stamp(0x0800,0x24a0,0x1c50);
-        stamp(0x0850,0x50a0,0x1c50);
+        stamp(0x0800,0x24a0,0x1750);
+        stamp(0x0850,0x50a0,0x1750);
         background(FORT_BODY-120,0,0x0800);
     }else
 #endif
@@ -286,8 +310,18 @@ static void picture(byte id){
            buffers at the torii and the red doors. Keep them in $4b..4f and store the five
            extra roof contours at $77..7b, clear of the demo legend. */
         if((id&254)==16){
-            stamp(0x7700,0x1f00,0x05a0);
-            fill(0x1f00,0,0x05a0);
+#if RESIDENT
+            /* The 44-row decode just used $77..7b for the floor.
+               Replace it only after saving that floor to $90..9c. */
+            if(cachedRoof){
+                stamp(0x7700,0x3ba0,0x0550);
+                stamp(0x7750,0x67a0,0x0550);
+            }else
+#endif
+            {
+                stamp(0x7700,0x1f00,0x05a0);
+                fill(0x1f00,0,0x05a0);
+            }
         }
 #endif
         fill(0x7c00,0,0x01a0);
@@ -314,7 +348,7 @@ static void picture(byte id){
     }
 #endif
 #if CARD
-    if(demo&&screen!=3&&screen!=4)legend();
+    if(demo&&screen!=3&&screen!=4&&!(room==15&&id==16))legend();
 #endif
 #if RESIDENT
     if(id==3&&encounter==12){
@@ -346,8 +380,12 @@ static void picture(byte id){
     screen=id==19?3:id>=17?2:id>=15?1:id>=13?4:id;
     valid[0]=valid[1]=0;
     front=0;
-    last=VIDEO_TICK;
-    phase=0;
+    /* The coast stayed visible during expansion. Count that work
+       towards the original stride, without restarting its timer. */
+    if(!(id==16&&!encounter)){
+        last=VIDEO_TICK;
+        phase=0;
+    }
 #if !CARD
     ready=1;
 #endif
@@ -364,9 +402,7 @@ static void health(byte,byte);
 /* Keep the active fighters in $24-$4f. Stage the new sky in the spare
    buffer, rebase it, then reuse that buffer for the next action. */
 
-#if RESIDENT
-static void approach(void){picture(16);}
-#else
+#if !RESIDENT
 static void swap_table(unsigned table){
     WAIT_BLANK();
     bank_stamp(0x100,table,0x01f0);
@@ -1268,7 +1304,7 @@ int main(void){
 #if RESIDENT
         runStep=0;
 #endif
-        interruptMask=demo?GAME_KEYS:buttonStart;
+        interruptMask=buttonStart;
         hall=voiced=0;
 #if CARD
         idle=0;
@@ -1317,7 +1353,7 @@ int main(void){
 #endif
                 last=VIDEO_TICK;
             }
-#if CARD
+#if CARD && !RESIDENT
             if(cliff&&K(0x52)<39)approach();
             else
 #endif
@@ -1343,10 +1379,24 @@ int main(void){
             mask=READ_PAD();
             pressed=mask&~previous;
             previous=mask;
-            if(aborted||(demo&&pressed)||(pressed&buttonStart))break;
+            if(aborted||(pressed&buttonStart))break;
+            /* The first live direction or strike owns this very tick.
+               Remove only the lesson strip, preserving the live duel. */
+            if(demo&&mask){
+                demo=0;
+                fill(0x1f00,0,0x05a0);
+            }
             before=state;
             now=K(0x44);
+#if RESIDENT
+            /* Sample the outgoing camera exactly as on the card build.
+               Park the code only once the action has returned. */
+            if(cliff&&K(0x52)<39)entering=2;
+#endif
             tick(mask,pressed);
+#if RESIDENT
+            if(entering==2){picture(16);entering=3;}
+#endif
 #if CARD
             if(stage==2&&room==17&&K(0x72)<42){picture(2);cached=0;}
             if(stage==2&&room!=18&&K(0x52)==28){picture(18);cached=0;}
@@ -1396,6 +1446,11 @@ int main(void){
 #if CARD
             if(entering){
 #if RESIDENT
+                if(entering&2){
+                    stamp(0x9d00,0x6ca0,0x1360);
+                    stamp(0x9d60,0x40a0,0x1040);
+                    stamp(0xad60,0x1fa0,0x0340);
+                }
                 entering=0;
 #else
                 unpark();
@@ -1413,7 +1468,7 @@ int main(void){
                     byte current=VIDEO_TICK;
                     idle+=(byte)(current-now);now=current;
                     if(idle>=301){
-                        demo=1;interruptMask=GAME_KEYS;legend();
+                        demo=1;legend();
                         break;
                     }
                 }

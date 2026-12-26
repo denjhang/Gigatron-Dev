@@ -1,24 +1,37 @@
 # Karateka · Apple II 到 Gigatron
 
-## Preview 3 · 128K 无卡版 · 2026-12-25
+## Preview 4 · 128K 标准 GT1 版 · 2026-12-27
 
-[离线游戏和模拟器](https://github.com/denjhang/Gigatron-Dev/releases/download/karateka-2026.12.25-preview.3/Karateka-128K7-2026.12.25-preview.3.zip) · [单独下载 GT1](https://github.com/denjhang/Gigatron-Dev/releases/download/karateka-2026.12.25-preview.3/karateka.gt1) · [校验值](https://github.com/denjhang/Gigatron-Dev/releases/download/karateka-2026.12.25-preview.3/SHA256SUMS.txt) · [浏览器实测记录](verification/preview3/summary.json)
+[离线游戏和模拟器](https://github.com/denjhang/Gigatron-Dev/releases/download/karateka-2026.12.27-preview.4/Karateka-128K7-2026.12.27-preview.4.zip) · [单独下载 GT1](https://github.com/denjhang/Gigatron-Dev/releases/download/karateka-2026.12.27-preview.4/karateka.gt1) · [校验值](https://github.com/denjhang/Gigatron-Dev/releases/download/karateka-2026.12.27-preview.4/SHA256SUMS.txt) · [浏览器实测记录](verification/preview4/summary.json)
 
 解压后，在包含 `gt` 文件夹的目录运行 `python -m http.server 8794 --bind 127.0.0.1`，打开[本地游戏](http://127.0.0.1:8794/gt/)。方向键移动，Delete 踢腿，Insert 出拳，两键同按切换架势。上岸后五秒不操作即可观看无伤演示。
 
 | 室外对战 | 室内守卫出场 |
 | --- | --- |
-| ![富士山与鸟居](verification/preview3/frame000525.png) | ![门框和窗格同步移动](verification/preview3/frame001605.png) |
+| ![富士山与鸟居](verification/preview4/frame000522.png) | ![门框和窗格同步移动](verification/preview4/frame001602.png) |
 
-截图来自本版 128K7S8 浏览器模拟器的原始 Canvas，保留 Mode 2 扫描线。[截图时间和校验值](verification/preview3/frames.csv) · [出招记录](verification/preview3/strikes.csv) · [跑步对照](verification/preview3/runs.csv)
+[手动踢击命中截图](verification/preview4/frame003646.png) · 截图来自本版 128K7S8 浏览器模拟器的原始 Canvas，保留 Mode 2 扫描线。[截图时间和校验值](verification/preview4/frames.csv) · [出招记录](verification/preview4/strikes.csv) · [跑步对照](verification/preview4/runs.csv)
 
-当前构建生成单个 `build/karateka.gt1`。使用 128K7S8 ROM 和仓库的 128K 加载器。加载器须支持 GTB3 扩展，普通 64K 加载器会丢失最后一个图形存储区。游戏不挂载 VHD，也不从 SD 读取关卡、过场或音频。下方 Preview 2 下载仍是旧的 SD 版。
+## 普通 GT1 加载，内部使用 GT1Z 压缩
+
+Preview 4 可直接交给普通 GT1 加载器。目标机仍需 128 KiB RAM 和 128K7S8 ROM，游戏不需要 SD 卡、VHD 或专用加载器。用普通加载器打开 63,638 字节的 `karateka.gt1` 即可。128K7S8 模拟器实测解压约 4.8 秒，传完文件到显示红色标题共约 5.7 秒。上岸后五秒内按右开始手动移动。看到 DEMO PLAY 后，按住方向键或 A、B 到下一个可操作动作即可原地接管，Start 返回标题。
+
+长按右键跑近守卫时，主角会收步进入格斗架势。途中松开右键会在当前步幅结束时停下。进入架势后可松开再点按右键微调，按左后退，A 踢腿、B 出拳。玩家仍需自己攻击和防守，闸门和飞鹰仍有伤害。
+
+[启动程序](standard.py)在公共内存运行。加载器只写最初可见的 64 KiB。启动程序先在第 3 存储区展开精灵，再在第 2 存储区展开场景和声音，最后把程序还原到第 1 存储区，将场景数据复制回低地址，恢复默认存储区并进入原来的 $0200 入口。执行地址之后没有附加数据。
+
+构建时使用 Gigatron ROM 工程 `Utils/gt1z` 下的压缩工具。将可执行文件加入 PATH 或把环境变量 `GT1Z` 设为它的完整路径。游戏运行时无此依赖。每个存储区先生成从 $8000 开始的连续整页 GT1，经过 `gt1z -c` 压缩后用 `gt1z -d` 还原并逐字节比对。内置解码器只处理这种连续整页布局。精灵、场景与声音、程序三个流分别为 21,868、20,777、17,955 字节，保留各自的 GT1Z 文件头和结束记录。启动程序按低地址 $0800–$7BFF、再高地址 $8000 起的顺序读取，构建映射表的 `gt1z` 字段记录每段的长度和 SHA-256。
+
+[串行加载测试](check_loader.mjs)从 ROM 菜单进入 Loader，对手柄口逐位发送每包最多 60 字节的数据。测试核对普通 GT1 的全部段、三个 GT1Z 流、解压后的四段内存和手动战斗结果，全程不调用网页快速加载函数。该测试使用模拟器，未在实体 Pluggy 或 SpiCard 上验证。
 
 构建沿用下方原盘提取及素材生成步骤。准备好原盘 ZIP、六份 RAM 映像、动作、场景和音频数据后，在仓库根目录运行
 
 ```sh
 python -B games/karateka/native.py --resident
 python -B games/karateka/pair.py --resident
+node games/karateka/check_loader.mjs
+node games/karateka/check_right.mjs
+python -B games/karateka/host.py --approach
 node games/karateka/check_ram.mjs
 python -B games/karateka/capture_browser.py --resident
 ```
@@ -87,7 +100,7 @@ Apple II 室外最后一页是第 2079 页。接下来，室内第 1、2 页切�
 
 | 操作 | GT 模拟器键盘 |
 | --- | --- |
-| 手动开局 | 标题按 Delete，松开后再按一次。爬上山崖后 5 秒内按方向或 A、B 开始操作。自动战斗中按键退出演示 |
+| 手动开局 | 标题按 Delete，松开后再按一次。爬上山崖后 5 秒内按方向或 A、B 开始操作。自动战斗中按方向键或 A、B 原地接管，Start 返回标题 |
 | 故事概要 | 按住 ↓ 加速，↑ 向回卷，松开恢复自动滚动。Delete 进入月下塔楼 |
 | 切换架势 | A+B（Delete 和 Insert 同按） |
 | 移动 | → 前进，站立时向右跑。格斗时 ← 后退 |

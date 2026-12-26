@@ -10,7 +10,11 @@ static void select_actor(uint8_t offset){
 }
 
 static void advance(void){
+#if RESIDENT
+    advance_fighter((Fighter*)&WORK(0x20),K(0x33),&K(0x45),animation,travelMotion,armMotion);
+#else
     advance_fighter((Fighter*)&WORK(0x20),K(0x33),&K(0x45),animation,animation+96,animation+190);
+#endif
 }
 static void recoil(uint8_t hit){
     uint8_t lo=WORK(0x20),next=93;

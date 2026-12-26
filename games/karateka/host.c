@@ -48,12 +48,70 @@ static void controller_checks(void){
     puts("Controller: six strikes, alternate punches, stance edges, bow, run and both steps OK");
 }
 
+/* Use the actual pad stream up to each guard. From that instant the
+   only input is continuous Right, including during any falcon dive. */
+static void approach_checks(void){
+    FILE *pad=fopen("resident-pad.bin","rb");
+    unsigned guard,n;
+    assert(pad);
+    for(guard=0;guard<=15;guard++){
+        uint8_t last=0;
+        rewind(pad);
+        new_game(0);
+        do{
+            int m=fgetc(pad);
+            assert(m!=EOF&&state!=LOST);
+            if(!m&&K(0x6f)&&K(0x69)==1)m=buttonRight;
+            tick(m,m&~last);
+            last=m;
+            K(0x4e)=K(0x45)=K(0x97)=0;
+        }while(encounter!=guard||state!=DUEL);
+        for(n=0;n<150;n++){
+            tick(buttonRight,buttonRight&~last);
+            last=buttonRight;
+            K(0x4e)=K(0x45)=K(0x97)=0;
+            assert(!demo&&encounter==guard&&state==DUEL&&K(0x5d));
+            if(!K(0x6f)&&K(0x60)==6&&(uint8_t)(K(0x72)-K(0x62))<=12)break;
+        }
+        assert(n<150);
+    }
+    fclose(pad);
+    puts("Held Right reached fighting stance without death or scene skip at all 16 guards");
+}
+
 static void branch_checks(void){
     unsigned count;
     new_game(0);
-    for(count=0;count<19;count++)tick(buttonRight,0);
-    for(count=0;count<1500&&stage;count++)tick(0,0);
-    assert(!stage&&state==LOST);
+    for(count=0;count<24;count++)tick(buttonRight,count?0:buttonRight);
+    assert(!K(0x6f)&&state==DUEL&&K(0xb6)==14&&K(0x5d));
+    /* Releasing during any part of the first run reaches a real
+       stop, including releases while a stance command is pending. */
+    for(unsigned release=1;release<=21;release++){
+        new_game(0);
+        tick(0,0);
+        for(count=0;count<release;count++)tick(buttonRight,count?0:buttonRight);
+        for(count=0;count<12;count++)tick(0,0);
+        assert(!K(0x69)&&state==DUEL&&K(0x5d)&&!demo);
+        assert(K(0x60)<34&&K(0x62)<K(0x72));
+    }
+    /* Crossing an exit coordinate cannot bypass an upcoming guard. */
+    new_game(0);
+    start_encounter(5);
+    state=TRAVEL;guardVisible=K(0x5e)=0;
+    K(0x62)=42;K(0x82)=19;K(0x4c)=1;
+    tick(buttonRight,buttonRight);
+    assert(stage==1&&encounter==5&&K(0x82)==20);
+    tick(buttonRight,0);
+    assert(stage==1&&encounter==6&&state==DUEL);
+    new_game(0);
+    start_encounter(8);
+    K(0x62)=42;
+    tick(0,0);
+    assert(stage==2&&encounter==8&&state==DUEL&&!K(0x69));
+    /* A real unguarded hit must still be fatal. */
+    new_game(0);
+    K(0x40)=2;reaction();
+    assert(!K(0x5d)&&!K(0xb6));
     new_game(0);
     start_encounter(11);
     state=GATE;guardVisible=K(0x5e)=0;
@@ -89,6 +147,7 @@ static void manual_checks(unsigned ticks){
     FILE *f=fopen("native-route.bin","rb");
     FILE *inputs=fopen("native-inputs.bin","wb");
     assert(f&&inputs);
+    appleKeyboard=1;
     new_game(0);
     for(i=0;i<ticks;i++){
         assert(fread(record,1,259,f)==259);
@@ -104,7 +163,7 @@ static void manual_checks(unsigned ticks){
     }
     fclose(f);fclose(inputs);
     assert(stage==5);
-    puts("manual input edge replay OK");
+    puts("Apple keyboard edge replay OK");
 }
 
 /* Try combinations that a winning demo rarely uses, such as a
@@ -142,10 +201,12 @@ static int pose_checks(void){
 
 int main(int argc,char **argv){
     unsigned n,i;
+    if(argc==2&&!strcmp(argv[1],"--approach")){approach_checks();return 0;}
     if(argc==2&&!strcmp(argv[1],"--manual")){
         FILE *in=fopen("manual-pad.bin","rb"),*out=fopen("manual-vcpu-model.bin","wb");
         int m,last=0;
         assert(in&&out);
+        appleKeyboard=1;
         new_game(0);
         while((m=fgetc(in))!=EOF){
             tick(m,m&~last);last=m;

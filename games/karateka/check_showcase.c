@@ -12,6 +12,9 @@ static int replay(int length, int start, int stop, FILE *audit){
     new_game(0);
     for(i=0;i<length;i++){
         unsigned char key=(i>=start && i<stop)?0:lesson[i];
+        /* Expand the source keyboard's sustained run into a physical hold.
+           Leave the counterfactual neutral retreat completely untouched. */
+        if(!key && !(i>=start && i<stop) && K(0x6f) && K(0x69)==1)key=buttonRight;
         tick(key,key&~previous);
         previous=key;
         if(audit){

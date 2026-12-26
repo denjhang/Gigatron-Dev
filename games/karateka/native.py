@@ -290,6 +290,10 @@ def tables(bank=None):
         # Only the two tables on either side are indexed on vCPU.
         if name=='reach' and '--resident' in sys.argv:
             h+=array('reach',m[p:p+52])+array('contacts',m[p+52:p+102])+array('fists',m[p+0x146:q])
+        elif name=='animation' and '--resident' in sys.argv:
+            # Separate the legs, displacement and arms so they fit into
+            # row tails. The last two displacement indices overlap arms.
+            h+=array(name,m[p:p+96])+array('travelMotion',m[p+96:p+192])+array('armMotion',m[p+190:q])
         else:h+=array(name,m[p:q])
     if '--resident' in sys.argv:
         for i,a in enumerate(data):
@@ -587,13 +591,21 @@ def compile_game(header,bank2,bank3,extra=()):
             # before ROM dispatch or the first instruction of main().
             assert not any(bank2[0x7400:0x74a0])
             pages+=bytes((1,0,240))+bytes((124,0))*120
-        data=data[:pos]+pages+data[pos:]+b'GTB3'+bank3.ljust(32768,b'\0')
+        data=data[:pos]+pages+data[pos:]
+        sprites=bank3.ljust(32768,b'\0')
+        if resident:
+            from standard import build as standard_gt1
+            data,unpacked,streams=standard_gt1(data,sprites,cc.parent)
+        else:
+            data+=b'GTB3'+sprites
         gt.write_bytes(data)
         side=work/(gt.name+'.map.json')
         meta=json.loads(side.read_text())
         meta['sha256']=hashlib.sha256(data).hexdigest()
         if resident:
             meta['storage']='ram'
+            meta['unpacked']=unpacked
+            meta['gt1z']=streams
             meta['fragments'].append(dict(name='zp',module='world.h',kind='BSS',start=0xd000,end=0xd100))
         if card and '--listen' not in sys.argv:
             # __near byte operations encode a single address byte. Refuse
@@ -608,12 +620,12 @@ def compile_game(header,bank2,bank3,extra=()):
             # ever moves live code or tables into that span.
             idle=set("reaction regenerate reset_man start_encounter new_game gate hawk controller "
                      "page swap_table player_input cliff_scroll next_cliff_guard pursue tick".split())
+            # keep_coast() borrows 19 pages between tick and present.
+            # Check the entire span, including any link-time filler.
             for item in meta['fragments']:
-                # RAM mode parks only five text rows during lettering().
-                # park_sky() is compiled exclusively for the card build.
-                for page in range(0x9d,0xa2 if resident else 0xb4):
+                for page in range(0x9d,0xb0 if resident else 0xb4):
                     if item['start']<page*256+160 and item['end']>page*256:
-                        assert item['name'] in idle, ('live skyline overlay',item)
+                        assert item['name'] in idle or (resident and item['name']=='slide_gate'), ('live skyline overlay',item)
             if not resident:
                 from film import build
                 image=work/'karateka.vhd'

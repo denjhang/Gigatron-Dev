@@ -69,8 +69,16 @@ def check(folder,complete=False):
             for s in range(hits[a['actions']]+1,hits[b['actions']]) if s not in used]
     print('Exact live matches',len(hits),'missing',len(missing),missing[:25],
           'extra scans between consecutive actions',len(extras),extras[:25])
+    # Room 15 -> 16 on the first duel only changes the backing store.
+    # Both adjacent action images must be on consecutive canvas updates.
+    coast=[r for r in openings if r['sc']==1 and r['room']==16 and r['enc']==0 and r['state']==0]
+    if complete:
+        assert len(coast)==1 and coast[0]['actions']==15
+        assert hits[15]==hits[14]+1, 'unexpected scan during the coast handoff'
+        assert rows[hits[15]][1]-rows[hits[14]][1]<0.36, 'double hold at the torii'
     transitions=[]
     for r in openings:
+        if r in coast:continue
         t=eta(r['j'])
         if not complete and t>rows[-1][1]:break
         b=min(blacks,key=lambda i:abs(rows[i+1][1]-t) if i+1<len(rows) else 1e6)
@@ -81,7 +89,7 @@ def check(folder,complete=False):
         missing=missing,extra=extras,transitions=transitions),indent=1))
     if complete:
         assert not any(not g for i,t,h,g in rows if anchor<=i<=transitions[-1][2])
-        assert len(set(t[2] for t in transitions))==len(openings)
+        assert len(set(t[2] for t in transitions))==len(openings)-len(coast)
         assert all(abs(t[-1])<.075 for t in transitions)
         assert not missing
         # A HUD change may precede the fighter swap. The playfield must

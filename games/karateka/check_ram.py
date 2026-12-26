@@ -276,7 +276,12 @@ def check_steps(folder,hits):
         start=hits[previous['actions']]
         cut=next(i for i in range(start,len(frames)) if frames[i][2]==BLACK)
         audio=json.loads((OUT/f'play-{stage}/run.json').read_bytes())['events']
-        triggers={r['op']:r['j'] for r in trace if r['sc']==sc and r['ready'] and r['play']==21}
+        # A periodic sample can repeat a still-active footstep. Keep its
+        # onset, just as for the live player commands above.
+        triggers={}
+        for r in trace:
+            if r['sc']==sc and r['ready'] and r['play']==21:
+                triggers.setdefault(r['op'],r['j'])
         contacts=[e[1] for e in audio if e[2]==0xc4f and lo<=e[1]<=hi]
         assert sorted(triggers)==[p-lo+1 for p in contacts]
         for p in contacts:

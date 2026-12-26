@@ -25,7 +25,14 @@ extern HOT uint8_t working[16];
 #include "reaction.h"
 static HOT uint8_t parity,delay,elapsed,passing;
 static unsigned cliffFrame,padRun;
-static uint8_t padCount;
+static uint8_t padCount,approaching;
+#ifdef HOST
+/* Raw Apple keyboard captures exercise the source latch, not the GT pad. */
+static uint8_t appleKeyboard;
+#define LATCH_RUN (demo||appleKeyboard)
+#else
+#define LATCH_RUN demo
+#endif
 volatile uint8_t padMove;
 
 enum { DUEL, DOWN, TRAVEL, GATE, DOOR, HAWK, PRINCESS, LOST };
@@ -118,7 +125,7 @@ static void new_game(uint8_t autoPlay){
 #if CARD
     for(j=0;j<16;j++)working[j]=0;
 #endif
-    demo=autoPlay;cliffFrame=padRun=padCount=padMove=0;
+    demo=autoPlay;cliffFrame=padRun=padCount=padMove=approaching=0;
     start_encounter(0);
 }
 
@@ -292,16 +299,26 @@ static uint8_t controller(void){
 static void player_input(uint8_t mask,uint8_t pressed){
     uint8_t cmd=0;
     select_actor(0x60);
-    /* $6E69..$6F3E: the standing run keeps the previous direction.
-       A stance change while running is latched until the stop completes. */
-    /* A held approach must not push a punch past the guard. Keep
-       left available for a retreat and leave the running stance alone. */
-    if(stage==2&&state==DUEL&&!WORK(0x2f)&&(mask&buttonRight)&&
-       ((uint8_t)(K(0x72)-K(0x62))<7||
-        ((mask&STANCE)&&(uint8_t)(K(0x72)-K(0x62))<=8)))mask&=~buttonRight;
+    /* A running stride only branches to the stop at pose 35. Reserve
+       the remaining stride and the stance animation before contact.
+       The attract recording already supplies its own stance changes. */
+    /* Keep short, deliberate steps available after releasing Right. */
+    if(!(mask&buttonRight))approaching=0;
+    if(state==DUEL){
+        if(WORK(0x2f)){
+            if(!LATCH_RUN&&((mask&buttonRight)||WORK(0x29)==1)&&
+               (K(0x33)<=18||encounter==11||(stage==2&&K(0x90)<=5))){
+                approaching=1;
+                K(0x46)=255;
+            }
+        }else if((stage==2&&K(0x33)<7)||
+                 (K(0x33)<=8&&(mask&STANCE)&&(stage==2||!LATCH_RUN))||
+                 (approaching&&(K(0x33)<=9||(encounter==11&&K(0x62)>=25))))
+            mask&=~buttonRight;
+    }
     if(mask&buttonRight)WORK(0x29)=1;
     else if(mask&buttonLeft)WORK(0x29)=255;
-    else if(!WORK(0x2f))WORK(0x29)=0;
+    else if(!LATCH_RUN||!WORK(0x2f))WORK(0x29)=0;
     if(((mask&STANCE)==STANCE&&((pressed&STANCE)||(stage==3&&(state==TRAVEL||state==HAWK))))||
        (WORK(0x2f)&&K(0x46)==255)){
         WORK(0x29)=0;
@@ -328,7 +345,7 @@ static void player_input(uint8_t mask,uint8_t pressed){
     if(stage<=3&&state==DOWN){
         if(K(0x70)!=19||K(0x88)){WORK(0x29)=0;command(0xd1);}
         else if(WORK(0x21)==28||WORK(0x21)==29){WORK(0x21)=6;K(0x46)=K(0x47)=0;}
-    }else if(stage==2&&K(0x62)>=34){WORK(0x29)=1;command(0);}
+    }else if(state==GATE&&K(0x62)>=34){WORK(0x29)=1;command(0);}
     else if(K(0x5d))command(cmd);
     advance();
     if(stage==2&&!K(0x5d)&&K(0xa7)>=130)advance();
@@ -408,8 +425,8 @@ static void pursue(void){
 
 static void tick(uint8_t mask,uint8_t pressed){
     if(!encounter&&!elapsed){elapsed=1;cliffFrame=1;return;}
-    if(stage==1&&state==TRAVEL&&K(0x44)&&K(0x62)>=42)start_encounter(7);
-    else if(stage==2&&K(0x62)>=42)start_encounter(12);
+    if(encounter==6&&state==TRAVEL&&K(0x62)>=42)start_encounter(7);
+    else if(state==GATE&&K(0x62)>=42)start_encounter(12);
     parity^=1;if(++elapsed==0)elapsed=1;
 
 #ifdef HOST
@@ -452,8 +469,7 @@ static void tick(uint8_t mask,uint8_t pressed){
         else K(0x82)++;
     }
     if(stage==1&&encounter&&state==DUEL&&!K(0x89))pursue();
-    /* Do not let the gate shortcut consume the last guard's fall. */
-    if(stage==1&&state==TRAVEL&&K(0x4c)&&!K(0x5e)&&K(0x62)>=36)K(0x82)=100;
+    if(encounter==6&&state==TRAVEL&&K(0x62)>=36)K(0x82)=100;
     if(stage<=3&&state==DOWN&&K(0x70)==19&&K(0x60)==6&&!K(0x82)){
         K(0x88)=K(0x82)=1;K(0xb8)=2;
         if(encounter==15){K(0xb0)=23;K(0xb1)=5;K(0xb9)=255;}else if(stage==3||K(0xb0)>=(stage==1?10:9)){K(0xb0)--;K(0xb1)++;}

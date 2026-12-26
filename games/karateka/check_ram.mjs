@@ -11,12 +11,23 @@ writeFileSync(root+'build.txt',map.sha256)
 const lesson=read('karateka/resident-pad.bin')
 const saved=new Set()
 const guardData=()=>[0,1,2,3].map(i=>{const p=at['guards'+i];assert.ok(p);return r.slice(p,p+29)})
-const aiBefore=guardData()
+// The linker map describes the unpacked program. Until its entry point
+// the same addresses contain compressed data, including the guard table.
+let aiBefore
 let prev='',trace=[],actions=0,last=0,started=false,end=false
 const max=Number(process.argv[2]||92000)
 const commits=[]
 const digest=f=>sha(Buffer.from(f))
 for(let j=0;j<max;j++){
+ if(!aiBefore){
+   for(let k=0;k<104200;k++){
+     cpu.tick()
+     if(!aiBefore && r[23]===2 && r[22]===254)aiBefore=guardData()
+   }
+   assert.ok(j<1200,'GT1 bootstrap did not reach $0200')
+   assert.ok(!frame().some(Boolean),'visible pixels at boot')
+   continue
+ }
  for(let block=0;block<100;block++){
    for(let k=0;k<1042;k++)cpu.tick()
    if(started&&r[at.shown]!==last){
