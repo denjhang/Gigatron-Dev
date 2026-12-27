@@ -1,0 +1,11 @@
+EasyEDA Standard v0.22
+Sheet 1    114 pins, no wiring issues
+Sheet 2     83 pins, no wiring issues
+PCB         22 footprints, 197 pads, 276 tracks, 24 vias
+All 197 pad nets agree with the schematic.
+Native design manager    57/57 connected, 0 DRC errors
+Independent geometry check after both ground pours
+57 connected nets, two isolated NC pads (U2.14 and U3.19), no unattached regions.
+R3 connects INP0 to ground. R4 connects INP1 to ground.
+The offline iBOM matches PCB references, layers, packages, pad nets, tracks and vias.
+Board checks do not establish physical timing margins.

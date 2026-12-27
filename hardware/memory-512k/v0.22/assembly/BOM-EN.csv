@@ -1,0 +1,23 @@
+﻿Sheet,Reference,Library default,Fitted part or value,Footprint,Quantity,Mounting side,Assembly notes
+1,U1,HM628512A_DIL32,HM628512BLP-5,DIP32-600,1,Top,"DIP-32 socket, silver contacts, square holes, 15.24 mm row spacing"
+1,U2,ATF22V10C-15PC,GAL22V10-15LP,-24P3,1,Top,"DIP-24 socket, silver contacts, square holes, 7.62 mm row spacing"
+1,U3,ATF22V10C-15PC,GAL22V10-15LP,-24P3,1,Top,"DIP-24 socket, silver contacts, square holes, 7.62 mm row spacing"
+1,U4,74HCT244N,74HCT244N,DIP20,1,Top,"DIP-20 socket, silver contacts, square holes, 7.62 mm row spacing"
+1,U6,SN74AHCT08N,SN74AHCT08N,PDIP-14_L19.3-W6.4-P2.54-LS7.9-BL-1,1,Top,"DIP-14 socket, silver contacts, square holes, 7.62 mm row spacing. No programming."
+2,JP2,X5621WV-2X14-C1524D1196-1196,X5621WV-2x14-C1524D1196-1196 (C2883612),DIP-28_L35.6-W17.8-P2.54-LS15.2-BL_X5621WV-2X14-C1524D1196-1196,1,Bottom,"Install underneath, long round pins toward the motherboard, 2.54 mm pitch, 15.24 mm row spacing"
+2,JP3,PINHD-1X1,1x1 right-angle male pin,1X01,1,Bottom,Point toward SD connectors. Wire to motherboard A15.
+2,H1,PINHD-1X6,1x6 right-angle female header,SOCKET_STRIP_ANGLED_1X06_PITCH2.54MM,1,Top,"SD0, face outward"
+2,R1,1k,3.3k,R0603,1,Bottom,
+2,SPI0,LED-0603_R,Red 0603,LED0603_RED,1,Top,SD0 indicator. Check polarity.
+2,H2,PINHD-1X6,1x6 right-angle female header,SOCKET_STRIP_ANGLED_1X06_PITCH2.54MM,1,Top,"SD1, face outward"
+2,R2,1k,3.3k,R0603,1,Bottom,
+2,SPI1,LED-0603_R,Red 0603,LED0603_RED,1,Top,SD1 indicator. Check polarity.
+2,H3,PINHD-1X13,1x13 right-angle female header,SOCKET_STRIP_STRAIGHT_1X13_PITCH2.54MM,1,Top,"AUX, face outward despite STRAIGHT in the footprint name"
+2,H4,CONN_01X07,1x7 straight female header,SOCKET_STRIP_STRAIGHT_1X07_PITCH2.54MM,1,Top,SPI and inputs
+2,C1,0.1u,100n,C0603,1,Bottom,
+2,C2,0.1u,100n,C0603,1,Bottom,
+2,C3,0.1u,100n,C0603,1,Bottom,
+2,C4,0.1u,100n,C0603,1,Bottom,
+2,C6,0.1u,100n,C0603,1,Bottom,
+2,R3,10kΩ,10kΩ,R0603,1,Bottom,"H4 pin 1, INP0 pull-down to ground, 0603WAF1002T5E (C25804)"
+2,R4,10kΩ,10kΩ,R0603,1,Bottom,"H4 pin 2, INP1 pull-down to ground, 0603WAF1002T5E (C25804)"

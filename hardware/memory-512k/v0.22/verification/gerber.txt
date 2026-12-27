@@ -1,0 +1,20 @@
+Gigatron 512K RAM + I/O v0.22
+Native EasyEDA Standard Gerber archive exported on 27 December 2026
+SHA-256  d496d5044952ff20c1b73cb325bd607120b81c850a5a373c2fe41816bf8698f5
+
+Board outline    80.00 x 56.98 mm, closed
+Top / bottom solder mask openings    179 / 193
+Top / bottom paste openings             4 / 18
+Plated drill positions   199 total, including 24 vias
+G85 records               32 in the full drill file
+Via-only file             subset of the full drill file
+
+All 197 component pads and 24 vias were checked against the PCB.
+After drilling, all 57 nets connect and both NC pads remain isolated.
+Minimum measured separation between disconnected copper regions
+Top    0.15757 mm
+Bottom 0.15753 mm
+
+The top legend shows V0.22 and 74AHCT08 at U6. The FAST label is absent.
+The Gerber parser read the outline, copper, masks, paste and both legends.
+These checks cover the design files. Physical fit and timing remain untested.

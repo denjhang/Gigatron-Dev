@@ -1,0 +1,18 @@
+GAL22V10
+R3BANK
+
+CLK A5 A6 A7 A13 A8 A9 A11 A10 A12 A14 GND
+A15 A4 DEV1_N DEV0_N B3 B2 NC B1 B0 MOSI PA_N VCC
+
+; v0.22: pin 17 drives U6 pin 4. Pin 18 drives U6 pin 10.
+B3.R = /A5
+B2.R = /A4
+B0.R = A6
+B1.R = A7
+MOSI.R = A15
+/DEV0_N = /A7 * /A6 * /A5 * /A4
+/DEV1_N = /A7 * /A6 * /A5 * A4
+/PA_N = /A15 * /A14 * /A13 * /A12 * /A11 * /A10 * /A9 * /A8 * /A7 * /A6 * /A5 * /A4
+
+DESCRIPTION
+v0.22. Fixed bank 0 in the low window. U6 is a quad AND gate.

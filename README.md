@@ -1,51 +1,46 @@
-# Gigatron 512K RAM + I/O · v0.21
+# Gigatron 512K RAM + I/O · v0.22
 
-This two-layer board plugs into the Gigatron's 28-pin SRAM socket. Three GAL22V10s select one of sixteen 32 KiB banks and control two SD interfaces, AUX and SPI. The Gigatron still generates the video signal. The PCB measures **80.00 × 56.98 mm**.
+The Gigatron gets 512 KiB of banked RAM, two SD interfaces, AUX and SPI on an **80.00 × 56.98 mm** two-layer board. The adapter plugs into the motherboard's 28-pin SRAM socket. The Gigatron still generates video.
 
-**Package R2** includes the native EasyEDA Standard Gerber and drill archive. The board, schematic, BOM and GAL programs are unchanged from v0.21.
+**Rev 0.22 replaces the third GAL with a 14-pin SN74AHCT08N at U6.** Four AND gates combine A15 with the four bank bits. Only U2 and U3 need programming. Their JEDEC files are identical to v0.21. The smaller U6 needs the new PCB and a DIP-14 socket.
 
-**Prototype for review.** This revision adds two 10 kΩ pull-downs to H4 so INP0 and INP1 stay low when the header is unplugged. No physical board has been tested.
+**Prototype status** · The files passed design checks. Bench testing, including RAM timing and SD operation, is pending.
 
-[Full design package](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.21-r2/Gigatron-512K-Dual-SD-GAL-v0.21-r2.zip) · [Schematic PDF](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.21-r2/Schematic.pdf) · [English BOM](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.21-r2/BOM-EN.csv) · [Interactive BOM](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.21-r2/InteractiveBOM.html) · [Gerber and drills](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.21-r2/Gerber.zip) · [Checksums](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.21-r2/SHA256SUMS.txt)
+[Complete v0.22 kit](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.22/Gigatron-512K-Dual-SD-GAL-v0.22.zip) · [A3 PDF](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.22/Schematic.pdf) · [Gerber and drills](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.22/Gerber.zip) · [Interactive BOM](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.22/InteractiveBOM.html) · [English BOM](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.22/BOM-EN.csv) · [Checksums](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.22/SHA256SUMS.txt)
 
-![Component side with SD and AUX headers](hardware/memory-512k/v0.21/images/3d/front-oblique.png)
-
-## Changes since v0.2
-
-- Fit R3 and R4 on the underside by H4. R3 connects H4 pin 1 to ground through 10 kΩ. R4 does the same for pin 2, using a new ground via.
-- Fit JP3 underneath with the right-angle pin pointing toward the SD connectors. Wire it to motherboard A15. The updated 3D model shows the orientation.
-- The outline and the three GAL programs are unchanged. The board silkscreen reads **v0.21**. The native iBOM still shows the V0.2 editor project name. Its 22 references, 207 pad positions and nets, 314 traces and 19 vias match the new board.
-
-[Assembly guide](hardware/memory-512k/v0.21/README.md) · [Schematic JSON](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.21-r2/Schematic.json) · [PCB JSON](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.21-r2/PCB.json) · [GAL equations and JEDEC files](hardware/memory-512k/v0.21/GAL/) · [Previous release](https://github.com/denjhang/Gigatron-Dev/releases/tag/memory-512k-v0.21)
-
-## Before ordering
-
-EasyEDA reported zero DRC errors. An independent check of nine Gerber layers and 204 plated drill positions found all 57 nets connected and seven unused pads isolated after drilling. The full plated drill file already includes all 19 vias. Count them only once. Check that the CAM preview shows all 32 short G85 slots.
-
-Check the fabricator's CAM preview and finished-hole tolerances, especially the 0.701 mm JP2 holes and 0.712 mm U4 holes. Install JP2 underneath with the long pins facing the motherboard. Use 3.3 kΩ for R1 and R2. The library default is 1 kΩ.
+[Assembly guide](hardware/memory-512k/v0.22/README.md) · [Schematic JSON](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.22/Schematic.json) · [PCB JSON](https://github.com/denjhang/Gigatron-Dev/releases/download/memory-512k-v0.22/PCB.json) · [GAL files](hardware/memory-512k/v0.22/GAL/) · [Previous release, v0.21 R2](https://github.com/denjhang/Gigatron-Dev/releases/tag/memory-512k-v0.21-r2)
 
 ## 3D assembly views
 
 | Component side | Underside |
 |---|---|
-| ![Front](hardware/memory-512k/v0.21/images/3d/front.png) | ![Back](hardware/memory-512k/v0.21/images/3d/back.png) |
-| ![Angled front view](hardware/memory-512k/v0.21/images/3d/front-oblique.png) | ![Angled rear view](hardware/memory-512k/v0.21/images/3d/back-oblique.png) |
-
-![Underside showing the adapter pins and JP3](hardware/memory-512k/v0.21/images/3d/back-side.png)
-
-[Closer view of JP3 and the socket pins](hardware/memory-512k/v0.21/images/3d/user-angle.png)
+| ![Front](hardware/memory-512k/v0.22/images/3d/front.png) | ![Back](hardware/memory-512k/v0.22/images/3d/back.png) |
+| ![Front at an angle](hardware/memory-512k/v0.22/images/3d/front-oblique.png) | ![Adapter pins and JP3 at an angle](hardware/memory-512k/v0.22/images/3d/back-oblique.png) |
 
 ## Schematics
 
-![Sheet 1. SRAM and GAL logic](hardware/memory-512k/v0.21/schematic/sheet-1.png)
+![Sheet 1. SRAM, two GALs and quad AND gates](hardware/memory-512k/v0.22/schematic/sheet-1.png)
 
-![Sheet 2. Adapter, dual SD, AUX, H4 pull-downs and bypass capacitors](hardware/memory-512k/v0.21/schematic/sheet-2.png)
+![Sheet 2. Host socket, dual SD, AUX and power](hardware/memory-512k/v0.22/schematic/sheet-2.png)
 
 ## PCB
 
-![Component side copper and silkscreen](hardware/memory-512k/v0.21/images/pcb/top.png)
+![Top copper and legend](hardware/memory-512k/v0.22/images/pcb/top.png)
 
-![Underside copper and silkscreen](hardware/memory-512k/v0.21/images/pcb/bottom.png)
+![Bottom copper and legend, viewed from below](hardware/memory-512k/v0.22/images/pcb/bottom.png)
+
+## Assembly
+
+- Fit an HM628512BLP-5 at U1, GAL22V10-15LPs at U2 and U3, a 74HCT244N at U4 and an SN74AHCT08N at U6. Use silver-contact, square-hole IC sockets. The 3D views show the sockets before IC insertion.
+- Solder JP2 underneath with the long pins facing the motherboard. The CAD footprint is on the top side for pin numbering. Mount JP3 underneath with its right-angle pin pointing toward the SD connectors. Wire it to A15 on the motherboard.
+- H1, H2 and H3 are right-angle female headers facing out. H4 is straight. H3 pins 5 and 6 carry A8 and A9 respectively. Check the pinout before connecting a Retro accessory.
+- Fit **3.3 kΩ** at R1 and R2, overriding the 1 kΩ library default. R3 and R4 pull INP0 and INP1 down through 10 kΩ each. All resistors and bypass capacitors go on the underside.
+
+## Before ordering
+
+EasyEDA Standard reported **57/57 nets connected and zero DRC errors**. A separate check of the native Gerber and drill files found 57 connected nets and two isolated NC pads after drilling. The 199 plated positions include all 24 vias.
+
+Check the manufacturer's CAM preview for the 32 short G85 slots. Compare the actual JP2 and U4 leads with the finished holes. The nominal drill diameters are 0.701 mm and 0.712 mm respectively.
 
 ## How banking works
 
@@ -61,7 +56,7 @@ The stock [GLCC 2.7 map512k](https://github.com/lb3361/gigatron-lcc/blob/GLCC_RE
 
 ## Credits
 
-Thanks to [LB3361 for the 128K Retro v7 design](https://github.com/lb3361/gigatron-lb/tree/4751acbb537b345e9453b3c3ca3998adabd8c42b/extension-retro) and for the [single-byte banking suggestion](https://forum.gigatron.io/viewtopic.php?t=670&start=10#p4902). Upstream designs, library parts, logos and signatures remain the property of their respective owners.
+Thanks to [LB3361 for the 128K Retro v7 design](https://github.com/lb3361/gigatron-lb/tree/4751acbb537b345e9453b3c3ca3998adabd8c42b/extension-retro) and for the [single-byte banking suggestion](https://forum.gigatron.io/viewtopic.php?t=670&start=10#p4902). His [follow-up on using four AND gates](https://forum.gigatron.io/viewtopic.php?t=675#p4908) led to the change at U6. Upstream designs, library parts, logos and signatures remain the property of their respective owners.
 
 ## Branch resources
 

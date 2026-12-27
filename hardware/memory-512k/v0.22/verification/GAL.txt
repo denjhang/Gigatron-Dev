@@ -1,0 +1,6 @@
+U2_CTRL.jed QF5892 G0 fuse=9F51 file=4CD3 SHA256=ebe10a8875d789cdc38b761c1b0e5852f0f1b81232ceed1c7d31dd97b69bb3c4
+U2: 32768 truth vectors passed
+U3_BANK.jed QF5892 G0 fuse=5862 file=CBF8 SHA256=a1b8bd328b4dca360dbcc7cef38404f8d99f270c6f66b420b8f3e93cdabb9232
+U3: 131072 truth vectors passed
+48 bank and SD select combinations passed.
+U6 SN74AHCT08N to U1 A15-A18 passed 32 combinations. Static logic only.
